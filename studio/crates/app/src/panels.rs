@@ -30,7 +30,7 @@ fn row_name(c: &Course, t: &Tag, i: usize) -> (String, String) {
     }
 }
 /// One setting as a control. The name, the explanation and the limits all come from the format table.
-fn control(ui: &mut Ui, t: &Tag, f: &Field, r: &mut [u8], base: usize) {
+pub fn control(ui: &mut Ui, t: &Tag, f: &Field, r: &mut [u8], base: usize) {
     let q = p();
     let g = Field { at: f.at + base, ..*f };
     let tip = |x: egui::Response| { if !f.help.is_empty() { x.on_hover_text(f.help); } };
@@ -59,7 +59,7 @@ fn control(ui: &mut Ui, t: &Tag, f: &Field, r: &mut [u8], base: usize) {
         Kind::F32 | Kind::F16Top => {
             let mut v = if matches!(f.kind, Kind::F32) { get_f32(r, g.at) } else { f32::from_bits((get_u16(r, g.at) as u32) << 16) };
             row(ui, f.name, |ui| {
-                let x = ui.add_sized(vec2(90., 26.), DragValue::new(&mut v).speed(if matches!(f.kind, Kind::F16Top) { 0.01 } else { 0.5 }).max_decimals(2));
+                let x = ui.add_sized(vec2(90., 26.), DragValue::new(&mut v).speed(if matches!(f.kind, Kind::F16Top) { 0.01 } else if t == b"POST" { (v.abs() * 0.01).max(0.002) } else { 0.5 }).max_decimals(if t == b"POST" { 3 } else { 2 }));
                 if x.changed() { if matches!(f.kind, Kind::F32) { set_f32(r, g.at, v) } else { set_u16(r, g.at, (v.to_bits() >> 16) as u16) } }
                 tip(x);
             });
@@ -276,6 +276,8 @@ impl App {
     fn look_list(&mut self, ui: &mut Ui) {
         let q = p();
         title(ui, "Look");
+        self.air_list(ui);
+        head(ui, "Materials");
         note(ui, "Click something in the 3D view, or pick a model and material here.");
         let f = self.search(ui, "Find a material");
         let c = self.course.as_ref().unwrap();
@@ -286,7 +288,7 @@ impl App {
                 if item(ui, ic::PALETTE, q.accent, &x.name, &x.layers.len().to_string(), self.mat == Some((n.clone(), i))).clicked() { pick = Some((n.clone(), i)); }
             });
         });
-        if pick.is_some() { self.mat = pick; }
+        if pick.is_some() { self.mat = pick; self.air = None; }
     }
     fn file_list(&mut self, ui: &mut Ui) {
         let q = p();
@@ -412,6 +414,7 @@ impl App {
         } else if !busy && self.editing.as_ref().is_some_and(|e| now - e.1 > 0.5) { self.editing = None; }
     }
     fn look_facts(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if let Some(a) = self.air { return self.air_facts(ui, ctx, a); }
         let Some((file, mi)) = self.mat.clone() else { title(ui, "Nothing picked"); return note(ui, "Click any surface in the 3D view to see the pictures on it.") };
         let Some(m) = self.course.as_ref().unwrap().models.get(&file).cloned() else { return };
         let Some(mat) = m.materials.get(mi) else { return };

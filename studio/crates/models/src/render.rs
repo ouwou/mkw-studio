@@ -25,14 +25,29 @@ pub struct Item { pub model: usize, pub at: Vec<Inst>, pub sky: bool }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct ViewU { clip: Mat4, look: Mat4, eye: [f32; 4], opt: [f32; 4] }
+struct ViewU { clip: Mat4, look: Mat4, eye: [f32; 4], opt: [f32; 4], fog: [f32; 4], fogc: [f32; 4], from: [[f32; 4]; 16], light: [[f32; 4]; 16], around: [[f32; 4]; 16] }
+/// The air of a track: its fog, its lights and its glow.
+#[derive(Clone, Copy, Default)]
+pub struct Scene {
+    /// How it thickens, where it starts and where it's full; then its colour.
+    pub fog: [f32; 4], pub fog_colour: [f32; 4],
+    /// Place, or the way to the light with a last value of 1; colour; surrounding light and how far the light reaches.
+    pub lights: Option<[[[f32; 4]; 16]; 3]>,
+    /// From which brightness, colour, then strength and width three times.
+    pub glow: Option<[f32; 10]>,
+}
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MatU { reg: [[f32; 4]; 4], kon: [[f32; 4]; 4], mat: [[f32; 4]; 2], amb: [[f32; 4]; 2], tm: [[f32; 4]; 24], ind: [[f32; 4]; 6], misc: [f32; 4] }
 struct GpuMat { buf: wgpu::Buffer, bind: wgpu::BindGroup, tex: Option<wgpu::BindGroup>, pipe: Option<[wgpu::RenderPipeline; 2]> }
 struct GpuModel { model: Arc<Model>, verts: wgpu::Buffer, index: wgpu::Buffer, edges: wgpu::Buffer, edge_n: u32, nodes: wgpu::BindGroup, mats: Vec<GpuMat>, order: Vec<usize> }
-struct Pane { size: [u32; 2], msaa: wgpu::TextureView, depth: wgpu::TextureView, out: wgpu::Texture, buf: wgpu::Buffer, bind: wgpu::BindGroup }
+struct Pane { glow: Option<Glow>, size: [u32; 2], msaa: wgpu::TextureView, depth: wgpu::TextureView, out: wgpu::Texture, buf: wgpu::Buffer, bind: wgpu::BindGroup }
+struct Glow { bright: wgpu::TextureView, buf: wgpu::Buffer, binds: [wgpu::BindGroup; 2] }
 pub struct Renderer {
+    pub scene: Scene,
+    /// Materials the graphics card refused, which should never happen.
+    pub bad: Vec<String>,
+    glow: Option<([wgpu::RenderPipeline; 2], wgpu::BindGroupLayout)>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     views: wgpu::BindGroupLayout,
@@ -46,6 +61,36 @@ pub struct Renderer {
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+const GLOW: &str = r#"
+struct G { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
+@group(0) @binding(0) var<uniform> g: G;
+@group(0) @binding(1) var t: texture_2d<f32>;
+@group(0) @binding(2) var s: sampler;
+struct V { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V { let uv = vec2<f32>(f32(i << 1u & 2u), f32(i & 2u)); return V(vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0), uv); }
+@fragment fn bright(i: V) -> @location(0) vec4<f32> {
+  let d = 1.0 / vec2<f32>(textureDimensions(t));
+  let c = (textureSampleLevel(t, s, i.uv + d * vec2<f32>(-1.0, -1.0), 0.0) + textureSampleLevel(t, s, i.uv + d * vec2<f32>(1.0, -1.0), 0.0) + textureSampleLevel(t, s, i.uv + d * vec2<f32>(-1.0, 1.0), 0.0) + textureSampleLevel(t, s, i.uv + d, 0.0)) * 0.25;
+  return vec4<f32>(max(c.rgb - g.a.x, vec3<f32>(0.0)), 1.0);
+}
+@fragment fn spread(i: V) -> @location(0) vec4<f32> {
+  var sum = vec3<f32>(0.0);
+  let width = array<vec2<f32>, 3>(g.b.xy, g.b.zw, g.c.xy);
+  for (var k = 0; k < 3; k++) {
+    var c = vec3<f32>(0.0);
+    var all = 0.0;
+    for (var n = 0; n < 24; n++) {
+      let r = sqrt((f32(n) + 0.5) / 24.0);
+      let a = f32(n) * 2.39996;
+      let w = exp(-2.0 * r * r);
+      c += textureSampleLevel(t, s, i.uv + vec2<f32>(cos(a) / g.c.z, sin(a)) * r * width[k].y * 0.02, 0.0).rgb * w;
+      all += w;
+    }
+    sum += c / all * width[k].x;
+  }
+  return vec4<f32>(sum * g.a.yzw, 0.0);
+}
+"#;
 fn factor(v: u32, src: bool) -> wgpu::BlendFactor {
     use wgpu::BlendFactor::*;
     match (v, src) { (0, _) => Zero, (1, _) => One, (2, true) => Dst, (3, true) => OneMinusDst, (2, false) => Src, (3, false) => OneMinusSrc, (4, _) => SrcAlpha, (5, _) => OneMinusSrcAlpha, (6, _) => DstAlpha, _ => OneMinusDstAlpha }
@@ -72,7 +117,7 @@ impl Renderer {
         });
         use wgpu::CompareFunction as C;
         let flat = [make("fs", C::GreaterEqual, false, 2), make("hidden", C::Less, false, 0), make("solid", C::GreaterEqual, true, 1)];
-        Self { device: device.clone(), queue: queue.clone(), views, nodes, mats, models: vec![], pictures: HashMap::new(), panes: HashMap::new(), flat }
+        Self { bad: vec![], scene: Scene::default(), glow: None, device: device.clone(), queue: queue.clone(), views, nodes, mats, models: vec![], pictures: HashMap::new(), panes: HashMap::new(), flat }
     }
     pub fn clear(&mut self) {
         self.models.clear();
@@ -166,7 +211,7 @@ impl Renderer {
         });
         let pipe = [make("fs", false), make("wire", true)];
         let err = wait(guard.pop());
-        if let Some(e) = &err { eprintln!("material {}: {e}", m.name); }
+        if let Some(e) = &err { eprintln!("material {}: {e}", m.name); self.bad.push(m.name.clone()); }
         GpuMat { buf, bind, tex: Some(tex), pipe: err.is_none().then_some(pipe) }
     }
     /// Draws one view. The bool says the picture is a new one (first time, or the size changed).
@@ -179,11 +224,14 @@ impl Renderer {
             let att = wgpu::TextureUsages::RENDER_ATTACHMENT;
             let buf = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: size_of::<ViewU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             let bind = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.views, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() }] });
-            self.panes.insert(pane, Pane { size, msaa: t(4, COLOR, att).create_view(&Default::default()), depth: t(4, DEPTH, att).create_view(&Default::default()), out: t(1, COLOR, att | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC), buf, bind });
+            self.panes.insert(pane, Pane { glow: None, size, msaa: t(4, COLOR, att).create_view(&Default::default()), depth: t(4, DEPTH, att).create_view(&Default::default()), out: t(1, COLOR, att | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC), buf, bind });
         }
+        let real = v.style == Style::Rendered;
+        let sc = if real { self.scene } else { Scene::default() };
+        if sc.glow.is_some() { self.make_glow(pane); }
         let p = &self.panes[&pane];
         let mode = match v.style { Style::FullBright => 1., Style::Light => 2., _ => 0. };
-        self.queue.write_buffer(&p.buf, 0, bytes_of(&ViewU { clip: v.clip, look: v.look, eye: v.eye.extend(1.).into(), opt: [mode, v.cut, 0., 0.] }));
+        self.queue.write_buffer(&p.buf, 0, bytes_of(&ViewU { clip: v.clip, look: v.look, eye: v.eye.extend(1.).into(), opt: [mode, v.cut, sc.lights.is_some() as u32 as f32, 0.], fog: sc.fog, fogc: sc.fog_colour, from: sc.lights.map_or([[0.; 4]; 16], |l| l[0]), light: sc.lights.map_or([[0.; 4]; 16], |l| l[1]), around: sc.lights.map_or([[0.; 4]; 16], |l| l[2]) }));
         let buf = |b: &[u8]| d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: b, usage: wgpu::BufferUsages::VERTEX });
         let insts: Vec<_> = items.iter().map(|i| (!i.at.is_empty()).then(|| buf(cast_slice(&i.at)))).collect();
         for i in items {
@@ -235,8 +283,47 @@ impl Renderer {
             if let Some(b) = &sb { r.set_pipeline(&self.flat[2]); r.set_vertex_buffer(0, b.slice(..)); r.draw(0..solid.len() as u32, 0..1); }
             if let Some(b) = &ob { for k in [1, 0] { r.set_pipeline(&self.flat[k]); r.set_vertex_buffer(0, b.slice(..)); r.draw(0..over.len() as u32, 0..1); } }
         }
+        if let (Some(g), Some(x), Some((pipes, _))) = (&sc.glow, &p.glow, &self.glow) {
+            let n = |i: usize| g[i];
+            self.queue.write_buffer(&x.buf, 0, cast_slice(&[n(0), n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8), n(9), size[0] as f32 / size[1] as f32, 0.]));
+            let out = p.out.create_view(&Default::default());
+            for (k, to) in [(0, &x.bright), (1, &out)] {
+                let mut r = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: if k == 0 { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store } })], ..Default::default() });
+                r.set_pipeline(&pipes[k]);
+                r.set_bind_group(0, &x.binds[k], &[]);
+                r.draw(0..3, 0..1);
+            }
+        }
         self.queue.submit([enc.finish()]);
         (p.out.clone(), fresh)
+    }
+    /// The two extra steps for glow: keep only what's bright at a quarter of the size, then add it back three times, spread out.
+    fn make_glow(&mut self, pane: usize) {
+        let d = self.device.clone();
+        let (pipes, lay) = self.glow.get_or_insert_with(|| {
+            let sh = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(GLOW.into()) });
+            let vis = wgpu::ShaderStages::FRAGMENT;
+            let e = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: vis, ty, count: None };
+            let lay = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[e(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }), e(1, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }), e(2, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))] });
+            let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&lay)], immediate_size: 0 });
+            let one = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+            let make = |fs: &str, add: bool| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None, layout: Some(&pl), vertex: wgpu::VertexState { module: &sh, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState { module: &sh, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: add.then_some(wgpu::BlendState { color: one, alpha: one }), write_mask: wgpu::ColorWrites::ALL })] }),
+                multiview_mask: None, cache: None,
+            });
+            ([make("bright", false), make("spread", true)], lay)
+        });
+        _ = pipes;
+        let p = self.panes.get_mut(&pane).unwrap();
+        if p.glow.is_some() { return; }
+        let bright = d.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: (p.size[0] / 4).max(1), height: (p.size[1] / 4).max(1), depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: COLOR, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
+        let buf = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: 48, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let s = d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let out = p.out.create_view(&Default::default());
+        let binds = [&out, &bright].map(|t| d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: lay, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(t) }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&s) }] }));
+        p.glow = Some(Glow { bright, buf, binds });
     }
     pub fn read(&self, t: &wgpu::Texture) -> Result<Image, String> {
         let (w, h) = (t.width(), t.height());

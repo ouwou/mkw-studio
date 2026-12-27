@@ -4,7 +4,7 @@ use std::fmt::Write;
 use crate::brres::Material;
 
 const HEAD: &str = r#"
-struct View { clip: mat4x4<f32>, look: mat4x4<f32>, eye: vec4<f32>, opt: vec4<f32> };
+struct View { clip: mat4x4<f32>, look: mat4x4<f32>, eye: vec4<f32>, opt: vec4<f32>, fog: vec4<f32>, fogc: vec4<f32>, lamp: array<vec4<f32>, 16>, light: array<vec4<f32>, 16>, around: array<vec4<f32>, 16> };
 struct Mat { reg: array<vec4<f32>, 4>, kon: array<vec4<f32>, 4>, mat: array<vec4<f32>, 2>, amb: array<vec4<f32>, 2>, tm: array<vec4<f32>, 24>, ind: array<vec4<f32>, 6>, misc: vec4<f32> };
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var<storage, read> nodes: array<mat4x4<f32>>;
@@ -14,6 +14,22 @@ struct VIn { @location(0) pos: vec3<f32>, @location(1) node: u32, @location(2) n
 fn lit(n: vec3<f32>, amb: vec4<f32>) -> vec4<f32> {
   let d = max(dot(n, normalize(vec3<f32>(0.35, 0.85, 0.4))), 0.0);
   return vec4<f32>(clamp(amb.rgb * 0.6 + vec3<f32>(0.42) + d * 0.5, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+fn lit_by(n: vec3<f32>, at: vec3<f32>, amb: vec4<f32>, k: u32) -> vec4<f32> {
+  if (view.opt.z < 0.5) { return lit(n, amb); }
+  let f = view.lamp[k];
+  var to = f.xyz;
+  var far = 1.0;
+  if (f.w < 0.5) { let d = f.xyz - at; to = normalize(d); let r = view.around[k].w; if (r > 0.0) { far = 1.0 / (1.0 + length(d) / r); } }
+  return vec4<f32>(clamp(amb.rgb * view.around[k].rgb + max(dot(n, to), 0.0) * view.light[k].rgb * far, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+fn fog(c: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
+  if (view.fog.x < 1.0) { return c; }
+  let z = -(view.look * vec4<f32>(at - view.eye.xyz, 0.0)).z;
+  let t = clamp((z - view.fog.y) / max(view.fog.z - view.fog.y, 1.0), 0.0, 1.0);
+  var k = t;
+  if (view.fog.x == 4.0) { k = 1.0 - exp2(-8.0 * t); } else if (view.fog.x == 5.0) { k = 1.0 - exp2(-8.0 * t * t); } else if (view.fog.x == 6.0) { k = exp2(-8.0 * (1.0 - t)); } else if (view.fog.x == 7.0) { k = exp2(-8.0 * (1.0 - t) * (1.0 - t)); }
+  return mix(c, view.fogc.rgb, k);
 }
 fn u8c(v: vec4<f32>) -> vec4<f32> { return fract(v * (255.0 / 256.0) + 1.0 / 1024.0) * (256.0 / 255.0) - 256.0 / 255.0 / 1024.0; }
 "#;
@@ -38,7 +54,7 @@ pub fn wgsl(x: &Material) -> String {
         let part = |ctl: u32| {
             let mat = if ctl & 1 == 1 { format!("v.c{c}") } else { format!("m.mat[{c}]") };
             let amb = if ctl >> 6 & 1 == 1 { format!("v.c{c}") } else { format!("m.amb[{c}]") };
-            if ctl >> 1 & 1 == 1 { format!("({mat} * lit(n, {amb}))") } else { mat }
+            if ctl >> 1 & 1 == 1 { if (0..16).contains(&x.light_set) { format!("({mat} * lit_by(n, w.xyz, {amb}, {}u))", x.light_set) } else { format!("({mat} * lit(n, {amb}))") } } else { mat }
         };
         _ = writeln!(s, " o.c{c} = vec4<f32>({}.rgb, {}.a);", part(ch.color), if ch.alpha & 1 == 1 { format!("v.c{c}") } else { format!("m.mat[{c}]") });
     }
@@ -131,6 +147,7 @@ pub fn wgsl(x: &Material) -> String {
     let (p, q) = (t(bits(at, 0, 8), bits(at, 16, 3)), t(bits(at, 8, 8), bits(at, 19, 3)));
     let keep = match bits(at, 22, 2) { 0 => format!("({p} && {q})"), 1 => format!("({p} || {q})"), 2 => format!("({p} != {q})"), _ => format!("({p} == {q})") };
     _ = writeln!(s, " let keep = {keep};\n if (!keep || i.wp.y > view.opt.y) {{ discard; }}");
+    if x.fog >= 0 { s += " o = vec4<f32>(fog(o.rgb, i.wp), o.a);\n"; }
     s += " if (view.opt.x > 0.5 && view.opt.x < 1.5) { let k = max(max(i.c0.r, i.c0.g), max(i.c0.b, 0.12)); o = vec4<f32>(o.rgb / k, o.a); }\n if (view.opt.x > 1.5) { o = vec4<f32>(vec3<f32>(i.c0.rgb), o.a); }\n return vec4<f32>(mix(o.rgb, i.mark.rgb, i.mark.a), o.a);\n}\n@fragment fn wire(i: V) -> @location(0) vec4<f32> { if (i.wp.y > view.opt.y) { discard; } return vec4<f32>(mix(vec3<f32>(0.35, 0.55, 0.75), i.mark.rgb, min(i.mark.a * 2.5, 1.0)), 1.0); }\n";
     s
 }

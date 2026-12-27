@@ -41,10 +41,10 @@ pub struct Field {
     /// Rarely needed: shown under "Advanced".
     pub advanced: bool,
 }
-const fn f(at: usize, kind: Kind, name: &'static str, help: &'static str) -> Field {
+pub(crate) const fn f(at: usize, kind: Kind, name: &'static str, help: &'static str) -> Field {
     Field { at, kind, name, help, advanced: false }
 }
-const fn a(at: usize, kind: Kind, name: &'static str, help: &'static str) -> Field {
+pub(crate) const fn a(at: usize, kind: Kind, name: &'static str, help: &'static str) -> Field {
     Field { at, kind, name, help, advanced: true }
 }
 const POS: Field = f(0, Vec3, "Position", "Where it is. Y is up.");

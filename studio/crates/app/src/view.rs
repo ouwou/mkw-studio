@@ -197,6 +197,7 @@ impl App {
             let view = View { clip: v.clip(r), look: Mat4::from_cols(rt.extend(0.), up.extend(0.), to.extend(0.), Vec4::W).transpose(), eye: v.pos, style: if self.lens == Lens::Surface && v.style != Style::Wire { Style::Collision } else { v.style }, cut: if v.cut { v.cut_at } else { 1e9 }, back };
             let show = view.style == Style::Collision;
             let size = [(r.width() * ppp) as u32, (r.height() * ppp) as u32];
+            self.gpu.scene = if v.proj == Proj::Persp { self.scene(v.pos) } else { Default::default() };
             let (tex, fresh) = self.gpu.draw(k, size, &view, &items, if show { &solid } else { &[] }, &o, self.time);
             if fresh || self.panes[k].tex.is_none() {
                 let tv = tex.create_view(&Default::default());
@@ -360,7 +361,7 @@ impl App {
             return;
         }
         if self.lens == Lens::Look {
-            if resp.clicked() { self.pick_material(&v, r, at); }
+            if resp.clicked() { self.air = None; self.pick_material(&v, r, at); }
             return;
         }
         if resp.drag_started_by(PointerButton::Primary) {

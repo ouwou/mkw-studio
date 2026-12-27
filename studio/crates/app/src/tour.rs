@@ -159,11 +159,23 @@ impl Tour {
             }
             55 => { self.snap(ctx, "21-effects"); }
             56 => { a.effects.on = false; a.sounds.speaker.stop(); if let Some((p, _)) = a.cups.open.take() { _ = std::fs::remove_file(p); } a.dists_changed(); }
-            57 => {
+            57 => { a.page = Page::Track; a.set_lens(Lens::Look); a.panes[0].pos.y += 9000.; a.panes[0].pitch = -0.25; a.air = Some(crate::air::Air::Fog);
+                let had = a.course.as_ref().unwrap().doc.files.get(mkw_formats::post::FOG).is_some();
+                if !had { let mut f = mkw_formats::post::new_fog([255, 120, 60]); f[8..12].copy_from_slice(&60000f32.to_be_bytes()); let c = a.course.as_mut().unwrap(); c.mark("add fog"); Arc::make_mut(&mut c.doc.files).set(mkw_formats::post::FOG, f); }
+                self.log += &format!("track had fog: {had}\n"); self.wait = 20; }
+            58 => { self.snap(ctx, "22-fog"); }
+            59 => { a.air = Some(crate::air::Air::Light(0)); self.wait = 10; }
+            60 => { self.snap(ctx, "23-light"); }
+            61 => { a.air = Some(crate::air::Air::Glow); self.wait = 10; }
+            62 => { self.snap(ctx, "24-glow"); }
+            63 => { a.air_off = true; self.wait = 10; }
+            64 => { self.snap(ctx, "25-plain"); self.wait = 5; }
+            65 => {
+                a.air_off = false; a.air = None;
                 a.page = Page::Track;
                 if std::env::var_os("MKW_STUDIO_DOLPHIN_USER").is_some() { a.set.play.cpus = 5; a.set.play.character = 22; a.set.play.vehicle = 23; a.lens = Lens::Objects; let n = a.course.as_ref().unwrap().lap.len() / 2; a.ride(n); a.play(ctx, true); let up = a.game.running(); self.ok(&format!("started Dolphin ({:?})", a.toast), up); a.game.keep(&self.dir); }
             }
-            58 => { self.ok("finished", true); self.end(ctx); }
+            66 => { let bad = a.gpu.bad.len(); self.ok(&format!("every material drawn ({bad} refused)"), bad == 0); self.ok("finished", true); self.end(ctx); }
             _ => {}
         }
     }
