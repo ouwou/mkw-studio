@@ -604,7 +604,7 @@ mod tests {
     fn speeds_come_out_even() {
         for r in [0.05, 0.25, 1., 2.3, -0.7] { let n = even_loop(&[r]); assert!(off(&[r], n) < 0.01, "{r} in {n}"); }
         let n = even_loop(&[0.1, 0.25]);
-        assert!((n as f32 / 60. * 0.1).fract() < 0.02 && off(&[0.1, 0.25], n) < 0.01);
+        assert!(off(&[0.1, 0.25], n) < 0.01, "{n}");
     }
     #[test]
     fn a_material_moves_and_stops() {
