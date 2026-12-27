@@ -58,8 +58,9 @@ pub fn control(ui: &mut Ui, t: &Tag, f: &Field, r: &mut [u8], base: usize) {
         }),
         Kind::F32 | Kind::F16Top => {
             let mut v = if matches!(f.kind, Kind::F32) { get_f32(r, g.at) } else { f32::from_bits((get_u16(r, g.at) as u32) << 16) };
+            let slow = (v.abs() * 0.01).max(0.002);
             row(ui, f.name, |ui| {
-                let x = ui.add_sized(vec2(90., 26.), DragValue::new(&mut v).speed(if matches!(f.kind, Kind::F16Top) { 0.01 } else if t == b"POST" { (v.abs() * 0.01).max(0.002) } else { 0.5 }).max_decimals(if t == b"POST" { 3 } else { 2 }));
+                let x = ui.add_sized(vec2(90., 26.), DragValue::new(&mut v).speed(if matches!(f.kind, Kind::F16Top) { 0.01 } else if t == b"POST" { slow } else { 0.5 }).max_decimals(if t == b"POST" { 3 } else { 2 }));
                 if x.changed() { if matches!(f.kind, Kind::F32) { set_f32(r, g.at, v) } else { set_u16(r, g.at, (v.to_bits() >> 16) as u16) } }
                 tip(x);
             });
@@ -277,6 +278,7 @@ impl App {
         let q = p();
         title(ui, "Look");
         self.air_list(ui);
+        egui::ScrollArea::vertical().id_salt("particles").max_height(ui.available_height() * 0.45).show(ui, |ui| self.particle_list(ui));
         head(ui, "Materials");
         note(ui, "Click something in the 3D view, or pick a model and material here.");
         let f = self.search(ui, "Find a material");
@@ -288,7 +290,7 @@ impl App {
                 if item(ui, ic::PALETTE, q.accent, &x.name, &x.layers.len().to_string(), self.mat == Some((n.clone(), i))).clicked() { pick = Some((n.clone(), i)); }
             });
         });
-        if pick.is_some() { self.mat = pick; self.air = None; }
+        if pick.is_some() { self.mat = pick; self.air = None; self.stage_open = false; }
     }
     fn file_list(&mut self, ui: &mut Ui) {
         let q = p();
@@ -414,6 +416,7 @@ impl App {
         } else if !busy && self.editing.as_ref().is_some_and(|e| now - e.1 > 0.5) { self.editing = None; }
     }
     fn look_facts(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if self.stage_open { return self.stage_facts(ui, ctx); }
         if let Some(a) = self.air { return self.air_facts(ui, ctx, a); }
         let Some((file, mi)) = self.mat.clone() else { title(ui, "Nothing picked"); return note(ui, "Click any surface in the 3D view to see the pictures on it.") };
         let Some(m) = self.course.as_ref().unwrap().models.get(&file).cloned() else { return };

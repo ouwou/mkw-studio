@@ -211,6 +211,7 @@ pub fn get_vec(r: &[u8], at: usize) -> [f32; 3] {
 pub fn set_vec(r: &mut [u8], at: usize, v: [f32; 3]) {
     (0..3).for_each(|k| set_f32(r, at + 4 * k, v[k]));
 }
+pub fn get_u32(r: &[u8], at: usize) -> u32 { r.get(at..at + 4).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap())) }
 pub fn get_u16(r: &[u8], at: usize) -> u16 {
     r.get(at..at + 2).map_or(0, |x| u16::from_be_bytes([x[0], x[1]]))
 }

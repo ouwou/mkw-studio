@@ -107,6 +107,7 @@ impl App {
     pub fn can_step_dist(&self, back: bool) -> bool { !if back { &self.cups.undo } else { &self.cups.redo }.is_empty() }
     pub fn build_dist(&mut self, ctx: &egui::Context, launch: bool) {
         if self.cups.job.is_some() { return; }
+        self.keep_shared(ctx);
         let Some((_, d)) = self.cups.open.clone() else { return self.say(ctx, "Make a distribution first") };
         let (game, pics, o) = (self.set.game.clone(), self.set.library.join("previews"), self.set.play.clone());
         let out = std::path::absolute(self.set.output.join(dist::folder(&d.name))).unwrap_or_default();

@@ -113,7 +113,7 @@ Fog blends far things into one colour. A track has up to four kinds of it, store
 - **The colour** should match the bottom of the sky, or the edge of the world shows.
 - **How it thickens** decides the curve in between: evenly, or slowly first and then fast.
 A track normally uses the first fog everywhere. An [[Areas|area]] that does "Fog" switches to another one for a tunnel or a cave.
-Change it in the editor under **Look**, and see the result at once.
+A track without fog can get one there too: open it in the editor under **Look** and see the result at once.
 
 ## Glow (bloom) | bblm bloom brightness
 Glow makes bright places shine over their edges. It's stored in posteffect.bblm.
@@ -133,7 +133,18 @@ Materials then look up their shine in a light map made from these lights (postef
 Dust, sparks, splashes, smoke and boost flames are made of small flat pictures that appear, move, change and vanish. That's a particle effect.
 - A **breff** file says how they behave: how many, how fast, how long they live, how size and colour change.
 - A **breft** file holds the pictures.
-The game's own are in the effect folder of Race/Common and in some courses. See them under **Game files**.
+
+### Changing them
+- **Drift sparks, boosts, dust, shells and explosions** are shared by all races. Find them under **Game files**, **Particles**. Changes go into the open distribution.
+- **Torches, lava, fireworks and other things of a track** are listed under **Look** in the editor.
+
+### How one is made
+A file holds several sources. Some show nothing and only start others, so an explosion can be flash, smoke and sparks at once.
+- **Bright and dark parts** of the picture each get a colour. A white dot with yellow as bright and red as dark becomes a flame.
+- **Adding light** suits fire and sparks: where many overlap it gets brighter. Smoke and dust are drawn over what's behind instead.
+- **Over its life** a particle can change size, colour, turn and how visible it is. Most fade out at the end, or they would vanish all at once.
+- **Pull** makes sparks fall and flames rise. **Speeds up or slows down** below 1 is what makes smoke drift to a halt.
+**Recolour** turns every colour round the colour wheel in one step. 180 makes orange fire blue.
 
 ## Moving textures | animation water conveyor
 A material can slide, turn or swap its picture over time. Water, boost panels, conveyor belts and glowing signs work this way. It's stored beside the model and plays by itself in the editor.

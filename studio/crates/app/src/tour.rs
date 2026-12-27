@@ -175,7 +175,27 @@ impl Tour {
                 a.page = Page::Track;
                 if std::env::var_os("MKW_STUDIO_DOLPHIN_USER").is_some() { a.set.play.cpus = 5; a.set.play.character = 22; a.set.play.vehicle = 23; a.lens = Lens::Objects; let n = a.course.as_ref().unwrap().lap.len() / 2; a.ride(n); a.play(ctx, true); let up = a.game.running(); self.ok(&format!("started Dolphin ({:?})", a.toast), up); a.game.keep(&self.dir); }
             }
-            66 => { let bad = a.gpu.bad.len(); self.ok(&format!("every material drawn ({bad} refused)"), bad == 0); self.ok("finished", true); self.end(ctx); }
+            // particles: a file of the track itself, or one lent from the castle for this check
+            66 => {
+                a.page = Page::Track; a.set_lens(Lens::Look);
+                let lent = std::fs::read(a.set.files().join("Race/Course/koopa_course.szs")).map_err(|e| e.to_string()).and_then(|b| mkw_formats::archive::Archive::parse(&b));
+                if let Ok(z) = lent { let c = a.course.as_mut().unwrap(); c.mark("lend particles"); for n in ["effect/taimatsu/rk_taimatsu.breff", "effect/taimatsu/rk_taimatsu.breft", "effect/pochaYogan/rk_pochaYogan.breff", "effect/pochaYogan/rk_pochaYogan.breft"] { if let Some(d) = z.get(n) { Arc::make_mut(&mut c.doc.files).set(n, d.to_vec()); } } }
+                a.open_particles(ctx, "effect/taimatsu/rk_taimatsu.breff"); self.wait = 60;
+            }
+            67 => { self.ok("torch particles open", a.stage_open); self.snap(ctx, "26-torch"); }
+            68 => { a.open_particles(ctx, "effect/pochaYogan/rk_pochaYogan.breff"); self.wait = 60; }
+            69 => { self.snap(ctx, "27-lava"); }
+            // the shared effects, made blue in a distribution of the test's own
+            70 => { a.stage_open = false; a.page = Page::Files; a.files_kind(6); a.shared.find = "orange".into(); self.wait = 30; }
+            71 => {
+                let n = a.shared.stage.fx.as_ref().map_or(0, |f| f.list.len());
+                self.ok(&format!("{n} shared particle sources"), n > 400);
+                if let Some(i) = a.shared.stage.fx.as_ref().and_then(|f| f.get("rk_orangeSpark00")) { a.shared.stage.at = i; a.shared.stage.restart(); }
+                self.wait = 25;
+            }
+            72 => { self.snap(ctx, "28-sparks"); }
+            73 => { a.page = Page::Track; a.step(ctx, true); self.wait = 5; }
+            74 => { let bad = a.gpu.bad.len(); self.ok(&format!("every material drawn ({bad} refused)"), bad == 0); self.ok("finished", true); self.end(ctx); }
             _ => {}
         }
     }

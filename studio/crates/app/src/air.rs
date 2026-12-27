@@ -75,7 +75,7 @@ impl App {
         if let Some(Air::Light(now)) = self.air {
             ui.indent("lights", |ui| for k in used { if item(ui, ic::SUN_DIM, q.dim, &format!("Light {}", k + 1), if k == 0 { "karts" } else { "" }, now == k).clicked() { pick = Some(Air::Light(k)); } });
         }
-        if pick.is_some() { self.air = pick; self.mat = None; }
+        if pick.is_some() { self.air = pick; self.mat = None; self.stage_open = false; }
         let mut show = !self.air_off;
         switch(ui, "Show them in the 3D view", &mut show);
         self.air_off = !show;

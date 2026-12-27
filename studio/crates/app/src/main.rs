@@ -10,6 +10,7 @@ mod effects;
 mod library;
 mod packs;
 mod panels;
+mod particles;
 mod play;
 mod rules;
 mod settings;
@@ -107,6 +108,7 @@ pub struct App {
     pub files: files::Files,
     pub rules: rules::Rules, pub guide: guide::Guide, pub effects: effects::Effects,
     /// The fog, glow or light that is open on the Look page.
+    pub shared: particles::Shared, pub stage: particles::Stage, pub stage_open: bool,
     pub air: Option<air::Air>, pub air_off: bool, pub fog_row: usize,
     pub rules_dirty: bool,
     pub texts: texts::Texts,
@@ -125,7 +127,7 @@ impl App {
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
             maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
             brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
-            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), air: None, air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), play_at: None, set,
+            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), play_at: None, set,
         };
         s.start_up(&cc.egui_ctx);
         s
@@ -165,6 +167,7 @@ impl App {
         _ = self.set.save();
         if !c.broken.is_empty() { self.say(ctx, format!("Some models can't be shown: {}", c.broken.join("; "))); }
         self.course = Some(c);
+        self.stage_open = false;
         (self.sel, self.placing, self.mat, self.file, self.lap_at, self.checked, self.page) = (vec![], None, None, None, 0, None, Page::Track);
         self.upload();
         if let Some((p, y)) = start {
@@ -401,6 +404,8 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let q = p();
         if let Some(mut t) = self.tour.take() { t.step(self, &ctx); self.tour = Some(t); }
+        // changed particles wait a moment before they are packed; not when the page or the program closes
+        if self.shared.unsaved.is_some() && (self.page != Page::Files || ctx.input(|i| i.viewport().close_requested())) { self.keep_shared(&ctx); }
         if ctx.input(|i| i.viewport().close_requested()) && self.course.as_ref().is_some_and(|c| !c.saved) && self.tour.is_none() { ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); self.quit = true; }
         self.lib.poll(&ctx);
         self.poll_build(&ctx);
@@ -428,7 +433,7 @@ impl eframe::App for App {
             egui::Panel::left("rail").exact_size(80.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(8, 6))).show(ui, |ui| self.rail(ui));
             egui::Panel::left("list").default_size(282.).size_range(220.0..=420.0).show_separator_line(false).frame(side(Margin { left: 6, right: 10, top: 6, bottom: 0 })).show(ui, |ui| self.left(ui));
             egui::Panel::right("facts").default_size(330.).size_range(270.0..=480.0).show_separator_line(false).frame(side(Margin { left: 14, right: 12, top: 6, bottom: 0 })).show(ui, |ui| self.right(ui));
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| self.views(ui));
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| if self.stage_open && self.lens == Lens::Look { self.stage_view(ui) } else { self.views(ui) });
             // water and boost panels move
             if ctx.input(|i| i.focused) || self.tour.is_some() { ctx.request_repaint(); }
         }

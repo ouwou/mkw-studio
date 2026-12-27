@@ -14,7 +14,7 @@ use crate::theme::{icon as ic, *};
 use crate::{App, Page};
 
 pub const CODES: [&str; 24] = ["mr", "bpc", "wl", "kp", "bds", "ka", "bmr", "lg", "ko", "dk", "ys", "wr", "blg", "kk", "nk", "ds", "pc", "ca", "dd", "kt", "jr", "bk", "fk", "rs"];
-const KINDS: [(&str, &str); 6] = [("Karts and bikes", "Every character on every vehicle, as seen in races"), ("Characters in menus", "The models on the selection screens"), ("Menus and pictures", "Everything drawn on the screen: icons, buttons, course pictures"), ("Courses", "The game's own tracks"), ("Objects and items", "Shared by all races"), ("Ceremonies and rest", "Trophies, credits and other scenes")];
+const KINDS: [(&str, &str); 7] = [("Karts and bikes", "Every character on every vehicle, as seen in races"), ("Characters in menus", "The models on the selection screens"), ("Menus and pictures", "Everything drawn on the screen: icons, buttons, course pictures"), ("Courses", "The game's own tracks"), ("Objects and items", "Shared by all races"), ("Ceremonies and rest", "Trophies, credits and other scenes"), ("Particles", "Drift sparks, boosts, dust, explosions and everything else all races share")];
 /// One file inside the open archive.
 struct Part { path: String, model: Option<(usize, Arc<Model>)>, pics: Vec<(String, u32, u32)>, bad: Option<String>, hidden: bool }
 struct Open { at: String, file: Archive, own: bool, parts: Vec<Part>, min: Vec3, max: Vec3 }
@@ -73,7 +73,7 @@ fn recolour(i: &mut Image, [hue, sat, light]: [f32; 3]) {
 }
 impl App {
     /// The changed copy in the distribution, else a mod's, else the game's own.
-    fn file_source(&self, at: &str) -> (PathBuf, bool) {
+    pub fn file_source(&self, at: &str) -> (PathBuf, bool) {
         if let Some((_, d)) = &self.cups.open {
             let own = d.own.join(at);
             if !d.own.as_os_str().is_empty() && own.is_file() { return (own, true); }
@@ -142,7 +142,19 @@ impl App {
         let b = yaz0_pack(&o.file.write(), 32);
         self.keep_file(ctx, &at, b);
     }
+    /// Puts a changed file into the open distribution.
+    pub fn put_file(&mut self, ctx: &egui::Context, at: &str, b: &[u8]) {
+        let Some((p, d)) = &mut self.cups.open else { return };
+        if d.own.as_os_str().is_empty() { d.own = p.with_extension("files"); }
+        // an older copy that's still open would undo this with its next change
+        if self.files.open.as_ref().is_some_and(|o| o.at == at) { self.files.open = None; }
+        let to = d.own.join(at);
+        let name = d.name.clone();
+        let r = std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string()).and_then(|()| crate::vfs::write_safely(&to, b)).and_then(|()| d.save(p));
+        self.say(ctx, match r { Ok(()) => format!("Changed in {name}. The game's own files stay as they are"), Err(e) => e });
+    }
     fn keep_file(&mut self, ctx: &egui::Context, at: &str, b: Vec<u8>) {
+        self.shared.file = None;
         let Some((p, d)) = &mut self.cups.open else { return };
         if d.own.as_os_str().is_empty() { d.own = p.with_extension("files"); }
         let to = d.own.join(at);
@@ -170,6 +182,11 @@ impl App {
             self.files.looked = true;
             self.files.disc = dist::disc_files(&self.set.game).into_values().filter_map(|at| { let (k, n) = describe(&at)?; Some((k, n, at)) }).collect();
             self.files.disc.sort();
+        }
+        if self.files.kind == 6 {
+            egui::Panel::top("kinds").show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(10)).show(ui, |ui| ui.horizontal(|ui| for (i, k) in KINDS.iter().enumerate() { if ui.selectable_label(self.files.kind == i, k.0).on_hover_text(k.1).clicked() { self.files.kind = i; } }));
+            self.shared_view(ui);
+            return;
         }
         let mut go = None;
         egui::Panel::left("disc").default_size(360.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| {

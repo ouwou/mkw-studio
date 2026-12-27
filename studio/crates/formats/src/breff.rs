@@ -71,18 +71,18 @@ impl Effects {
             let head = cut(e, 8, n)?.to_vec();
             let m = u32_at(e, 8 + n)?;
             let look = cut(e, 12 + n, m)?.to_vec();
-            if head.len() < 332 || look.len() < 0x78 { return Err(SHORT.into()); }
+            if head.len() < 332 || look.len() < 0x7C { return Err(SHORT.into()); }
             let mut o = 12 + n + m;
-            let mut one = || -> Result<Tracks, String> {
+            // both lists of sizes come first, then the data of both
+            let mut sizes = [vec![], vec![]];
+            let mut tracks = [Tracks::default(), Tracks::default()];
+            for g in 0..2 {
                 let k = u16_at(e, o)?;
-                let mut r = Tracks { init: u16_at(e, o + 2)? as u16, spare: cut(e, o + 4, k * 4)?.to_vec(), list: vec![] };
-                let sizes = o + 4 + k * 4;
-                o = sizes + k * 4;
-                for i in 0..k { let z = u32_at(e, sizes + i * 4)?; r.list.push(Track(cut(e, o, z)?.to_vec())); o += z; }
-                if r.list.iter().any(|t| t.0.len() < 32) { return Err(SHORT.into()); }
-                Ok(r)
-            };
-            let tracks = [one()?, one()?];
+                tracks[g] = Tracks { init: u16_at(e, o + 2)? as u16, spare: cut(e, o + 4, k * 4)?.to_vec(), list: vec![] };
+                sizes[g] = (0..k).map(|i| u32_at(e, o + 4 + k * 4 + i * 4)).collect::<Result<_, _>>()?;
+                o += 4 + k * 8;
+            }
+            for g in 0..2 { for &z in &sizes[g] { if z < 32 { return Err(SHORT.into()); } tracks[g].list.push(Track(cut(e, o, z)?.to_vec())); o += z; } }
             list.push(Effect { name, head, look, tracks });
         }
         Ok(Self { start: cut(b, 0, t)?.to_vec(), name: title(b)?, list })
@@ -96,8 +96,8 @@ impl Effects {
                 o.extend((t.list.len() as u16).to_be_bytes()); o.extend(t.init.to_be_bytes());
                 let mut s = t.spare.clone(); s.resize(t.list.len() * 4, 0); o.extend(s);
                 for x in &t.list { o.extend((x.0.len() as u32).to_be_bytes()); }
-                for x in &t.list { o.extend(&x.0); }
             }
+            for x in e.tracks.iter().flat_map(|t| &t.list) { o.extend(&x.0); }
             (e.name.clone(), o)
         }).collect();
         join(&self.start, &items, 4)
@@ -109,27 +109,29 @@ impl Effects {
 pub struct Picture { pub name: String, pub w: usize, pub h: usize, pub format: u32, pub data: std::ops::Range<usize>, pub colours: std::ops::Range<usize>, pub colour_format: u32 }
 pub fn pictures(b: &[u8]) -> Result<Vec<Picture>, String> {
     table(b, b"REFT")?.1.into_iter().map(|(name, at, size)| {
-        let e = cut(b, at, size)?;
+        // the size in the list leaves out this picture's own header
+        let e = cut(b, at, 32 + size)?;
         let (n, pal) = (u32_at(e, 8)?, u32_at(e, 16)?);
-        cut(e, 32, n)?;
+        cut(b, at + 32, n)?;
         Ok(Picture { name, w: u16_at(e, 4)?, h: u16_at(e, 6)?, format: e[12] as u32, data: at + 32..at + 32 + n, colours: at + 32 + n..(at + 32 + n + pal).min(b.len()), colour_format: e[13] as u32 })
     }).collect()
 }
 
-pub static WHERE: [Field; 9] = [
+pub static WHERE: [Field; 10] = [
     f(7, Pick(&[(0, "A disc"), (1, "A line"), (5, "A box"), (7, "A cylinder"), (8, "A ball"), (9, "One point"), (10, "A ring")]), "They appear in", "The shape in which new particles appear."),
     f(28, F32, "Size", "Size of the shape: its radius, or its length along X."),
     f(32, F32, "Size 2", "Box: its length along Y. Round shapes: how much of the inside is filled, in percent. 100 is only the rim."),
     f(36, F32, "Size 3", "Box: its length along Z. Round shapes: the angle at which it begins, in radians."),
     f(40, F32, "Size 4", "Round shapes: the angle at which it ends, in radians. 6.28 is all the way round."),
-    f(44, F32, "Size 5", "Round shapes: radius along Z."),
+    f(44, F32, "Size 5", "Disc: its radius along Z. Ball and cylinder: the height."),
+    f(48, F32, "Size 6", "Ball and cylinder: radius along Z."),
     f(120, Vec3, "Offset", "Moves the source away from the place where the effect is."),
     a(108, Vec3, "Rotation", "Turns the whole source, in radians."),
     a(96, Vec3, "Size", "Size of the whole source."),
 ];
 pub static MANY: [Field; 9] = [
     f(16, F32, "At once", "How many particles appear each time."),
-    f(22, U16, "Pause", "Frames between two times; 60 are a second. 0 makes some every frame."),
+    f(24, U16, "Pause", "Frames between two times; 60 are a second. 0 makes some every frame."),
     f(10, U16, "They live", "Frames until a particle is gone; 60 are a second."),
     f(12, U8, "Life varies", "By how many percent lives differ from each other."),
     f(8, U16, "Goes on for", "Frames the source keeps going. 65,535 is forever."),
@@ -149,7 +151,7 @@ pub static MOVE: [Field; 9] = [
     a(84, Vec3, "One way, direction", "The turn of that direction, in radians."),
     a(72, F32, "Off the surface, spread", "How far it fans out, in radians."),
 ];
-pub static LOOKS: [Field; 9] = [
+pub static LOOKS: [Field; 10] = [
     f(0, Rgb, "Bright parts", "Colour where the picture is bright."),
     f(4, Rgb, "Dark parts", "Colour where the picture is dark."),
     f(3, U8, "Visible", "255 is solid, 0 invisible."),
@@ -158,6 +160,7 @@ pub static LOOKS: [Field; 9] = [
     a(24, F32, "Stretch X", "Times the width."),
     a(28, F32, "Stretch Y", "Times the height."),
     a(32, Vec3, "Turned by", "In radians."),
+    a(0x70, Vec3, "Random turn", "Every particle starts turned by up to this much, in radians."),
     a(7, U8, "Dark parts visible", "Only used by some special effects."),
 ];
 pub static DRAW: [Field; 3] = [
@@ -205,8 +208,10 @@ impl Track {
     pub fn names(&self) -> Vec<String> {
         let at = 32 + (0..3).map(|k| self.part(k)).sum::<usize>();
         if self.part(3) < 4 || at + 4 > self.0.len() { return vec![]; }
-        let mut o = at + 4;
-        (0..get_u16(&self.0, at)).map_while(|_| { let n = u16_at(&self.0, o).ok()?; let s = cut(&self.0, o + 2, n).ok()?; o += n + 2; Some(String::from_utf8_lossy(s).trim_end_matches('\0').to_owned()) }).collect()
+        // a place for a pointer per name comes first
+        let n = get_u16(&self.0, at);
+        let mut o = at + 4 + n as usize * 4;
+        (0..n).map_while(|_| { let n = u16_at(&self.0, o).ok()?; let s = cut(&self.0, o + 2, n).ok()?; o += n + 2; Some(String::from_utf8_lossy(s).trim_end_matches('\0').to_owned()) }).collect()
     }
     fn table(&self, k: usize) -> (usize, usize) { let at = 32 + (0..k).map(|k| self.part(k)).sum::<usize>(); if self.part(k) >= 4 && at + 4 <= self.0.len() { (at + 4, get_u16(&self.0, at) as usize) } else { (at, 0) } }
     fn read(&self, at: usize, i: usize) -> f32 { if self.unit() == 1 { self.0.get(at + i).copied().unwrap_or(0) as f32 } else if at + i * 4 + 4 <= self.0.len() { get_f32(&self.0, at + i * 4) } else { 0. } }
@@ -225,9 +230,10 @@ impl Track {
         let w = self.parts().len();
         if key.1 == 1 {
             let k = (get_u16(&self.0, at) as usize).min(n - 1);
-            // smallest of every part, then largest of every part
+            // every part has a value and how far it may go: for bytes to both sides, for others as a step per 65,536th
             let o = t + k * (2 * w * self.unit()).next_multiple_of(4);
-            return self.read(o, i) + (self.read(o, w + i) - self.read(o, i)) * luck;
+            let (v, by) = (self.read(o, i * 2), self.read(o, i * 2 + 1));
+            return if self.unit() == 1 { (v + by * (luck * 2. - 1.)).clamp(0., 255.) } else { v + by * 65536. * luck };
         }
         self.read(t + ((luck * n as f32) as usize).min(n - 1) * self.wide(), i)
     }
@@ -286,7 +292,7 @@ impl Track {
 impl Effect {
     /// Names of the pictures particles wear: up to three on top of each other.
     pub fn textures(&self) -> Vec<String> {
-        let mut o = 0x78;
+        let mut o = 0x7C;
         let mut l = vec![];
         for _ in 0..3 { let Ok(n) = u16_at(&self.look, o) else { break }; let Ok(s) = cut(&self.look, o + 2, n) else { break }; l.push(String::from_utf8_lossy(s).trim_end_matches('\0').to_owned()); o += n + 2; }
         l
@@ -295,7 +301,7 @@ impl Effect {
         let mut l = self.textures();
         l.resize(3, String::new());
         l[k] = name.into();
-        self.look.truncate(0x78);
+        self.look.truncate(0x7C);
         for s in l { self.look.extend((s.len() as u16 + 1).to_be_bytes()); self.look.extend(s.as_bytes()); self.look.push(0); }
         self.look.resize(self.look.len().next_multiple_of(4), 0);
     }
@@ -304,7 +310,7 @@ impl Effect {
         self.tracks[0].list.iter().chain(&self.tracks[1].list).filter(|t| t.kind() == 5).flat_map(|t| {
             let names = t.names();
             let (at, n) = t.table(0);
-            (0..n).filter_map(|i| { let o = at + i * 20; let k = u16_at(&t.0, o + 18).ok()?; Some((u16_at(&t.0, o).ok()? as f32, names.get(k)?.clone())) }).collect::<Vec<_>>()
+            (0..n).filter_map(|i| { let o = at + i * 24; let k = u16_at(&t.0, o + 22).ok()?; Some((u16_at(&t.0, o).ok()? as f32, names.get(k)?.clone())) }).collect::<Vec<_>>()
         }).collect()
     }
 }
@@ -322,6 +328,16 @@ mod tests {
             assert_eq!(t.points(), p);
             assert_eq!((t.frames(), t.at(4., 0.)), (31, vec![105.; n]));
         }
+    }
+    #[test]
+    fn chance_stays_in_range() {
+        let mut t = track(3, 3);
+        (t.0[15], t.0[19]) = (24, 20);
+        t.0.extend([0, 1, 0, 0, 0, 0, 1, 0]); t.0.extend([0; 16]);
+        t.0.extend([0, 1, 0, 0]);
+        for v in [62.5f32, -25. / 65536., 10., 5. / 65536.] { t.0.extend(v.to_be_bytes()); }
+        assert!(t.random());
+        assert_eq!((t.at(0., 0.), t.at(0., 1.)), (vec![62.5, 10.], vec![37.5, 15.]));
     }
     #[test]
     fn baked_becomes_points() {
