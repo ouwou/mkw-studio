@@ -68,6 +68,8 @@ impl Brres {
     pub fn set_image(&mut self, name: &str, i: &Image) -> Res<()> {
         let t = self.textures().into_iter().find(|t| t.name == name).ok_or("That texture isn't in this file.")?;
         if (i.w as usize, i.h as usize) != (t.w, t.h) { return Err(format!("The picture must be {} x {}.", t.w, t.h)); }
+        // a picture with a list of colours becomes one without: any picture can go there, and it needs no list
+        if matches!(t.format, 8..=10) { let soft = i.rgba.chunks_exact(4).any(|p| p[3] < 250); return self.put(crate::mdl::PICTURES, name, Some(&crate::anim::new_picture_with(name, i, if soft { 5 } else { 14 }, t.mips > 1)?)); }
         let (mut at, mut px) = (t.data, i.clone());
         for _ in 0..t.mips.max(1) {
             let b = tex::encode(t.format, &px)?;
@@ -508,4 +510,22 @@ pub fn pose(bones: &[Bone]) -> Vec<Mat4> {
         out.push(match b.parent { Some(p) if p < i => out[p] * l, _ => l });
     }
     out
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A picture stored with a list of colours is swapped for one without; the others stay as they were.
+    #[test]
+    fn palette_pictures_can_be_replaced() {
+        let mut s = crate::scene::Scene::default(); let m = s.mat(crate::scene::Mat::plain("wood", [1.; 4])); s.cube("crate", m, glam::Mat4::IDENTITY, glam::Vec3::splat(100.), 50.);
+        let mut b = Brres::parse(&s.brres("course", 512).unwrap()).unwrap();
+        for (n, c) in [("one", [10, 200, 30, 255]), ("two", [200, 10, 30, 255])] { b.put(crate::mdl::PICTURES, n, Some(&crate::anim::new_picture(n, &Image::plain(32, 32, c), 14).unwrap())).unwrap(); }
+        let at = b.list(crate::mdl::PICTURES).find(|f| f.name == "one").unwrap().at;
+        b.bytes[at + 0x20..at + 0x24].copy_from_slice(&9u32.to_be_bytes());
+        for (new, format) in [([0, 0, 255, 255], 14), ([0, 0, 255, 100], 5)] {
+            let mut c = Brres::parse(&b.bytes).unwrap(); c.set_image("one", &Image::plain(32, 32, new)).unwrap(); let c = Brres::parse(&c.bytes).unwrap(); let l = c.textures();
+            let one = l.iter().find(|t| t.name == "one").unwrap(); assert_eq!(one.format, format); let p = c.image(one, "").unwrap().rgba; assert!(p[2] > 240 && p[1] < 10 && p[3].abs_diff(new[3]) < 20, "{:?}", &p[..4]);
+            let two = l.iter().find(|t| t.name == "two").unwrap(); assert!(c.image(two, "").unwrap().rgba[0] > 190);
+        }
+    }
 }

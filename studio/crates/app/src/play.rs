@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 use egui::{Key, RichText, Ui};
-use mkw_formats::kmp::{set_f32, set_vec};
+use mkw_formats::{archive::Archive, kmp::{Kmp, set_f32, set_vec}};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{icon as ic, *};
@@ -14,12 +14,12 @@ use crate::{App, vfs};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
-pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, pub pad: Pad }
+pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, pub pad: Pad, /** Taken from the track. */ #[serde(skip)] pub laps: u32 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 pub enum Pad { Auto, GameCube, WiiRemote }
 impl Pad { pub fn wii_remote(self) -> bool { match self { Pad::Auto => uses_wii_remote(), p => p == Pad::WiiRemote } } }
 impl Default for Options {
-    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, pad: Pad::Auto } }
+    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, pad: Pad::Auto, laps: 3 } }
 }
 /// Name and weight class: 0 light, 1 medium, 2 heavy.
 pub const CHARACTERS: [(&str, u32); 24] = [("Mario", 1), ("Baby Peach", 0), ("Waluigi", 2), ("Bowser", 2), ("Baby Daisy", 0), ("Dry Bones", 0), ("Baby Mario", 0), ("Luigi", 1), ("Toad", 0), ("Donkey Kong", 2), ("Yoshi", 1), ("Wario", 2), ("Baby Luigi", 0), ("Toadette", 0), ("Koopa Troopa", 0), ("Daisy", 1), ("Peach", 1), ("Birdo", 1), ("Diddy Kong", 1), ("King Boo", 2), ("Bowser Jr.", 1), ("Dry Bowser", 2), ("Funky Kong", 2), ("Rosalina", 2)];
@@ -37,7 +37,7 @@ pub fn jump(from: u32, to: u32, link: bool) -> u32 { 0x4800_0000 | (to.wrapping_
 
 /// The race itself, as (offset into the game's race settings, value).
 fn race(o: &Options) -> Vec<(u32, u32)> {
-    let mut v = vec![(0xB48, o.slot), (0xB4C, o.cc.min(2)), (0xB50, 1), (0xB54, 0), (0xB58, 0), (0xB5C, o.level), (0xB60, o.items), (0xB64, 0x00FF_FFFF), (0xB6C, 0x0003_0000), (0xB70, (o.cc == 3) as u32)];
+    let mut v = vec![(0xB48, o.slot), (0xB4C, o.cc.min(2)), (0xB50, 1), (0xB54, 0), (0xB58, 0), (0xB5C, o.level), (0xB60, o.items), (0xB64, 0x00FF_FFFF), (0xB6C, if (1..=9).contains(&o.laps) { o.laps << 16 } else { 3 << 16 }), (0xB70, (o.cc == 3) as u32)];
     let others = (0..24u32).filter(|c| *c != o.character);
     for (i, c) in std::iter::once(o.character).chain(others).take(12).enumerate() {
         let i = i as u32;
@@ -77,6 +77,8 @@ pub fn patch_rel(rel: &mut [u8], wii_remote: bool, first: u32) -> Result<(), Str
     put(0x8060_408C, 0x3800_003F, first)?;
     put(0x8060_40A8, 0x3800_0016, 0x3800_FFFF)?;
     put(0x805E_AFF4, 0x4800_02E4, jump(0x805E_AFF4, JOIN, false))?;
+    // the game keeps to 3 laps outside of tournaments; now it always asks the race settings
+    for (at, was) in [(0x8052_DD68, 0x4182_001C), (0x8052_E4B4, 0x4182_0018), (0x8052_EB70, 0x4D82_0020), (0x8052_F808, 0x4182_001C), (0x8053_0074, 0x4182_001C), (0x8053_01AC, 0x4182_001C)] { put(at, was, 0x6000_0000)?; }
     // don't wait for the A button on the kind of controller in use
     if wii_remote { put(0x8051_FB2C, 0x4182_004C, 0x6000_0000) } else { put(0x8051_FC08, 0x4182_0048, 0x6000_0000) }
 }
@@ -105,6 +107,7 @@ pub fn find_dolphin() -> Option<PathBuf> {
 /// Writes everything Dolphin needs and returns the file to start it with.
 pub fn prepare(game: &Path, dir: &Path, track: &[u8], o: &Options) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let laps = Archive::parse(track).ok().and_then(|a| Kmp::parse(a.get("course.kmp")?).ok()?.rows(b"STGI").first().map(|r| r[0])).unwrap_or(3); let o = &Options { laps: laps as u32, ..o.clone() };
     let mut rel = std::fs::read(game.join("files/rel/StaticR.rel")).map_err(|e| format!("Couldn't read the game's code: {e}"))?;
     patch_rel(&mut rel, o.pad.wii_remote(), jump(0x8060_408C, CODE, true))?;
     vfs::write_safely(&dir.join("StaticR.rel"), &rel)?;

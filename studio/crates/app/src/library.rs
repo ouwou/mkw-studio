@@ -222,6 +222,7 @@ impl App {
                 if let Some(Some(t)) = self.lib.pics.get(&s) { cover(ui, t, r, 10.); }
                 ui.add_space(6.);
                 if primary(ui, &format!("{}  Open in the editor", ic::PENCIL_SIMPLE)).clicked() { self.open(&ctx, &s); }
+                if crate::create::drawing_of(&self.set.library, &s).is_file() && ui.button(format!("{}  Edit the drawing", ic::PATH)).on_hover_text("Opens the line this track was made from. Building it again replaces changes made in the editor").clicked() { self.redraw(&ctx, &s); }
                 value(ui, "Size", s.metadata().map(|m| format!("{:.1} MB", m.len() as f32 / 1048576.)).unwrap_or_default());
                 note(ui, s.display().to_string());
                 head(ui, "Tags");

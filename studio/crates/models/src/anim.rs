@@ -469,7 +469,7 @@ impl Anims {
             let i = match self.swaps.iter().position(|s| s.frames == frames && !s.tracks.is_empty()).or_else(|| self.swaps.iter().position(|s| s.tracks.is_empty())) {
                 Some(i) => { self.swaps[i].frames = frames; i }
                 None if FREE.contains(&model) && self.swaps.len() < MOST => { let name = fresh(self.swaps.iter().map(|s| s.name.as_str()).collect(), model); self.swaps.push(Swap { name, frames, repeats: true, tracks: vec![] }); self.swaps.len() - 1 }
-                None => return Err(FULL.into()),
+                None => return Err(full(self.swaps.iter().map(|s| s.frames))),
             };
             self.swaps[i].tracks.extend(tracks);
         }
@@ -483,7 +483,7 @@ impl Anims {
             let i = match self.tints.iter().position(|s| s.frames == frames && !s.tracks.is_empty()).or_else(|| self.tints.iter().position(|s| s.tracks.is_empty())) {
                 Some(i) => { self.tints[i].frames = frames; i }
                 None if FREE.contains(&model) && self.tints.len() < MOST => { let name = fresh(self.tints.iter().map(|s| s.name.as_str()).collect(), model); self.tints.push(Tint { name, frames, repeats: true, tracks: vec![] }); self.tints.len() - 1 }
-                None => return Err(FULL.into()),
+                None => return Err(full(self.tints.iter().map(|s| s.frames))),
             };
             self.tints[i].tracks.extend(tracks);
         }
@@ -502,7 +502,7 @@ impl Anims {
     }
 }
 const NONE: &str = "The game plays only movements this object already has, so none can be added.";
-const FULL: &str = "This file has no room for another length. Pick the length of one that's already in it.";
+fn full(l: impl Iterator<Item = u16>) -> String { let mut l: Vec<u16> = l.collect(); l.sort(); l.dedup(); format!("The game plays only the movements this object already has, so the new one must be as long as one of them: {} frames.", l.iter().map(u16::to_string).collect::<Vec<_>>().join(" or ")) }
 /// A new picture as a file for a BRRES, in the given format.
 pub fn new_picture(name: &str, i: &crate::tex::Image, format: u32) -> Res<Made> { new_picture_with(name, i, format, false) }
 /// The same, with smaller versions for far away.

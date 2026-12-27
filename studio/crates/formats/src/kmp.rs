@@ -173,7 +173,7 @@ pub fn fields(tag: &[u8; 4]) -> &'static [Field] {
         ] },
         b"MSPT" => &const { [POS, TURN, a(24, U16, "Number", "Should match its place in the list."), a(26, U16, "Extra", "Normally 0.")] },
         b"STGI" => &const { [
-            f(0, U8, "Laps", "The normal game always runs 3; modded games use this number."),
+            f(0, U8, "Laps", "1 to 9. Play and distributions of this studio use it. The plain game always runs 3."),
             f(1, Pick(&[(0, "Left"), (1, "Right")]), "First place starts", "Side of the grid where the leader starts."),
             f(2, Pick(&[(0, "Normal"), (1, "Closer together")]), "Starting gap", "How far apart karts line up."),
             f(3, Pick(YES), "Lens flare flashes", "Whether the sun's glare flickers."),

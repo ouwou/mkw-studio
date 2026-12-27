@@ -18,9 +18,11 @@ pub fn get(b: &[u8], i: usize) -> Res<Image> {
     decode(p.fmt, p.w, p.h, b.get(p.at..).ok_or("The picture file is cut short.")?, &pal)
 }
 /// Puts another picture of the same size in its place.
-pub fn set(b: &mut [u8], i: usize, img: &Image) -> Res<()> {
+pub fn set(b: &mut Vec<u8>, i: usize, img: &Image) -> Res<()> {
     let p = place(b, i)?;
     if (img.w as usize, img.h as usize) != (p.w, p.h) { return Err(format!("The picture must be {} x {}.", p.w, p.h)); }
+    // colours from a list can't take any picture, so the file is made anew without one
+    if matches!(p.fmt, 8..=10) && count(b) == 1 { *b = make(img, 5)?; return Ok(()); }
     let d = encode(p.fmt, img)?;
     let to = b.get_mut(p.at..p.at + size(p.fmt, p.w, p.h)).ok_or("The picture file is cut short.")?;
     to.copy_from_slice(d.get(..to.len()).ok_or("The picture came out too small.")?);

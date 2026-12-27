@@ -17,13 +17,22 @@ pub const NAMES: [(&str, &str, &str); 6] = [
     ("tt_kart_font_rodan_ntlg_pro_b", "Numbers and signs", "Big plain signs"), ("kart_kanji_font", "Words", "Nearly all words in the game"), ("tt_kart_extension_font", "Buttons and marks", "Pictures of buttons inside texts"),
     ("indicator_font", "Icons", "Small pictures in texts"), ("mario_font_number_blue", "Race numbers, blue", "Points and results"), ("mario_font_number_red", "Race numbers, red", "Points and results")];
 fn typeface(b: Vec<u8>) -> Res<FontVec> { FontVec::try_from_vec(b.clone()).or_else(|_| FontVec::try_from_vec_and_index(b, 0)).map_err(|_| "That isn't a typeface the studio can read. Use a .ttf or .otf file.".into()) }
-/// One sign of a typeface as the game stores it. None if the typeface doesn't have it.
-fn sign(f: &Font, t: &FontVec, c: char, s: &Style) -> Option<Glyph> {
-    let id = t.glyph_id(c); if id.0 == 0 { return None; }
+/// Where capitals begin and end, and how large to write.
+fn measure(f: &Font, t: &FontVec, s: &Style) -> (f32, f32, f32) {
     // capitals as high as the original's
     let own = |c: char| { let g = f.glyph(c)?; f.signs.get(&(c as u16))?; let w = g.image.w as usize; let rows: Vec<usize> = (0..g.image.h as usize).filter(|y| (0..w).any(|x| g.image.rgba[(y * w + x) * 4 + 3] > 100)).collect(); Some((*rows.first()? as f32, *rows.last()? as f32 + 1.)) };
     let (top, foot, like) = ['H', 'A', '0', '8'].iter().find_map(|c| own(*c).map(|x| (x.0, x.1, *c))).unwrap_or((f.cell.1 as f32 * 0.15, f.cell.1 as f32 * 0.8, 'H'));
-    let unit = t.outline_glyph(t.glyph_id(like).with_scale(100.)).map_or(70., |o| o.px_bounds().height()).max(1.); let em = (foot - top) * s.size / unit * 100.;
+    let unit = t.outline_glyph(t.glyph_id(like).with_scale(100.)).map_or(70., |o| o.px_bounds().height()).max(1.); let em = (foot - top) * s.size / unit * 100.; (top, foot, em)
+}
+/// Makes room for the tails of g and y, which the game's letters have little of: a bit higher, then smaller.
+fn with_tails(f: &Font, t: &FontVec, s: &Style) -> Style {
+    let (_, foot, em) = measure(f, t, s); let tail = "gjpqy".chars().filter_map(|c| t.outline_glyph(t.glyph_id(c).with_scale(em))).map(|o| o.px_bounds().max.y).fold(0f32, f32::max) + s.edge_width;
+    let over = foot + tail - s.lift - (f.cell.1 as f32 - 0.5); if over <= 0. || tail <= 0. { return s.clone(); } let up = over.min(2.); Style { lift: s.lift + up, size: s.size * ((tail - (over - up)) / tail).clamp(0.7, 1.), ..s.clone() }
+}
+/// One sign of a typeface as the game stores it. None if the typeface doesn't have it.
+fn sign(f: &Font, t: &FontVec, c: char, s: &Style) -> Option<Glyph> {
+    let id = t.glyph_id(c); if id.0 == 0 { return None; }
+    let (top, foot, em) = measure(f, t, s);
     let (h, pad) = (f.cell.1 as usize, s.edge_width.ceil().max(0.) as i32 + 1); let step = t.as_scaled(em).h_advance(id) + s.spacing;
     let empty = || Glyph { image: Image::plain(1, h as u32, [255, 255, 255, 0]), left: 0, wide: 1, step: step.round().clamp(1., 127.) as i8 };
     let Some(o) = t.outline_glyph(id.with_scale(em)) else { return Some(empty()) }; let b = o.px_bounds();
@@ -42,7 +51,7 @@ fn sign(f: &Font, t: &FontVec, c: char, s: &Style) -> Option<Glyph> {
 /// Draws every sign the typeface has again, and adds the ones in `more`. Returns how many changed and which it lacks.
 pub fn retype(f: &mut Font, face: Vec<u8>, s: &Style, all: bool, more: &str) -> Res<(usize, String)> {
     let t = typeface(face)?; let mut l: Vec<char> = if all { f.signs.keys().filter_map(|c| char::from_u32(*c as u32)).filter(|c| !('\u{E000}'..='\u{F8FF}').contains(c)).collect() } else { vec![] };
-    l.extend(more.chars().filter(|c| !c.is_control())); l.sort(); l.dedup(); let base = f.clone(); let (mut n, mut none) = (0, String::new());
+    l.extend(more.chars().filter(|c| !c.is_control())); l.sort(); l.dedup(); let base = f.clone(); let s = &with_tails(f, &t, s); let (mut n, mut none) = (0, String::new());
     for c in l { match sign(&base, &t, c, s) { Some(g) => { f.put(c, g)?; n += 1; } None => none.push(c) } }
     if n == 0 { return Err("The typeface has none of these signs.".into()); } Ok((n, none))
 }

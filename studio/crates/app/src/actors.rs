@@ -47,6 +47,19 @@ pub fn scene(source: &dyn Fn(&str) -> PathBuf, who: Who) -> Res<Scene> {
     }
 }
 pub fn export(source: &dyn Fn(&str) -> PathBuf, who: Who) -> Res<Vec<u8>> { let mut s = scene(source, who)?; s.transform(Mat4::from_scale(Vec3::splat(0.01))); import::write_glb(&s) }
+/// Objects called wheel or tyre become the game's turning wheels, as large as those: it puts them on the axles itself, and uses the front ones of a kart at the back too.
+fn take_wheels(s: &mut Scene, old: &Brres, parts: &[String]) -> Res<Vec<(String, Scene)>> {
+    let is = |n: &str| { let n = n.to_lowercase(); ["wheel", "tire", "tyre"].iter().any(|w| n.contains(w)) }; let tyres: Vec<&String> = parts.iter().filter(|p| p.starts_with("tire")).collect(); if tyres.is_empty() || s.parts.iter().any(|p| tyres.iter().any(|t| p.name.to_lowercase().starts_with(t.as_str()))) { return Ok(vec![]); }
+    let (lo, hi) = s.bounds(); let mid = (lo + hi) / 2.; let mut names: Vec<String> = s.parts.iter().filter(|p| is(&p.name)).map(|p| p.name.clone()).collect(); names.sort(); names.dedup(); let kart = tyres.iter().any(|t| *t == "tire_fl"); let mut best: Vec<(String, Scene, f32)> = vec![];
+    for n in names {
+        let one = s.split(|_, p| p.name == n); if one.parts.is_empty() { continue; } let (a, b) = one.bounds(); let c = (a + b) / 2.;
+        // all wheels in one piece can't turn, they stay with the body
+        if b.x - a.x > (hi.x - lo.x) * 0.6 && kart || b.z - a.z > (hi.z - lo.z) * 0.7 { s.add(one); continue; }
+        let to = if kart { if c.x >= mid.x { "tire_fl" } else { "tire_fr" } } else if c.z >= mid.z { "tire_f" } else { "tire_r" }; if !parts.iter().any(|p| p == to) { continue; }
+        match best.iter_mut().find(|x| x.0 == to) { Some(x) if c.z > x.2 => (x.1, x.2) = (one, c.z), Some(_) => {} None => best.push((to.into(), one, c.z)) }
+    }
+    best.into_iter().map(|(n, mut w, _)| { let (a, b) = w.bounds(); let (oa, ob) = Scene::from_brres(old, Some(&n))?.bounds(); w.transform(Mat4::from_scale(Vec3::splat((ob.y - oa.y) / (b.y - a.y).max(1e-6))) * Mat4::from_translation(-(a + b) / 2.)); w.joints.clear(); for p in &mut w.parts { p.name = n.clone(); for v in p.tris.iter_mut().flatten() { v.bones = Default::default(); } } Ok((n, w)) }).collect()
+}
 pub struct Made { pub files: Vec<(String, Vec<u8>)>, pub notes: Vec<String> }
 /// Works out every file that has to change.
 pub fn replace(source: &(dyn Fn(&str) -> PathBuf + Sync), game: &Path, who: Who, s: Scene, detail: u32) -> Res<Made> {
@@ -82,7 +95,7 @@ pub fn replace(source: &(dyn Fn(&str) -> PathBuf + Sync), game: &Path, who: Who,
             let c = car(i); let main = read(&source(&first(who)))?; let b = bres(&main, "kart_model.brres")?; let parts = names(&b);
             // objects named like a part of the vehicle become that part, the rest is the body
             let part_of = |n: &str| { let n = n.split('.').next().unwrap_or(n).to_lowercase(); parts.iter().find(|p| **p == n || n.starts_with(&format!("{p}_")) || n.starts_with(&format!("{p}-"))).cloned().unwrap_or_else(|| "body".into()) };
-            let mut s = s; let (lo, hi) = s.bounds(); let old = Scene::from_brres(&b, Some("body"))?; let (a0, a1) = old.bounds();
+            let mut s = s; let wheels = take_wheels(&mut s, &b, &parts)?; let (lo, hi) = s.bounds(); let old = Scene::from_brres(&b, Some("body"))?; let (a0, a1) = old.bounds();
             let named = s.parts.iter().any(|p| part_of(&p.name) != "body");
             // saved by the studio means metres; anything else is brought to the size of the old body
             let k = { let k = (a1.z - a0.z) / (hi.z - lo.z).max(1e-6); if named || (60.0..160.).contains(&k) { if (hi - lo).max_element() > 40. { 1. } else { 100. } } else { k } };
@@ -90,6 +103,7 @@ pub fn replace(source: &(dyn Fn(&str) -> PathBuf + Sync), game: &Path, who: Who,
             s.joints.clear(); for v in s.parts.iter_mut().flat_map(|p| p.tris.iter_mut().flatten()) { v.bones = Default::default(); }
             let mut by: Vec<(String, Scene)> = vec![];
             for p in &parts { let one = s.split(|_, x| part_of(&x.name) == *p); if !one.parts.is_empty() { by.push((p.clone(), one)); } }
+            by.extend(wheels);
             if by.is_empty() { return Err("This model has no faces.".into()); }
             notes.push(format!("New: {}. The rest of the vehicle stays as it was.", by.iter().map(|x| crate::view_name(&x.0).to_lowercase()).collect::<Vec<_>>().join(", ")));
             let body = by.iter().find(|x| x.0 == "body").map(|x| x.1.clone());
