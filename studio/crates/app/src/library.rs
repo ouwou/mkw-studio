@@ -41,8 +41,8 @@ pub const H: u32 = 270;
 pub fn label(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
-/// What a player sees on the starting grid, from a little higher up.
-pub fn picture(r: &mut Renderer, c: &Course, w: u32, h: u32) -> Result<image::RgbaImage, String> {
+/// Everything of a track that can be drawn, put into the renderer.
+pub fn stage(r: &mut Renderer, c: &Course) -> Vec<Item> {
     r.clear();
     let one = Inst { m: Mat4::IDENTITY, mark: [0.; 4] };
     let mut items = vec![];
@@ -56,23 +56,33 @@ pub fn picture(r: &mut Renderer, c: &Course, w: u32, h: u32) -> Result<image::Rg
         }
     }
     items.extend(by.into_iter().map(|(model, at)| Item { model, at, sky: false }));
+    items
+}
+/// One picture from anywhere, looking along `dir`. `wide` is the height of the view in radians.
+pub fn look(r: &mut Renderer, items: &[Item], solid: &[mkw_models::render::Flat], over: &[mkw_models::render::Flat], eye: Vec3, dir: Vec3, wide: f32, w: u32, h: u32) -> Result<image::RgbaImage, String> {
+    let dir = dir.normalize_or(Vec3::NEG_Z);
+    let up = if dir.y.abs() > 0.99 { Vec3::NEG_Z } else { Vec3::Y };
+    let rt = dir.cross(up).normalize();
+    let look = Mat4::from_cols(rt.extend(0.), rt.cross(dir).extend(0.), (-dir).extend(0.), Vec4::W).transpose();
+    let v = View { clip: Mat4::perspective_infinite_reverse_rh(wide, w as f32 / h as f32, 20.) * Mat4::look_to_rh(eye, dir, up), look, eye, style: Style::Rendered, cut: 1e9, back: [0.32, 0.5, 0.72, 1.] };
+    let (t, _) = r.draw(0, [w * 2, h * 2], &v, items, solid, over, 0.);
+    let i = r.read(&t)?;
+    let mut big = image::RgbaImage::from_raw(i.w, i.h, i.rgba).ok_or("picture")?;
+    big.pixels_mut().for_each(|p| p.0[3] = 255);
+    Ok(image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle))
+}
+/// What a player sees on the starting grid, from a little higher up.
+pub fn picture(r: &mut Renderer, c: &Course, w: u32, h: u32) -> Result<image::RgbaImage, String> {
+    let items = stage(r, c);
     let k = c.doc.kmp.rows(b"KTPT").first().ok_or("No start position")?;
-    let yaw = get_f32(k, 16).to_radians();
+    let yaw = heading(get_vec(k, 12)).to_radians();
     let f = vec3(yaw.sin(), 0., yaw.cos());
     let at = Vec3::from(get_vec(k, 0));
     let mut spots = vec![(at - f * 700. + Vec3::Y * 620., f), (at + Vec3::Y * 350., f)];
     for part in [4, 2] { let i = c.lap.len() / part; if let (Some(a), Some(b)) = (c.lap.get(i), c.lap.get(i + 4)) { let f = (*b - *a).normalize_or(f); spots.push((*a - f * 500. + Vec3::Y * 420., f)); } }
     let mut best: Option<(f32, image::RgbaImage)> = None;
     for (eye, f) in spots {
-        let dir = (f - Vec3::Y * 0.12).normalize();
-        let rt = dir.cross(Vec3::Y).normalize();
-        let look = Mat4::from_cols(rt.extend(0.), rt.cross(dir).extend(0.), (-dir).extend(0.), Vec4::W).transpose();
-        let v = View { clip: Mat4::perspective_infinite_reverse_rh(1.05, w as f32 / h as f32, 20.) * Mat4::look_to_rh(eye, dir, Vec3::Y), look, eye, style: Style::Rendered, cut: 1e9, back: [0.32, 0.5, 0.72, 1.] };
-        let (t, _) = r.draw(0, [w * 2, h * 2], &v, &items, &[], &[], 0.);
-        let i = r.read(&t)?;
-        let mut big = image::RgbaImage::from_raw(i.w, i.h, i.rgba).ok_or("picture")?;
-        big.pixels_mut().for_each(|p| p.0[3] = 255);
-        let small = image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle);
+        let small = look(r, &items, &[], &[], eye, f - Vec3::Y * 0.12, 1.05, w, h)?;
         // a camera inside a wall sees nearly one colour
         let l: Vec<f32> = small.pixels().step_by(37).map(|p| p.0[0] as f32 * 0.3 + p.0[1] as f32 * 0.59 + p.0[2] as f32 * 0.11).collect();
         let mean = l.iter().sum::<f32>() / l.len() as f32;

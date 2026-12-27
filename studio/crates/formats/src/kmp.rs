@@ -211,6 +211,14 @@ pub fn get_vec(r: &[u8], at: usize) -> [f32; 3] {
 pub fn set_vec(r: &mut [u8], at: usize, v: [f32; 3]) {
     (0..3).for_each(|k| set_f32(r, at + 4 * k, v[k]));
 }
+/// Which way something looks, seen from above, however its turns are written.
+pub fn heading(turn: [f32; 3]) -> f32 {
+    let [x, y, z] = turn.map(f32::to_radians);
+    // straight ahead is z, turned round x, then y, then z
+    let (a, b) = (-x.sin(), x.cos());
+    let (c, d) = (b * y.sin(), b * y.cos());
+    (c * z.cos() - a * z.sin()).atan2(d).to_degrees()
+}
 pub fn get_u32(r: &[u8], at: usize) -> u32 { r.get(at..at + 4).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap())) }
 pub fn get_u16(r: &[u8], at: usize) -> u16 {
     r.get(at..at + 2).map_or(0, |x| u16::from_be_bytes([x[0], x[1]]))
@@ -253,6 +261,8 @@ impl Field {
 }
 
 impl Kmp {
+    /// Race data with every section there and nothing in it.
+    pub fn new() -> Self { Self { version: 2520, sections: [b"KTPT", b"ENPT", b"ENPH", b"ITPT", b"ITPH", b"CKPT", b"CKPH", b"GOBJ", b"POTI", b"AREA", b"CAME", b"JGPT", b"CNPT", b"MSPT", b"STGI"].map(|t| Section { tag: *t, extra: 0, rows: vec![] }).to_vec(), tail: vec![] } }
     pub fn parse(b: &[u8]) -> Result<Self> {
         if b.get(..4) != Some(b"RKMD") {
             return Err("This isn't a course data file (KMP).".into());

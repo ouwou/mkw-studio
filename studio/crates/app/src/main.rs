@@ -8,6 +8,7 @@ mod cups;
 mod dist;
 mod effects;
 mod library;
+mod maker;
 mod moves;
 mod packs;
 mod panels;

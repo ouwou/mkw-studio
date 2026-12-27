@@ -128,7 +128,7 @@ fn cell(all: &[[[f32; 3]; 3]], list: Vec<u16>, at: [f32; 3], bits: u32, few: usi
 pub fn build(tris: &[([[f32; 3]; 3], u16)]) -> Result<Built> {
     if tris.iter().flat_map(|t| t.0.iter().flatten()).any(|x| !x.is_finite() || x.abs() > 400_000.) { return Err("The ground reaches too far out. Keep everything within 400,000 units of the middle.".into()); }
     let mut made = None;
-    for (fine, turn) in [(256., 65536.), (64., 8192.), (16., 2048.), (4., 512.)] {
+    for (fine, turn) in [(256., 65536.), (64., 8192.), (16., 2048.), (4., 512.), (4., 200.)] {
         let (mut pos, mut nrm, mut rows, mut at, mut keep) = (Pool::new(fine), Pool::new(turn), Vec::<u8>::new(), vec![], vec![]);
         let mut full = false;
         for (t, flag) in tris {

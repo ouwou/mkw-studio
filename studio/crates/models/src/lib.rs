@@ -1,7 +1,9 @@
 //! Models, textures and a renderer that follows the Wii's own graphics steps.
 pub mod anim;
+pub mod art;
 pub mod brres;
 pub mod import;
+pub mod light;
 pub mod mdl;
 pub mod render;
 pub mod scene;

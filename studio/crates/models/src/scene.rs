@@ -184,7 +184,8 @@ impl Scene {
                     else { c.node = first_mix + mixes.iter().position(|m| *m == w).unwrap_or_else(|| { mixes.push(w); mixes.len() - 1 }) as u16; }
                     c
                 };
-                g.tris = part.iter().map(|t| [corner(&t[0]), corner(&t[1]), corner(&t[2])]).collect();
+                // the console sees the front of a face where its corners go clockwise
+                g.tris = part.iter().map(|t| [corner(&t[0]), corner(&t[2]), corner(&t[1])]).collect();
                 if g.tris.iter().flatten().any(|c| c.node != g.tris[0][0].node) { g.node = None; } else { g.node = Some(g.tris[0][0].node); }
                 let name = if n == 0 { clean(name, 48) } else { format!("{}_{n}", clean(name, 44)) };
                 let obj = m.set_geo(None, &name, &g)?;
@@ -228,7 +229,7 @@ impl Scene {
                 let u = c.uv[0];
                 Point { pos: at.transform_point3(c.pos), nrm: at.transform_vector3(c.nrm).normalize_or(Vec3::Y), uv: Vec2::from(rows.map(|r| r[0] * u[0] + r[1] * u[1] + r[2] + r[3])), col: if g.colours > 0 { c.col[0] } else { [255; 4] }, bones }
             };
-            s.parts.push(Part { name: m.objs[d.obj].name.clone(), mat: d.mat, tris: g.tris.iter().map(|t| [put(&t[0]), put(&t[1]), put(&t[2])]).collect() });
+            s.parts.push(Part { name: m.objs[d.obj].name.clone(), mat: d.mat, tris: g.tris.iter().map(|t| [put(&t[0]), put(&t[2]), put(&t[1])]).collect() });
         }
         Ok(s)
     }
