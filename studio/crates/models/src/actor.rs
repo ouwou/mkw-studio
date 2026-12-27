@@ -66,6 +66,10 @@ pub fn fit(mut s: Scene, old: &Scene, stiff: bool) -> Res<(Scene, bool)> {
     if !(0.8..1.25).contains(&k) || (((a + b) / 2.) - ((c + d) / 2.)).length() > (b - a).length() * 0.5 {
         s.transform(Mat4::from_translation(((a + b) / 2.).with_y(a.y)) * Mat4::from_scale(Vec3::splat(k)) * Mat4::from_translation(-((c + d) / 2.).with_y(c.y)));
     }
+    // long limbs need points in between to bend
+    let lively = !stiff && old.joints.len() > 1;
+    if lively { let now: usize = s.parts.iter().map(|p| p.tris.len()).sum(); s.finer((b.y - a.y) / 9., (now * 2).max(2500)); }
+    let same = if lively { Landmarks::of(old, &s) } else { Landmarks::none() };
     s.joints = old.joints.clone();
     let mut near: Vec<(Vec3, [(u16, f32); 4])> = old.parts.iter().flat_map(|p| p.tris.iter().flatten()).map(|v| (v.pos, v.bones)).collect();
     near.sort_by(|a, b| a.0.to_array().partial_cmp(&b.0.to_array()).unwrap()); near.dedup_by(|a, b| a.0 == b.0);
@@ -82,18 +86,45 @@ pub fn fit(mut s: Scene, old: &Scene, stiff: bool) -> Res<(Scene, bool)> {
         let mut spots: HashMap<[i32; 3], usize> = HashMap::new(); let mut list = vec![];
         let key = |p: Vec3| (p * 16.).round().as_ivec3().to_array();
         for v in p.tris.iter().flatten() { spots.entry(key(v.pos)).or_insert_with(|| { list.push(v.pos); list.len() - 1 }); }
-        let mut w: Vec<_> = list.par_iter().map(|p| hang(*p)).collect();
-        if stiff {
+        let mut w: Vec<_> = list.par_iter().map(|p| hang(same.old(*p))).collect();
+        if stiff || lively {
             let mut up: Vec<usize> = (0..list.len()).collect();
             fn root(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
             for t in &p.tris { let k = t.map(|v| spots[&key(v.pos)]); for j in 1..3 { let (a, b) = (root(&mut up, k[0]), root(&mut up, k[j])); up[a.max(b)] = a.min(b); } }
             let mut votes: HashMap<usize, HashMap<u16, f32>> = HashMap::new();
             for (i, w) in w.iter().enumerate() { let r = root(&mut up, i); for (b, x) in w { *votes.entry(r).or_default().entry(*b).or_default() += x; } }
-            for i in 0..w.len() { let r = root(&mut up, i); let b = votes[&r].iter().max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(a.0))).unwrap().0; w[i] = [(*b, 1.), (0, 0.), (0, 0.), (0, 0.)]; }
+            for i in 0..w.len() { let r = root(&mut up, i); let sum: f32 = votes[&r].values().sum(); if lively && votes[&r].values().all(|v| *v < sum * 0.62) { continue; } let b = votes[&r].iter().max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(a.0))).unwrap().0; w[i] = [(*b, 1.), (0, 0.), (0, 0.), (0, 0.)]; }
         }
-        for v in p.tris.iter_mut().flatten() { v.bones = w[spots[&key(v.pos)]]; }
+        // every limb goes to where its joint is on the original
+        for v in p.tris.iter_mut().flatten() { v.bones = w[spots[&key(v.pos)]]; let by: Vec3 = v.bones.iter().filter(|b| b.1 > 0.).map(|(b, x)| { let j = old.joints[*b as usize].world.w_axis.truncate(); (j - same.new(j)) * *x }).sum(); v.pos += by; }
     }
     Ok((s, false))
+}
+/// Heights and widths that belong together on two bodies standing with their arms out.
+struct Landmarks { up: Vec<(f32, f32)>, wide: f32, mid: f32 }
+impl Landmarks {
+    fn none() -> Self { Self { up: vec![], wide: 1., mid: 0. } }
+    fn of(old: &Scene, new: &Scene) -> Self {
+        let arms = |s: &Scene| -> Option<(f32, f32)> {
+            let (a, b) = s.bounds(); let (half, mid) = ((b.x - a.x) / 2., (a.x + b.x) / 2.); if half * 2. < (b.y - a.y) * 0.65 { return None; }
+            let l: Vec<f32> = s.parts.iter().flat_map(|p| p.tris.iter().flatten()).filter(|v| (v.pos.x - mid).abs() > half * 0.7).map(|v| v.pos.y).collect();
+            // arms that hang down aren't a T
+            let (lo, hi) = l.iter().fold((f32::MAX, f32::MIN), |a, y| (a.0.min(*y), a.1.max(*y))); if hi - lo > (b.y - a.y) * 0.4 { return None; }
+            Some((l.iter().sum::<f32>() / l.len() as f32, half))
+        };
+        let ((a, b), (c, d)) = (old.bounds(), new.bounds());
+        let mut up = vec![(a.y, c.y), (b.y, d.y)]; let mut wide = 1.;
+        if let (Some(o), Some(n)) = (arms(old), arms(new)) { up.insert(1, (o.0, n.0)); wide = o.1 / n.1; }
+        Self { up, wide, mid: (a.x + b.x) / 2. }
+    }
+    fn along(&self, y: f32, back: bool) -> f32 {
+        let l: Vec<(f32, f32)> = self.up.iter().map(|p| if back { (p.1, p.0) } else { *p }).collect(); if l.len() < 2 { return y; }
+        let i = (1..l.len() - 1).find(|i| y < l[*i].0).unwrap_or(l.len() - 1); let (p, q) = (l[i - 1], l[i]);
+        p.1 + (y - p.0) * (q.1 - p.1) / (q.0 - p.0).max(1e-3)
+    }
+    /// The place on the old body that matches one on the new.
+    fn old(&self, p: Vec3) -> Vec3 { Vec3::new((p.x - self.mid) * self.wide + self.mid, self.along(p.y, true), p.z) }
+    fn new(&self, p: Vec3) -> Vec3 { if self.up.is_empty() { return p; } Vec3::new((p.x - self.mid) / self.wide + self.mid, self.along(p.y, false), p.z) }
 }
 /// Blender adds .001 to names it has seen before.
 fn plain(n: &str) -> &str { n.split('.').next().unwrap_or(n) }
