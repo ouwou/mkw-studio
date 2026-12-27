@@ -163,6 +163,35 @@ The 3D view plays all of it at the speed of the game.
 
 **Costs.** Movement costs next to nothing. New pictures take up memory like any other.
 
+## Things that happen at a set time | timed clock event object shortcut open close path fall route speed seconds frames settings
+
+Many objects run by the race clock. Click one in the 3D view and its settings show up with names. Two units come up again and again:
+
+- **Seconds**, for slow things such as belts that turn around.
+- **Frames**, for exact things. 60 frames are 1 second, so 90 is a second and a half.
+
+The count begins with the countdown, 4 seconds before "GO". Something set to 10 seconds happens when the race clock shows 6.
+
+### Make things take turns
+
+Give each object the same round but a different **head start** or **waits first**. Three walls with 0, 60 and 120 move one second apart.
+
+### Let the road fall
+
+The falling road pieces and the pillars each have their own time to fall. There is one for each engine class, because faster karts get there sooner. Ghost Valley blocks fall when someone drives on them. Only time trials and online races use their set time.
+
+### Tell the computer drivers
+
+Computer drivers can't see that a road is gone. Add the object **CPU path switch** for that:
+
+- **Step 1**: the number of the CPU path, whether it is open or closed, how many seconds that lasts, and which step comes next.
+- **Step 2**: the same without a path (-1). A time of 0 means it stays that way.
+- To repeat forever, let the last step point back to an earlier one.
+
+### Move along a route
+
+An object with a route takes its first setting as its **speed**. Without a route that setting does nothing, unless the object uses it for something else.
+
 # How racing works
 
 ## Engine classes | cc 50 100 150 mirror speed

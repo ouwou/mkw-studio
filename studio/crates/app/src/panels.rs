@@ -102,7 +102,7 @@ fn setting(ui: &mut Ui, id: u16, k: usize, r: &mut [u8]) {
     let at = SETTINGS_AT + k * 2;
     let v = get_u16(r, at) as i16;
     let s = objects::get(id).and_then(|o| o.settings.get(&(k as u8 + 1)));
-    let (name, help) = s.map_or((format!("Setting {}", k + 1), "Nobody has written down what this does. The guide shows the values other makers use."), |s| (s.label.clone(), &s.help));
+    let (name, help) = s.map_or((format!("Setting {}", k + 1), "What this does isn't known yet. The guide shows the values other makers use."), |s| (s.label.clone(), &s.help));
     if let Some(s) = s.filter(|s| !s.choices.is_empty()) {
         ui.label(dim(name)).on_hover_text(help);
         egui::ComboBox::from_id_salt(("set", k)).width(ui.available_width()).selected_text(s.choices.get(&v.to_string()).cloned().unwrap_or(format!("Other ({v})"))).show_ui(ui, |ui| for (x, n) in &s.choices { if ui.selectable_label(*x == v.to_string(), n).clicked() && let Ok(x) = x.parse::<i16>() { set_u16(r, at, x as u16); } }).response.on_hover_text(help);

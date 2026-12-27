@@ -15,7 +15,13 @@
    "Psea.brres"
   ],
   "help": "Animated sea from GCN Peach Beach.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "3": {
   "name": "lensFX",
@@ -77,7 +83,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays the sound of a small river around this point. Heard only in some course slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "6": {
   "name": "sound_water_fall",
@@ -85,7 +97,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays the sound of a waterfall around this point. Heard only in some course slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "7": {
   "name": "pocha",
@@ -105,7 +123,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays quiet lake water around this point. Heard only in some course slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "9": {
   "name": "sound_big_fall",
@@ -113,7 +137,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays the roar of a big waterfall around this point. Heard only in some course slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "10": {
   "name": "sound_sea",
@@ -121,7 +151,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays waves and seaside sounds around this point. Heard only in some course slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "11": {
   "name": "sound_fountain",
@@ -129,7 +165,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays a splashing fountain around this point. Heard only in some course slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "12": {
   "name": "sound_volcano",
@@ -137,7 +179,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays a rumbling volcano around this point. Heard only in the GCN DK Mountain slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "13": {
   "name": "sound_audience",
@@ -145,7 +193,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays a cheering crowd around this point. Heard only in some course slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "14": {
   "name": "sound_big_river",
@@ -153,7 +207,13 @@
   "group": "Scene",
   "files": [],
   "help": "Plays the sound of a wide river around this point. Heard only in some course slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "15": {
   "name": "sound_sand_fall",
@@ -161,7 +221,13 @@
   "group": "Scene",
   "files": [],
   "help": "Sound of trickling sand. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "16": {
   "name": "sound_lift",
@@ -169,7 +235,13 @@
   "group": "Scene",
   "files": [],
   "help": "The hum of a ski lift, from DK Summit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "17": {
   "name": "pochaYogan",
@@ -207,11 +279,40 @@
  },
  "20": {
   "name": "eline_control",
-  "label": "Effect line control",
+  "label": "CPU path switch",
   "group": "Scene",
   "files": [],
-  "help": "A helper without a shape, found in Dry Dry Ruins, Toad's Factory, Grumble Volcano and Delfino Pier. What exactly it steers isn't confirmed.",
-  "settings": {}
+  "help": "Opens and closes a path of the computer drivers as the race goes on, for shortcuts that appear and roads that fall. It has no shape. Steps follow each other: the first one names the path, each says open or closed and for how long. Toad's Factory uses it for its belts, Grumble Volcano for its falling road.",
+  "settings": {
+   "1": {
+    "label": "Path is",
+    "help": "Whether the computer drivers may take the path during this step.",
+    "choices": {
+     "0": "Closed",
+     "1": "Open"
+    }
+   },
+   "2": {
+    "label": "Lasts",
+    "help": "Seconds until the next step. 0 on the last step means it stays that way.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Step number",
+    "help": "The number of this step. Every step on the track needs its own.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Next step",
+    "help": "The number of the step that follows. 0 ends here. Point back to an earlier step to repeat forever.",
+    "choices": {}
+   },
+   "8": {
+    "label": "CPU path",
+    "help": "Which path of the CPU drivers this opens and closes, by its number. Only the first step of a chain has it; the steps that follow have -1.",
+    "choices": {}
+   }
+  }
  },
  "21": {
   "name": "sound_Mii",
@@ -219,7 +320,13 @@
   "group": "Scene",
   "files": [],
   "help": "Voices of Mii spectators around this point, from Daisy Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "22": {
   "name": "begoman_manager",
@@ -256,6 +363,11 @@
   ],
   "help": "Touching this rotating box starts an item lottery. Its item pools and timing can be changed per placement.",
   "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
    "2": {
     "label": "Player item type",
     "help": "Item box item type for human players.",
@@ -351,7 +463,13 @@
   "group": "Scene",
   "files": [],
   "help": "A plain flag that none of the game's courses use.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "104": {
   "name": "flagBlend",
@@ -359,7 +477,13 @@
   "group": "Decoration",
   "files": [],
   "help": "Animated course flag.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "105": {
   "name": "gnd_sphere",
@@ -367,7 +491,13 @@
   "group": "Scene",
   "files": [],
   "help": "Left over from development: rolling test ground. None of the game's courses use it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "106": {
   "name": "gnd_trapezoid",
@@ -375,7 +505,13 @@
   "group": "Scene",
   "files": [],
   "help": "Left over from development. None of the game's courses use it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "107": {
   "name": "gnd_wave1",
@@ -383,7 +519,13 @@
   "group": "Scene",
   "files": [],
   "help": "Left over from development: ground that moves like a wave.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "108": {
   "name": "gnd_wave2",
@@ -391,7 +533,13 @@
   "group": "Scene",
   "files": [],
   "help": "Left over from development: ground that moves like a wave.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "109": {
   "name": "gnd_wave3",
@@ -399,7 +547,13 @@
   "group": "Scene",
   "files": [],
   "help": "Left over from development: ground that moves like a wave.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "110": {
   "name": "gnd_wave4",
@@ -407,7 +561,13 @@
   "group": "Scene",
   "files": [],
   "help": "Left over from development: ground that moves like a wave.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "111": {
   "name": "sun",
@@ -417,7 +577,13 @@
    "sun.brres"
   ],
   "help": "Sun and lighting effect used by desert courses.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "112": {
   "name": "woodbox",
@@ -429,7 +595,42 @@
    "woodbox.brres"
   ],
   "help": "A wooden box that breaks when hit, from DS Delfino Square.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Item inside",
+    "help": "What is inside when it breaks: the same list as for item boxes.",
+    "choices": {
+     "0": "Default",
+     "1": "Banana",
+     "2": "Mushroom",
+     "3": "Triple Mushrooms",
+     "4": "Star",
+     "5": "Triple Green Shells",
+     "6": "Banana or Mushroom",
+     "7": "Green Shell",
+     "8": "Bob-omb",
+     "9": "Red Shell",
+     "10": "Mega Mushroom",
+     "11": "Thunder Cloud",
+     "12": "Star or Mushroom",
+     "13": "Empty (gives a Mushroom)",
+     "14": "Empty (gives a Mushroom)",
+     "15": "Empty (gives a Mushroom)",
+     "16": "Empty (gives a Mushroom)",
+     "597": "Default (0x255)"
+    }
+   },
+   "3": {
+    "label": "Chance of an item",
+    "help": "How often there is an item inside, in percent. 100 is always, 0 never.",
+    "choices": {}
+   }
+  }
  },
  "113": {
   "name": "KmoonZ",
@@ -439,7 +640,13 @@
    "KmoonZ.brres"
   ],
   "help": "The moon of Rainbow Road.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "114": {
   "name": "sunDS",
@@ -449,7 +656,18 @@
    "sunDS.brres"
   ],
   "help": "The sun of DS Desert Hills, which goes together with the Fire Snakes. Works in few slots.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Appears after",
+    "help": "When the sun starts to move. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   }
+  }
  },
  "115": {
   "name": "coin",
@@ -496,7 +714,19 @@
   "group": "Scene",
   "files": [],
   "help": "Gives an item directly. Not used in the game's courses. More than about eleven are said to freeze online races.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Item",
+    "help": "The item that lies here.",
+    "choices": {
+     "0": "Green Shell",
+     "1": "Red Shell",
+     "2": "Banana",
+     "3": "Mushroom",
+     "4": "Star"
+    }
+   }
+  }
  },
  "118": {
   "name": "s_itembox",
@@ -506,7 +736,18 @@
    "itembox.brres"
   ],
   "help": "An item box used on Bowser's Castle, Rainbow Road, Grumble Volcano and Thwomp Desert. Said to be risky on steep ground.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "7": {
+    "label": "Height above the ground",
+    "help": "How far above its position the box floats, in game units.",
+    "choices": {}
+   }
+  }
  },
  "119": {
   "name": "pile_coin",
@@ -528,7 +769,18 @@
    "itembox.brres"
   ],
   "help": "An item box that travels along a route.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Starts at route point",
+    "help": "The point of its route where the box begins. The first one is 0.",
+    "choices": {}
+   }
+  }
  },
  "202": {
   "name": "MashBalloonGC",
@@ -560,7 +812,33 @@
    "WLwallGC.kcl"
   ],
   "help": "A piece of wall from GCN Waluigi Stadium.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Wait before moving",
+    "help": "Frames before the wall moves in each round. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Wait after moving",
+    "help": "Frames it stays there before it goes back. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Speed",
+    "help": "Units it moves per frame. 0 keeps the wall still.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Distance",
+    "help": "How far it moves, in game units.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Head start",
+    "help": "How many frames into its round it begins. Give the walls different numbers so they take turns.",
+    "choices": {}
+   }
+  }
  },
  "204": {
   "name": "CarA1",
@@ -570,7 +848,18 @@
    "CarA1.brres"
   ],
   "help": "An ordinary car that drives along a route. None of the game's courses place it; Moonview Highway uses Traffic car instead.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Top speed",
+    "help": "How fast the car drives, in game units per frame.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Getting up to speed",
+    "help": "How quickly it speeds up and slows down. 10 adds 1 to its speed every frame.",
+    "choices": {}
+   }
+  }
  },
  "205": {
   "name": "basabasa",
@@ -626,7 +915,18 @@
    "HeyhoShipGBA.brres"
   ],
   "help": "The pirate ship of GBA Shy Guy Beach. It fires the Shy Guy cannonballs. Works only in that slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Bobbing height",
+    "help": "How far the ship rises and sinks as it sails, in game units.",
+    "choices": {}
+   }
+  }
  },
  "207": {
   "name": "koopaBall",
@@ -638,7 +938,13 @@
    "koopaBall.brres"
   ],
   "help": "Fireballs spat by the Bowser statue in Bowser's Castle.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "208": {
   "name": "kart_truck",
@@ -718,7 +1024,18 @@
    "skyship.brres"
   ],
   "help": "A flying ship that only appears in the ending film.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Bobbing height",
+    "help": "How far it rises and sinks as it floats, in game units.",
+    "choices": {}
+   }
+  }
  },
  "211": {
   "name": "w_woodbox",
@@ -730,7 +1047,60 @@
    "woodbox.brres"
   ],
   "help": "A wooden box riding a conveyor belt in Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Item inside",
+    "help": "What is inside when it breaks: the same list as for item boxes.",
+    "choices": {
+     "0": "Default",
+     "1": "Banana",
+     "2": "Mushroom",
+     "3": "Triple Mushrooms",
+     "4": "Star",
+     "5": "Triple Green Shells",
+     "6": "Banana or Mushroom",
+     "7": "Green Shell",
+     "8": "Bob-omb",
+     "9": "Red Shell",
+     "10": "Mega Mushroom",
+     "11": "Thunder Cloud",
+     "12": "Star or Mushroom",
+     "13": "Empty (gives a Mushroom)",
+     "14": "Empty (gives a Mushroom)",
+     "15": "Empty (gives a Mushroom)",
+     "16": "Empty (gives a Mushroom)",
+     "597": "Default (0x255)"
+    }
+   },
+   "3": {
+    "label": "Chance of an item",
+    "help": "How often there is an item inside, in percent. 100 is always, 0 never.",
+    "choices": {}
+   },
+   "5": {
+    "label": "The first one",
+    "help": "When the first crate sets off.",
+    "choices": {
+     "0": "Right away",
+     "1": "After the time between"
+    }
+   },
+   "6": {
+    "label": "Time between",
+    "help": "Frames between one crate and the next. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "7": {
+    "label": "How many",
+    "help": "How many crates are on the way, one behind another. 0 gives 5.",
+    "choices": {}
+   }
+  }
  },
  "212": {
   "name": "w_itembox",
@@ -740,7 +1110,31 @@
    "itembox.brres"
   ],
   "help": "An item box riding along a belt or cart, from Toad's Factory and Wario's Gold Mine.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "5": {
+    "label": "The first one",
+    "help": "When the first box sets off. Any number but 0 means it waits.",
+    "choices": {
+     "0": "Right away",
+     "1": "After the time between"
+    }
+   },
+   "6": {
+    "label": "Time between",
+    "help": "Frames between one box and the next. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "7": {
+    "label": "How many",
+    "help": "How many boxes are on the way, one behind another. 0 gives 5.",
+    "choices": {}
+   }
+  }
  },
  "213": {
   "name": "w_itemboxline",
@@ -756,7 +1150,13 @@
    "itembox.brres"
   ],
   "help": "A whole row of item boxes moving together, from Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "214": {
   "name": "VolcanoBall1",
@@ -768,7 +1168,28 @@
    "effect/VolcanoBall1/rk_volc.breft"
   ],
   "help": "A burning rock from Grumble Volcano that flies and lands on the road. Its sound works only in that slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed",
+    "help": "How fast the fireball flies, in game units per frame.",
+    "choices": {}
+   },
+   "2": {
+    "label": "First fireball",
+    "help": "When the first one is thrown. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Time between",
+    "help": "Frames between one fireball and the next. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Burns for",
+    "help": "Frames it keeps burning where it landed. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "215": {
   "name": "penguin_s",
@@ -783,7 +1204,13 @@
    "penguin_s.brres"
   ],
   "help": "A little penguin sliding around, from N64 Sherbet Land. It bumps karts.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "216": {
   "name": "penguin_m",
@@ -796,7 +1223,13 @@
    "penguin_m.brres"
   ],
   "help": "A penguin sliding around, from N64 Sherbet Land. It bumps karts.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "217": {
   "name": "penguin_l",
@@ -808,7 +1241,13 @@
    "penguin_l.brres"
   ],
   "help": "A big penguin from N64 Sherbet Land. It bumps karts.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "218": {
   "name": "castleballoon1",
@@ -818,7 +1257,18 @@
    "castleballoon1.brres"
   ],
   "help": "A balloon floating over Mario Circuit. Scenery.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Bobbing height",
+    "help": "How far it rises and sinks as it floats, in game units.",
+    "choices": {}
+   }
+  }
  },
  "219": {
   "name": "dossunc",
@@ -876,7 +1326,13 @@
    "effect/boble/rk_boble.breft"
   ],
   "help": "A lava bubble jumping out of the lava, from GBA Bowser Castle 3.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "222": {
   "name": "K_bomb_car",
@@ -888,7 +1344,23 @@
    "effect/K_bomb_car/rk_K_bomb_car.breft"
   ],
   "help": "A car with a bomb inside from Moonview Highway. It explodes when hit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Starts at route point",
+    "help": "The point of its route where the car begins. The first one is 0.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Slow speed",
+    "help": "Its speed on the slow stretches, in game units per frame. Points of the route say where it slows down.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Fast speed",
+    "help": "Its speed on the fast stretches, in game units per frame.",
+    "choices": {}
+   }
+  }
  },
  "223": {
   "name": "K_bomb_car_dummy",
@@ -963,7 +1435,13 @@
    "moray.brres"
   ],
   "help": "The eel that lunges out of its pipe in Koopa Cape.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "229": {
   "name": "crab",
@@ -1087,7 +1565,18 @@
    "effect/HeyhoBallGBA/rk_HeyhoBallGBA.breft"
   ],
   "help": "A cannonball from the Shy Guy ship. Needs the ship in the same track. Works only in the GBA Shy Guy Beach slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Ball number",
+    "help": "The number of this cannonball. The ship drops them by number, so give every ball its own.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Fall time",
+    "help": "Frames from the ship to the ground. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "235": {
   "name": "Twanwan",
@@ -1097,7 +1586,28 @@
    "Twanwan.brres"
   ],
   "help": "The Chain Chomp of Chain Chomp Wheel, tied to a post.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Swing width",
+    "help": "How far it swings to each side as it rolls, in game units.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Swing time",
+    "help": "Frames for one full swing. 0 rolls straight. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Swings after",
+    "help": "Frames it rolls before it starts to swing. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "236": {
   "name": "cruiserR",
@@ -1109,7 +1619,13 @@
    "effect/cruiser/rk_cruiser.breft"
   ],
   "help": "A cruise ship that sails past, seen from Daisy Circuit and Koopa Cape.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "237": {
   "name": "bird",
@@ -1119,7 +1635,18 @@
    "bird.brres"
   ],
   "help": "Birds flying in GCN DK Mountain. Scenery.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Flying speed",
+    "help": "How fast the birds fly, in game units per frame.",
+    "choices": {}
+   },
+   "2": {
+    "label": "How many",
+    "help": "Birds in the flock. 0 gives 5.",
+    "choices": {}
+   }
+  }
  },
  "238": {
   "name": "sin_itembox",
@@ -1129,7 +1656,23 @@
    "itembox.brres"
   ],
   "help": "An item box that swings from side to side.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Swing time",
+    "help": "Frames for one full swing. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Waits first",
+    "help": "Frames before it starts to swing. Give neighbours different numbers so they swing one after another. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "7": {
+    "label": "Height above the ground",
+    "help": "How far above its position the box floats, in game units.",
+    "choices": {}
+   }
+  }
  },
  "239": {
   "name": "Twanwan_ue",
@@ -1179,7 +1722,23 @@
    "effect/K_bomb_car1/rk_K_bomb_car.breft"
   ],
   "help": "A second version of the bomb car. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Starts at route point",
+    "help": "The point of its route where the car begins. The first one is 0.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Slow speed",
+    "help": "Its speed on the slow stretches, in game units per frame. Points of the route say where it slows down.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Fast speed",
+    "help": "Its speed on the fast stretches, in game units per frame.",
+    "choices": {}
+   }
+  }
  },
  "301": {
   "name": "dummy",
@@ -1197,7 +1756,13 @@
    "dokan_sfc.brres"
   ],
   "help": "The green pipe of SNES Mario Circuit 3. Solid.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "303": {
   "name": "castletree1",
@@ -1207,7 +1772,13 @@
    "castletree1.brres"
   ],
   "help": "A tree from Mario Circuit. Karts drive through it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "304": {
   "name": "castletree1c",
@@ -1331,7 +1902,23 @@
    "obakeblockSFC.brres"
   ],
   "help": "A road block of SNES Ghost Valley 2 that falls when driven on. In other slots it is only a picture: it isn't solid and doesn't fall.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Not used",
+    "help": "The game's code for this block doesn't read this.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Falls after: seconds",
+    "help": "In time trials and online races the block falls by itself after this many seconds, plus the frames below. In other races it only falls when someone drives on it. With 0 in both it never falls by itself. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "3": {
+    "label": "Falls after: extra frames",
+    "help": "Added to the seconds above. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "317": {
   "name": "WLarrowGC",
@@ -1341,7 +1928,13 @@
    "WLarrowGC.brres"
   ],
   "help": "The glowing arrow sign of GCN Waluigi Stadium.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "318": {
   "name": "WLscreenGC",
@@ -1351,7 +1944,13 @@
    "WLscreenGC.brres"
   ],
   "help": "The big screen of GCN Waluigi Stadium.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "319": {
   "name": "WLdokanGC",
@@ -1412,7 +2011,13 @@
    "pylon01.brres"
   ],
   "help": "A cone that is knocked over when hit, from Daisy Circuit. Works fully in few slots; about 30 at most.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Colour",
+    "help": "Which of the colours in its model the cone has, counted from 0.",
+    "choices": {}
+   }
+  }
  },
  "325": {
   "name": "PalmTree",
@@ -1422,7 +2027,13 @@
    "PalmTree.brres"
   ],
   "help": "A palm from Coconut Mall.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "326": {
   "name": "parasol",
@@ -1444,7 +2055,13 @@
    "effect/cruiser/rk_cruiser.breft"
   ],
   "help": "The large ship lying at Daisy Circuit. Scenery.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "328": {
   "name": "K_sticklift00",
@@ -1454,7 +2071,13 @@
    "K_sticklift00.brres"
   ],
   "help": "A ski-lift platform from DK Summit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "329": {
   "name": "heyho2",
@@ -1495,7 +2118,18 @@
    "truckChimSmk.brres"
   ],
   "help": "Smoke rising from the chimneys of Wario's Gold Mine and Maple Treeway.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Time between puffs",
+    "help": "Seconds between puffs, for the rhythms that use it.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Rhythm",
+    "help": "Which of the smoke rhythms it plays, 0 to 4. Rhythms 2 and 4 use the time above. How each one looks has to be tried in the game.",
+    "choices": {}
+   }
+  }
  },
  "333": {
   "name": "MiiObj01",
@@ -1505,7 +2139,13 @@
    "MiiObj01.brres"
   ],
   "help": "Mii decoration from the ending film.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "334": {
   "name": "MiiObj02",
@@ -1515,7 +2155,13 @@
    "MiiObj02.brres"
   ],
   "help": "Mii decoration from the ending film.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "335": {
   "name": "MiiObj03",
@@ -1525,7 +2171,13 @@
    "MiiObj03.brres"
   ],
   "help": "Mii decoration from the ending film.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "336": {
   "name": "gardentreeDS",
@@ -1655,7 +2307,13 @@
    "Piston.brres"
   ],
   "help": "A moving piston from Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "349": {
   "name": "oilSFC",
@@ -1665,7 +2323,13 @@
    "oilSFC.brres"
   ],
   "help": "An oil puddle from SNES Mario Circuit 3. Karts spin on it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "350": {
   "name": "DKmarutaGCc",
@@ -1713,7 +2377,13 @@
    "effect/dossun/rk_dossun.breft"
   ],
   "help": "The Thwomp of N64 Bowser's Castle. It drops down and squashes karts.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "355": {
   "name": "TownTreeDS",
@@ -1733,7 +2403,13 @@
    "Ksticketc.brres"
   ],
   "help": "The bar of the toll booth on Moonview Highway. It opens for cars and trucks only in that slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "357": {
   "name": "monte_a",
@@ -1743,7 +2419,31 @@
    "monte_a.brres"
   ],
   "help": "A Pianta watching the race.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Gets going",
+    "help": "What makes the Pianta start.",
+    "choices": {
+     "0": "When a racer is near",
+     "1": "By the clock"
+    }
+   },
+   "3": {
+    "label": "First time",
+    "help": "Only by the clock: frames before the Pianta starts for the first time. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Time between",
+    "help": "Only by the clock: frames before it starts again. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "358": {
   "name": "MiiStatueM1",
@@ -1753,7 +2453,13 @@
    "MiiStatueM1.brres"
   ],
   "help": "A statue with a Mii's face, from Block Plaza.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "359": {
   "name": "ShMiiObj01",
@@ -1763,7 +2469,13 @@
    "ShMiiObj01.brres"
   ],
   "help": "Mii decoration for Coconut Mall's shops. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "360": {
   "name": "ShMiiObj02",
@@ -1773,7 +2485,13 @@
    "ShMiiObj02.brres"
   ],
   "help": "Mii decoration for Coconut Mall's shops. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "361": {
   "name": "ShMiiObj03",
@@ -1783,7 +2501,13 @@
    "ShMiiObj03.brres"
   ],
   "help": "Mii decoration for Coconut Mall's shops. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "362": {
   "name": "Hanabi",
@@ -1794,7 +2518,13 @@
    "effect/Hanabi/rk_stHanabi.breft"
   ],
   "help": "Fireworks in the sky.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Time between",
+    "help": "Frames between one launch and the next. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "363": {
   "name": "miiposter",
@@ -1804,7 +2534,13 @@
    "miiposter.brres"
   ],
   "help": "A poster with a Mii. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "364": {
   "name": "dk_miiobj00",
@@ -1814,7 +2550,13 @@
    "dk_miiobj00.brres"
   ],
   "help": "Mii decoration from DK Summit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "365": {
   "name": "light_house",
@@ -1834,7 +2576,16 @@
    "r_parasol.brres"
   ],
   "help": "A turning sunshade from GBA Shy Guy Beach.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Look",
+    "help": "Which of its two animations it plays.",
+    "choices": {
+     "0": "First",
+     "1": "Second"
+    }
+   }
+  }
  },
  "367": {
   "name": "obakeblock2SFCc",
@@ -1844,7 +2595,23 @@
    "obakeblockSFC.brres"
   ],
   "help": "Another shape of the falling Ghost Valley block. Solid only in the SNES Ghost Valley 2 slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Not used",
+    "help": "The game's code for this block doesn't read this.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Falls after: seconds",
+    "help": "In time trials and online races the block falls by itself after this many seconds, plus the frames below. In other races it only falls when someone drives on it. With 0 in both it never falls by itself. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "3": {
+    "label": "Falls after: extra frames",
+    "help": "Added to the seconds above. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "368": {
   "name": "obakeblock3SFCc",
@@ -1854,7 +2621,23 @@
    "obakeblockSFC.brres"
   ],
   "help": "Another shape of the falling Ghost Valley block. Solid only in the SNES Ghost Valley 2 slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Not used",
+    "help": "The game's code for this block doesn't read this.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Falls after: seconds",
+    "help": "In time trials and online races the block falls by itself after this many seconds, plus the frames below. In other races it only falls when someone drives on it. With 0 in both it never falls by itself. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "3": {
+    "label": "Falls after: extra frames",
+    "help": "Added to the seconds above. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "369": {
   "name": "koopaFigure",
@@ -1866,7 +2649,13 @@
    "koopaFigure.brres"
   ],
   "help": "The big Bowser statue of Bowser's Castle, which spits fireballs.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "370": {
   "name": "pukupuku",
@@ -1876,7 +2665,13 @@
    "pukupuku.brres"
   ],
   "help": "Cheep Cheeps swimming or jumping, from Koopa Cape and Coconut Mall's fountain.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "371": {
   "name": "v_stand1",
@@ -1903,7 +2698,13 @@
    "effect/leaf_effect/rk_leaf_effect.breft"
   ],
   "help": "Leaves whirling up in Maple Treeway.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "374": {
   "name": "karehayama",
@@ -1915,7 +2716,42 @@
    "karehayama.brres"
   ],
   "help": "A pile of leaves from Maple Treeway that scatters when driven through. In the game it can hide items.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Item inside",
+    "help": "What is inside when it breaks: the same list as for item boxes.",
+    "choices": {
+     "0": "Default",
+     "1": "Banana",
+     "2": "Mushroom",
+     "3": "Triple Mushrooms",
+     "4": "Star",
+     "5": "Triple Green Shells",
+     "6": "Banana or Mushroom",
+     "7": "Green Shell",
+     "8": "Bob-omb",
+     "9": "Red Shell",
+     "10": "Mega Mushroom",
+     "11": "Thunder Cloud",
+     "12": "Star or Mushroom",
+     "13": "Empty (gives a Mushroom)",
+     "14": "Empty (gives a Mushroom)",
+     "15": "Empty (gives a Mushroom)",
+     "16": "Empty (gives a Mushroom)",
+     "597": "Default (0x255)"
+    }
+   },
+   "3": {
+    "label": "Chance of an item",
+    "help": "How often there is an item inside, in percent. 100 is always, 0 never.",
+    "choices": {}
+   }
+  }
  },
  "375": {
   "name": "EarthRing",
@@ -1925,7 +2761,13 @@
    "EarthRing.brres"
   ],
   "help": "A shining ring from Rainbow Road.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "376": {
   "name": "SpaceSun",
@@ -1935,7 +2777,13 @@
    "SpaceSun.brres"
   ],
   "help": "The sun as seen from space, from Rainbow Road.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "377": {
   "name": "BlackHole",
@@ -1955,7 +2803,13 @@
    "effect/StarRing/rk_StarRing.breft"
   ],
   "help": "A ring of stars from Rainbow Road.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "379": {
   "name": "M_obj_kanban",
@@ -1973,7 +2827,13 @@
    "MiiStatueL1.brres"
   ],
   "help": "A statue with a Mii's face, from Daisy Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "381": {
   "name": "MiiStatueD1",
@@ -1983,7 +2843,13 @@
    "MiiStatueD1.brres"
   ],
   "help": "A statue with a Mii's face, from Daisy Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "382": {
   "name": "MiiSphinxY1",
@@ -1991,7 +2857,13 @@
   "group": "Scene",
   "files": [],
   "help": "A sphinx with a Mii's face. Not placed by any course.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "383": {
   "name": "MiiSphinxY2",
@@ -2001,7 +2873,13 @@
    "MiiSphinxY2.brres"
   ],
   "help": "A sphinx with a Mii's face, from Dry Dry Ruins.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "384": {
   "name": "FlagA5",
@@ -2021,7 +2899,13 @@
    "CarB.brres"
   ],
   "help": "Another ordinary car. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "386": {
   "name": "FlagA4",
@@ -2040,7 +2924,28 @@
    "effect/Steam/rk_steam.breft"
   ],
   "help": "Puffs of steam from Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Not used",
+    "help": "The game's code for steam doesn't read this. Use the first wait below for steam that takes turns.",
+    "choices": {}
+   },
+   "2": {
+    "label": "First wait",
+    "help": "Frames before it blows for the first time. 0 uses the pause below. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Pause",
+    "help": "Frames between one burst and the next. 0 blows without stopping. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Blows for",
+    "help": "Frames one burst lasts. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "388": {
   "name": "Alarm",
@@ -2051,7 +2956,13 @@
    "effect/Alarm/rk_alarm.breft"
   ],
   "help": "The turning warning light of Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "389": {
   "name": "group_monte_a",
@@ -2061,7 +2972,13 @@
    "group_monte_a.brres"
   ],
   "help": "A group of Piantas watching the race.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "390": {
   "name": "MiiStatueL2",
@@ -2071,7 +2988,13 @@
    "MiiStatueL2.brres"
   ],
   "help": "A statue with a Mii's face, from Block Plaza.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "391": {
   "name": "MiiStatueD2",
@@ -2081,7 +3004,13 @@
    "MiiStatueD2.brres"
   ],
   "help": "A statue with a Mii's face, from Block Plaza.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "392": {
   "name": "MiiStatueP1",
@@ -2091,7 +3020,13 @@
    "MiiStatueP1.brres"
   ],
   "help": "A statue with a Mii's face, from Block Plaza.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "393": {
   "name": "SentakuDS",
@@ -2111,7 +3046,13 @@
    "fks_screen_wii.brres"
   ],
   "help": "The big screen of Funky Stadium.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "395": {
   "name": "KoopaFigure64",
@@ -2123,7 +3064,26 @@
    "effect/KoopaFigure64/rk_koopaFire.breft"
   ],
   "help": "The Bowser statue of N64 Bowser's Castle, which breathes fire. The game is said to freeze if its start delay is 0.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Working distance",
+    "help": "How near a racer has to be for the figure to act, in game units.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Extra effect",
+    "help": "Switches on the effect that belongs to it and the danger of touching it, most likely its fire. Not tried in the game yet.",
+    "choices": {
+     "0": "Off",
+     "1": "On"
+    }
+   },
+   "3": {
+    "label": "First time",
+    "help": "When it acts for the first time. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   }
+  }
  },
  "396": {
   "name": "b_teresa",
@@ -2133,7 +3093,13 @@
    "b_teresa.brres"
   ],
   "help": "Boos drifting around in SNES Ghost Valley 2.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "397": {
   "name": "MiiStatueDK1",
@@ -2141,7 +3107,13 @@
   "group": "Scene",
   "files": [],
   "help": "A statue with a Mii's face. Not placed by any course.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "398": {
   "name": "MiiKanban",
@@ -2151,7 +3123,13 @@
    "MiiKanban.brres"
   ],
   "help": "A billboard with a Mii, seen in the ending film.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "399": {
   "name": "BGteresaSFC",
@@ -2161,7 +3139,13 @@
    "BGteresaSFC.brres"
   ],
   "help": "Faint ghosts in the background of SNES Ghost Valley 2.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "401": {
   "name": "kuribo",
@@ -2231,6 +3215,11 @@
    "1": {
     "label": "Following cows",
     "help": "Number of cows behind the leader; the supported maximum is not documented.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Starts at route point",
+    "help": "The point of its route where the cow begins. The first one is 0.",
     "choices": {}
    },
    "3": {
@@ -2308,6 +3297,16 @@
    "1": {
     "label": "Chain length",
     "help": "Chain length in game units.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Pause between lunges",
+    "help": "Frames before the Chain Chomp picks someone to lunge at again. It waits four times as long before it goes for the same racer twice. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Extra leap",
+    "help": "Added to how far it lunges, in game units. 0 is 4800.",
     "choices": {}
    },
    "4": {
@@ -2489,7 +3488,18 @@
    "heyho.brres"
   ],
   "help": "The Shy Guy snowboarding across DK Summit. It hits karts.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Top speed",
+    "help": "Its speed at the lowest point of the slope. It loses speed on the way up, as on a real half-pipe.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Colour",
+    "help": "Which of the colours in its model the Shy Guy wears, counted from 0.",
+    "choices": {}
+   }
+  }
  },
  "413": {
   "name": "Press",
@@ -2502,6 +3512,11 @@
   ],
   "help": "Moving press obstacle.",
   "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
    "2": {
     "label": "Start delay",
     "help": "Frames before the first press.",
@@ -2736,7 +3751,23 @@
    "effect/FireSnake/rk_fireSnake.breft"
   ],
   "help": "The Fire Snake version used in Grumble Volcano.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Waits first",
+    "help": "Frames before the snake comes down. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Second time",
+    "help": "A time in frames. Stored by the game, but what it changes is not confirmed.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Falls from",
+    "help": "How high above its position it starts to fall, in game units.",
+    "choices": {}
+   }
+  }
  },
  "425": {
   "name": "honeBall",
@@ -2748,7 +3779,13 @@
    "honeBall.brres"
   ],
   "help": "A bone ball left in the files. Not placed by any course.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "426": {
   "name": "puchi_pakkun",
@@ -2759,7 +3796,13 @@
    "puchi_pakkun.brres"
   ],
   "help": "Small Piranha Plant obstacle from N64 Mario Raceway.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "427": {
   "name": "sanbo_big",
@@ -2772,7 +3815,13 @@
    "sanbo.brres"
   ],
   "help": "Large Pokey variant used in a tournament.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "428": {
   "name": "sanbo_big",
@@ -2785,7 +3834,13 @@
    "sanbo.brres"
   ],
   "help": "Large Pokey variant used in a tournament.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "501": {
   "name": "kinoko_ud",
@@ -2841,7 +3896,36 @@
    "kinoko_r.kcl"
   ],
   "help": "A mushroom from Mushroom Gorge that bends and throws karts up. The favourite bouncy mushroom of custom tracks.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Colour",
+    "help": "Which of the colours in its model it wears.",
+    "choices": {
+     "0": "First colour",
+     "1": "Second colour"
+    }
+   },
+   "2": {
+    "label": "Bend angle",
+    "help": "How far the mushroom bends, in degrees.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Bend time",
+    "help": "Frames for one full bend, there and back. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Head start",
+    "help": "How many frames into its movement it begins.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Depth",
+    "help": "Lowers the point it bends around, in game units.",
+    "choices": {}
+   }
+  }
  },
  "503": {
   "name": "VolcanoRock1",
@@ -2853,7 +3937,33 @@
    "VolcanoRock2.kcl"
   ],
   "help": "A piece of the road in Grumble Volcano that breaks away.",
-  "settings": {}
+  "settings": {
+   "2": {
+    "label": "Out and back time",
+    "help": "Frames for one full trip out and back. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Distance",
+    "help": "How far it moves forwards and backwards, in game units.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Head start",
+    "help": "How many frames into its movement it begins. Give neighbours different numbers so they do not move together.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Up and down time",
+    "help": "Frames for one full trip up and down. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "6": {
+    "label": "Height",
+    "help": "How far it moves up and down each way, in game units.",
+    "choices": {}
+   }
+  }
  },
  "504": {
   "name": "bulldozer_left",
@@ -2864,7 +3974,33 @@
    "bulldozer_left.kcl"
   ],
   "help": "A bulldozer pushing across the road in Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Push distance",
+    "help": "How far it pushes out, in game units.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Moving time",
+    "help": "Frames spent moving in one round, out and back together. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Head start",
+    "help": "How far into its round it begins. The game doubles this number: 60 is 120 frames, or 2 seconds.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Pause at each end",
+    "help": "Frames it waits when it is all the way in or out. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "505": {
   "name": "bulldozer_right",
@@ -2875,7 +4011,33 @@
    "bulldozer_right.kcl"
   ],
   "help": "A bulldozer pushing across the road in Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Push distance",
+    "help": "How far it pushes out, in game units.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Moving time",
+    "help": "Frames spent moving in one round, out and back together. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Head start",
+    "help": "How far into its round it begins. The game doubles this number: 60 is 120 frames, or 2 seconds.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Pause at each end",
+    "help": "Frames it waits when it is all the way in or out. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "506": {
   "name": "kinoko_nm",
@@ -2889,7 +4051,16 @@
    "kinoko_r.kcl"
   ],
   "help": "A mushroom from Mushroom Gorge that you can drive on.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Colour",
+    "help": "Which of the colours in its model it wears.",
+    "choices": {
+     "0": "First colour",
+     "1": "Second colour"
+    }
+   }
+  }
  },
  "507": {
   "name": "Crane",
@@ -2900,7 +4071,38 @@
    "Crane.kcl"
   ],
   "help": "The crane of Toad's Factory. Its sound works only in that slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Out and back time",
+    "help": "Frames for one full trip out and back. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Distance",
+    "help": "How far it moves to its left and right, in game units.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Head start",
+    "help": "How many frames into its movement it begins. Give neighbours different numbers so they do not move together.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Up and down time",
+    "help": "Frames for one full trip up and down. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "6": {
+    "label": "Height",
+    "help": "How far it moves up and down each way, in game units.",
+    "choices": {}
+   }
+  }
  },
  "508": {
   "name": "VolcanoPiece",
@@ -2952,7 +4154,48 @@
    "VolcanoPiece9c.kcl"
   ],
   "help": "A part of Grumble Volcano that crumbles during the race. Its sound works only in that slot.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Which piece",
+    "help": "The number of the road piece. It picks the model VolcanoPiece1, VolcanoPiece2 and so on.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Shakes after (150cc)",
+    "help": "Seconds of the race before the piece starts to shake at 150cc. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "3": {
+    "label": "Falls later (150cc)",
+    "help": "Seconds between shaking and falling at 150cc.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Shakes after (100cc)",
+    "help": "Seconds of the race before the piece starts to shake at 100cc. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "5": {
+    "label": "Falls later (100cc)",
+    "help": "Seconds between shaking and falling at 100cc.",
+    "choices": {}
+   },
+   "6": {
+    "label": "Shakes after (50cc)",
+    "help": "Seconds of the race before the piece starts to shake at 50cc. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "7": {
+    "label": "Falls later (50cc)",
+    "help": "Seconds between shaking and falling at 50cc.",
+    "choices": {}
+   },
+   "8": {
+    "label": "Extra frames",
+    "help": "Frames added to every fall, so pieces next to each other fall one after another. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "509": {
   "name": "FlamePole",
@@ -2965,7 +4208,23 @@
    "effect/FlamePole/rk_flamePole.breft"
   ],
   "help": "A pillar of fire shooting up in Bowser's Castle.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Pause",
+    "help": "Frames between two eruptions. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "2": {
+    "label": "First eruption",
+    "help": "When it erupts for the first time. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Height",
+    "help": "How high it shoots. 0 lets the game choose, so neighbours differ.",
+    "choices": {}
+   }
+  }
  },
  "510": {
   "name": "TwistedWay",
@@ -2975,7 +4234,13 @@
    "TwistedWay.brres"
   ],
   "help": "The rolling, waving corridor floor of Bowser's Castle.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "511": {
   "name": "TownBridgeDSc",
@@ -2988,7 +4253,28 @@
    "TownBridgeDS3.kcl"
   ],
   "help": "The bridge of DS Delfino Square that opens and closes.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Opening angle",
+    "help": "How far the bridge opens, in degrees.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Moving time",
+    "help": "Frames it takes to open, and the same again to close. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "3": {
+    "label": "First hold",
+    "help": "Frames it stays put between its two movements. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Second hold",
+    "help": "Frames it stays put after the second movement, before the next round. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "512": {
   "name": "DKship64",
@@ -3002,7 +4288,13 @@
    "group_enemy_b.brres"
   ],
   "help": "The steamboat of N64 DK's Jungle Parkway.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "513": {
   "name": "kinoko_kuki",
@@ -3020,7 +4312,13 @@
    "DKturibashiGC.brres"
   ],
   "help": "The rope bridge of GCN DK Mountain, which sways.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "515": {
   "name": "FlamePoleEff",
@@ -3038,7 +4336,13 @@
    "aurora.brres"
   ],
   "help": "The shimmering, waving road of light from Rainbow Road.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "517": {
   "name": "venice_saku",
@@ -3049,7 +4353,23 @@
    "venice_saku.kcl"
   ],
   "help": "The fence of Delfino Pier.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Moves after",
+    "help": "When the fence starts to move. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240. The last fence on the track decides for all of them.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Moving time",
+    "help": "Frames the movement takes. 60 frames are 1 second. The last fence on the track decides for all of them.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Not used",
+    "help": "The game stores this, but nothing that uses it was found.",
+    "choices": {}
+   }
+  }
  },
  "518": {
   "name": "casino_roulette",
@@ -3060,7 +4380,13 @@
    "casino_roulette.kcl"
   ],
   "help": "The turning wheel floor of Chain Chomp Wheel. The game is said to crash when the model's texture animation is missing.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "519": {
   "name": "BossField01_OBJ1",
@@ -3081,7 +4407,28 @@
    "effect/dc_pillar/rk_dc_pillar.breft"
   ],
   "help": "A pillar of Dry Dry Ruins that falls over.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Falls after (150cc)",
+    "help": "When the pillar falls at 150cc. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Falls by",
+    "help": "How far it tips over, in degrees. 90 lies flat.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Falls after (100cc)",
+    "help": "When the pillar falls at 100cc. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Falls after (50cc)",
+    "help": "When the pillar falls at 50cc. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   }
+  }
  },
  "521": {
   "name": "dc_sandcone",
@@ -3094,7 +4441,23 @@
    "effect/dc_sandcone/rk_dc_sandcone.breft"
   ],
   "help": "The heap of flowing sand from Dry Dry Ruins.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Growing speed",
+    "help": "How fast the sand rises, in hundredths of a game unit per frame.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Full height",
+    "help": "How far it rises, in game units.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Starts after",
+    "help": "When the sand starts to rise. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   }
+  }
  },
  "522": {
   "name": "venice_hasi",
@@ -3117,7 +4480,13 @@
    "monte_a.brres"
   ],
   "help": "A gondola. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "524": {
   "name": "quicksand",
@@ -3170,7 +4539,13 @@
    "ami.brres"
   ],
   "help": "The rope net of Maple Treeway that karts bounce on.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "527": {
   "name": "M_obj_jump",
@@ -3181,7 +4556,13 @@
    "M_obj_jump.kcl"
   ],
   "help": "A ramp made for missions. Popular in custom tracks because it needs no change to the road.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "528": {
   "name": "starGate",
@@ -3212,7 +4593,28 @@
    "RM_ring3c.kcl"
   ],
   "help": "A ring from the ring missions.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Ring number",
+    "help": "Its place in the order, from 1. Rings are taken one after another.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Stays for",
+    "help": "Seconds before the ring goes on to its next stage. 0 leaves it as it is.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Next stage: seconds",
+    "help": "How long the next stage lasts.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Next stage: extra frames",
+    "help": "Added to the seconds above. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "530": {
   "name": "FlamePole_v",
@@ -3224,7 +4626,28 @@
    "effect/FlamePole_v/rk_flamePole.breft"
   ],
   "help": "A pillar of fire from Bowser's Castle, N64 Bowser's Castle and Grumble Volcano.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Length of one round",
+    "help": "Frames from one eruption to the next. The eruption itself takes 490 frames plus the extra time, so go no lower than that. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "2": {
+    "label": "First eruption",
+    "help": "When the first round starts. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Size",
+    "help": "How large the geyser is, as a multiple. 0 keeps the normal size.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Extra burning time",
+    "help": "Frames added to how long the lava stays up. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "531": {
   "name": "M_obj_s_jump",
@@ -3235,7 +4658,13 @@
    "M_obj_s_jump.kcl"
   ],
   "help": "A smaller ramp made for missions.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "532": {
   "name": "InsekiA",
@@ -3245,7 +4674,31 @@
    "InsekiA.brres"
   ],
   "help": "A falling meteor from Rainbow Road. Scenery.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Direction",
+    "help": "Which way round it circles.",
+    "choices": {
+     "0": "One way",
+     "1": "The other way"
+    }
+   },
+   "3": {
+    "label": "Time for one round",
+    "help": "Frames for one full circle. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Starts at angle",
+    "help": "Where on the circle it begins, in degrees.",
+    "choices": {}
+   }
+  }
  },
  "533": {
   "name": "InsekiB",
@@ -3255,7 +4708,31 @@
    "InsekiB.brres"
   ],
   "help": "Another falling meteor from Rainbow Road. Scenery.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Direction",
+    "help": "Which way round it circles.",
+    "choices": {
+     "0": "One way",
+     "1": "The other way"
+    }
+   },
+   "3": {
+    "label": "Time for one round",
+    "help": "Frames for one full circle. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Starts at angle",
+    "help": "Where on the circle it begins, in degrees.",
+    "choices": {}
+   }
+  }
  },
  "534": {
   "name": "FlamePole_v_big",
@@ -3269,7 +4746,28 @@
    "effect/FlamePole_v_big/rk_flamePoleL.breft"
   ],
   "help": "The large pillar of fire of N64 Bowser's Castle.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Length of one round",
+    "help": "Frames from one eruption to the next. The eruption itself takes 490 frames plus the extra time, so go no lower than that. 60 frames are 1 second.",
+    "choices": {}
+   },
+   "2": {
+    "label": "First eruption",
+    "help": "When the first round starts. Counted in frames from the start of the countdown: 60 frames are 1 second, and \"GO\" comes after 240.",
+    "choices": {}
+   },
+   "3": {
+    "label": "Size",
+    "help": "How large the geyser is, as a multiple. 0 keeps the normal size.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Extra burning time",
+    "help": "Frames added to how long the lava stays up. 60 frames are 1 second.",
+    "choices": {}
+   }
+  }
  },
  "535": {
   "name": "Mdush",
@@ -3280,7 +4778,13 @@
    "Mdush.kcl"
   ],
   "help": "The small boost ramp of Mario Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "536": {
   "name": "HP_pipe",
@@ -3334,7 +4838,13 @@
    "effect/DonkyCannonGC/rk_dkCannon.breft"
   ],
   "help": "The barrel cannon at the start of GCN DK Mountain.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "602": {
   "name": "BeltEasy",
@@ -3344,7 +4854,13 @@
    "BeltEasy.brres"
   ],
   "help": "A straight conveyor belt from Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "603": {
   "name": "BeltCrossing",
@@ -3354,7 +4870,13 @@
    "BeltCrossing.brres"
   ],
   "help": "Two crossing conveyor belts from Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "604": {
   "name": "BeltCurveA",
@@ -3364,7 +4886,31 @@
    "BeltCurveA.brres"
   ],
   "help": "A bent conveyor belt from Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Direction",
+    "help": "Which way the belt runs at first.",
+    "choices": {
+     "0": "Forwards",
+     "1": "Backwards"
+    }
+   },
+   "3": {
+    "label": "First change",
+    "help": "Seconds of the race before the belt changes for the first time. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "4": {
+    "label": "Second change",
+    "help": "Seconds of the race before it changes again. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   }
+  }
  },
  "605": {
   "name": "BeltCurveB",
@@ -3383,7 +4929,38 @@
    "escalator.kcl"
   ],
   "help": "A moving staircase, as in Coconut Mall.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "First speed",
+    "help": "Speed of the steps at the start of the race. 100 is normal; below 0 runs the other way; 0 stands still.",
+    "choices": {}
+   },
+   "3": {
+    "label": "First change",
+    "help": "Seconds of the race before the second speed begins. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "4": {
+    "label": "Second speed",
+    "help": "Speed after the first change. Below 0 runs the other way.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Second change",
+    "help": "Seconds of the race before the third speed begins. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "6": {
+    "label": "Third speed",
+    "help": "Speed after the second change, until the end. Below 0 runs the other way.",
+    "choices": {}
+   }
+  }
  },
  "607": {
   "name": "DonkyCannon_wii",
@@ -3396,7 +4973,13 @@
    "effect/DonkyCannon_wii/rk_dkCannon.breft"
   ],
   "help": "The cannon at the start of DK Summit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "608": {
   "name": "escalator_group",
@@ -3408,7 +4991,38 @@
    "monte_a.brres"
   ],
   "help": "A set of moving staircases, as in Coconut Mall.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "First speed",
+    "help": "Speed of the steps at the start of the race. 100 is normal; below 0 runs the other way; 0 stands still.",
+    "choices": {}
+   },
+   "3": {
+    "label": "First change",
+    "help": "Seconds of the race before the second speed begins. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "4": {
+    "label": "Second speed",
+    "help": "Speed after the first change. Below 0 runs the other way.",
+    "choices": {}
+   },
+   "5": {
+    "label": "Second change",
+    "help": "Seconds of the race before the third speed begins. The count begins with the countdown, 4 seconds before \"GO\".",
+    "choices": {}
+   },
+   "6": {
+    "label": "Third speed",
+    "help": "Speed after the second change, until the end. Below 0 runs the other way.",
+    "choices": {}
+   }
+  }
  },
  "609": {
   "name": "tree_cannon",
@@ -3421,7 +5035,13 @@
    "tree_cannon.brres"
   ],
   "help": "The cannon in the tree at Maple Treeway.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "701": {
   "name": "group_enemy_b",
@@ -3431,7 +5051,13 @@
    "group_enemy_b.brres"
   ],
   "help": "A group of mixed characters watching the race.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "702": {
   "name": "group_enemy_c",
@@ -3441,7 +5067,13 @@
    "group_enemy_c.brres"
   ],
   "help": "A group of mixed characters watching the race.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "703": {
   "name": "taimatsu",
@@ -3452,7 +5084,13 @@
    "effect/taimatsu/rk_taimatsu.breft"
   ],
   "help": "A burning torch.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "704": {
   "name": "truckChimSmkW",
@@ -3464,7 +5102,13 @@
    "truckChimSmkW.brres"
   ],
   "help": "White smoke from the chimneys of Delfino Pier.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "705": {
   "name": "Mstand",
@@ -3482,7 +5126,13 @@
    "dkmonitor.brres"
   ],
   "help": "A hanging screen from DK Summit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "707": {
   "name": "group_enemy_a",
@@ -3492,7 +5142,13 @@
    "group_enemy_a.brres"
   ],
   "help": "A group of mixed characters watching the race.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "708": {
   "name": "FlagB3",
@@ -3520,7 +5176,13 @@
   "group": "Scene",
   "files": [],
   "help": "A group watching the race. None of the game's courses place it.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "711": {
   "name": "FlagB4",
@@ -3540,7 +5202,13 @@
    "group_enemy_e.brres"
   ],
   "help": "A group watching the race on Mario Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "713": {
   "name": "group_monte_L",
@@ -3560,7 +5228,13 @@
    "group_enemy_f.brres"
   ],
   "help": "A group watching the race on Mario Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "715": {
   "name": "FallBsA",
@@ -3611,7 +5285,13 @@
    "ridgemii00.brres"
   ],
   "help": "Mii decoration from Moonview Highway.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "720": {
   "name": "Flash_L",
@@ -3644,7 +5324,17 @@
    "effect/Flash_W/rk_flashWaluigi.breft"
   ],
   "help": "Flashing cameras in the crowd of GCN Waluigi Stadium.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Where",
+    "help": "Which of the three groups of flashes this is.",
+    "choices": {
+     "0": "First group",
+     "1": "Second group",
+     "2": "Third group"
+    }
+   }
+  }
  },
  "723": {
   "name": "Flash_M",
@@ -3676,7 +5366,13 @@
    "MiiSignNoko.brres"
   ],
   "help": "A sign with a Mii, from Koopa Cape.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "726": {
   "name": "UtsuboDokan",
@@ -3707,7 +5403,13 @@
    "effect/DemoEf/rk_demo.breft"
   ],
   "help": "An effect of the winning ceremony.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "729": {
   "name": "Fall_MH",
@@ -3729,7 +5431,17 @@
    "effect/Fall_Y/rk_yoshiFalls.breft"
   ],
   "help": "Falling water. Scenery.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Which part",
+    "help": "Which of the three water effects this is.",
+    "choices": {
+     "0": "First",
+     "1": "Second",
+     "2": "Third"
+    }
+   }
+  }
  },
  "731": {
   "name": "DemoJugemu",
@@ -3741,7 +5453,13 @@
    "effect/DemoJugemu/rk_DemoJugemu.breft"
   ],
   "help": "Lakitu with the camera in the ceremony.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "732": {
   "name": "group_enemy_a_demo",
@@ -3751,7 +5469,13 @@
    "group_enemy_a_demo.brres"
   ],
   "help": "The crowd of the winning ceremony.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "733": {
   "name": "group_monte_a_demo",
@@ -3761,7 +5485,13 @@
    "group_monte_a_demo.brres"
   ],
   "help": "Piantas at the winning ceremony.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "734": {
   "name": "volfall",
@@ -3779,7 +5509,13 @@
    "MiiStatueM2.brres"
   ],
   "help": "A statue with a Mii's face, from DK Summit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "736": {
   "name": "RhMiiKanban",
@@ -3789,7 +5525,13 @@
    "RhMiiKanban.brres"
   ],
   "help": "A billboard with a Mii, from Moonview Highway.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "737": {
   "name": "MiiStatueL3",
@@ -3799,7 +5541,13 @@
    "MiiStatueL3.brres"
   ],
   "help": "A statue with a Mii's face, seen in the ending film.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "738": {
   "name": "MiiSignWario",
@@ -3809,7 +5557,13 @@
    "MiiSignWario.brres"
   ],
   "help": "A sign with a Mii, from Wario's Gold Mine.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "739": {
   "name": "MiiStatueBL1",
@@ -3819,7 +5573,13 @@
    "MiiStatueBL1.brres"
   ],
   "help": "A statue with a Mii's face, from Daisy Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "740": {
   "name": "MiiStatueBD1",
@@ -3829,7 +5589,13 @@
    "MiiStatueBD1.brres"
   ],
   "help": "A statue with a Mii's face, from Daisy Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "741": {
   "name": "Kamifubuki",
@@ -3840,7 +5606,13 @@
    "effect/Kamifubuki/rk_kamifubuki.breft"
   ],
   "help": "Paper confetti at the winning ceremony.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "742": {
   "name": "Crescent64",
@@ -3860,7 +5632,13 @@
    "MiiSighKino.brres"
   ],
   "help": "A sign with a Mii, from Toad's Factory.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "744": {
   "name": "MiiObjD01",
@@ -3870,7 +5648,13 @@
    "MiiObjD01.brres"
   ],
   "help": "Mii decoration from Daisy Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "745": {
   "name": "MiiObjD02",
@@ -3880,7 +5664,13 @@
    "MiiObjD02.brres"
   ],
   "help": "Mii decoration from Daisy Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "746": {
   "name": "MiiObjD03",
@@ -3890,27 +5680,81 @@
    "MiiObjD03.brres"
   ],
   "help": "Mii decoration from Daisy Circuit.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "747": {
   "name": "mare_a",
-  "label": "Shoreline A",
+  "label": "Noki spectator A",
   "group": "Scene",
   "files": [
    "mare_a.brres"
   ],
-  "help": "The waves running onto the sand at GCN Peach Beach.",
-  "settings": {}
+  "help": "A Noki watching the race at GCN Peach Beach. It turns to look at racers and claps.",
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Reacts to racers",
+    "help": "Whether the Noki turns to look at racers and claps for them.",
+    "choices": {
+     "0": "Stands still",
+     "1": "Looks and claps"
+    }
+   },
+   "3": {
+    "label": "Looking distance",
+    "help": "A racer nearer than this gets looked at, in game units.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Clapping distance",
+    "help": "A racer nearer than this gets applause, in game units. Smaller than the looking distance.",
+    "choices": {}
+   }
+  }
  },
  "748": {
   "name": "mare_b",
-  "label": "Shoreline B",
+  "label": "Noki spectator B",
   "group": "Scene",
   "files": [
    "mare_b.brres"
   ],
-  "help": "More waves running onto the sand at GCN Peach Beach.",
-  "settings": {}
+  "help": "A Noki watching the race at GCN Peach Beach. It turns to look at racers and claps.",
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   },
+   "2": {
+    "label": "Reacts to racers",
+    "help": "Whether the Noki turns to look at racers and claps for them.",
+    "choices": {
+     "0": "Stands still",
+     "1": "Looks and claps"
+    }
+   },
+   "3": {
+    "label": "Looking distance",
+    "help": "A racer nearer than this gets looked at, in game units.",
+    "choices": {}
+   },
+   "4": {
+    "label": "Clapping distance",
+    "help": "A racer nearer than this gets applause, in game units. Smaller than the looking distance.",
+    "choices": {}
+   }
+  }
  },
  "749": {
   "name": "EnvKareha",
@@ -3962,7 +5806,13 @@
    "effect/EnvKarehaUp/rk_EnvKarehaUp.breft"
   ],
   "help": "Leaves blown upwards, as in Maple Treeway.",
-  "settings": {}
+  "settings": {
+   "1": {
+    "label": "Speed along the route",
+    "help": "How fast it follows its route, in game units per frame. It does nothing without a route.",
+    "choices": {}
+   }
+  }
  },
  "754": {
   "name": "M_obj_kanban_y",
