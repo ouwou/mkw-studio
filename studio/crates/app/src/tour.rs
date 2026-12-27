@@ -11,7 +11,7 @@ use crate::{App, Lens, Page};
 pub struct Tour { dir: PathBuf, n: usize, wait: u32, pub fake: Vec<Event>, log: String, was: Vec<u8>, at: (usize, usize), start: std::time::Instant }
 impl Tour {
     pub fn from_env() -> Option<Self> {
-        Some(Self { dir: std::env::var_os("MKW_STUDIO_TOUR")?.into(), n: 0, wait: 5, fake: vec![], log: String::new(), was: vec![], at: (0, 0), start: std::time::Instant::now() })
+        Some(Self { dir: std::env::var_os("MKW_STUDIO_TOUR")?.into(), n: std::env::var("MKW_STUDIO_TOUR_FROM").ok().and_then(|s| s.parse().ok()).unwrap_or(0), wait: 5, fake: vec![], log: String::new(), was: vec![], at: (0, 0), start: std::time::Instant::now() })
     }
     fn ok(&mut self, what: &str, good: bool) { self.log += &format!("{} {what}\n", if good { "ok  " } else { "FAIL" }); }
     fn mouse(&mut self, at: Pos2, down: bool) { self.fake.push(Event::PointerMoved(at)); self.fake.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE }); }
@@ -229,6 +229,23 @@ impl Tour {
                 self.ok("undo stills it again", m.anims.slide_of(&m.materials[self.at.0].name).is_none()); self.wait = 5;
             }
             80 => { let bad = a.gpu.bad.len(); self.ok(&format!("every material drawn ({bad} refused)"), bad == 0); self.ok("finished", true); self.end(ctx); }
+            // ---- part two: making new tracks
+            100 => { a.set.library = self.dir.join("library"); _ = std::fs::remove_dir_all(&a.set.library); a.make = Default::default(); a.new_track(); self.wait = 3; }
+            101 | 107 | 112 if a.make.ready.is_none() => { self.n -= 1; if self.start.elapsed().as_secs() > 24 { self.ok(&format!("made in time {:?}", a.toast), false); self.end(ctx); } }
+            101 => { let r = a.make.ready.as_ref().unwrap(); self.ok(&format!("drew a track ({:?})", r.as_ref().map(|r| r.1.seconds)), r.as_ref().is_ok_and(|r| !r.0.problems().iter().any(|p| p.bad))); a.make.sel = Some(4); self.wait = 20; }
+            102 => self.snap(ctx, "40-draw"),
+            103 => { a.make.plan.stops[4].at[1] += 1500.; a.make.plan.theme = "desert".into(); a.make.ready = None; self.wait = 4; }
+            104 => { if a.make.ready.is_none() { self.n -= 1; return; } self.wait = 20; }
+            105 => { self.snap(ctx, "41-desert"); }
+            106 => { a.step_plan(ctx, true); self.ok("undo brings back the meadow", a.make.plan.theme == "meadow"); a.step_plan(ctx, false); a.make.ready = None; }
+            107 => { a.make.name = "Self test".into(); a.keep_track(ctx); self.wait = 60; }
+            108 => { let c = a.course.as_ref().unwrap(); self.ok(&format!("the new track is open: {}", c.name), c.name == "Self test" && a.page == Page::Track); self.snap(ctx, "42-made"); }
+            109 => { let t = a.course.as_ref().unwrap().path.clone(); a.redraw(ctx, &t); self.ok("its drawing opens again", a.make.plan.theme == "desert" && a.page == Page::Make); }
+            110 => { let Some(m) = std::env::var_os("MKW_STUDIO_TOUR_MODEL") else { self.n = 119; return }; a.make = Default::default(); a.bring_model(ctx, m.into()); self.wait = 5; }
+            111 => if a.make.scene.is_none() { self.n -= 1; } else { a.make.ready = None; },
+            112 => { let r = a.make.ready.as_ref().unwrap(); self.ok(&format!("track from a model ({:?})", r.as_ref().map(|r| (r.1.seconds, &r.1.notes))), r.as_ref().is_ok_and(|r| !r.0.problems().iter().any(|p| p.bad))); self.wait = 20; }
+            113 => self.snap(ctx, "43-model"),
+            119 => { self.ok("finished", true); self.end(ctx); }
             _ => {}
         }
     }

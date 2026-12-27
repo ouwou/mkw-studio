@@ -42,7 +42,7 @@ impl Default for Order { fn default() -> Self { Self { scale: 100., surfaces: BT
 pub enum Sky { /** Colours at the top and the horizon. */ Colours { top: [u8; 3], bottom: [u8; 3], stars: bool }, /** The sky of one of the game's tracks, by its number in the list. */ Course(u32), None }
 impl Default for Sky { fn default() -> Self { Sky::Colours { top: [58, 124, 214], bottom: [190, 224, 246], stars: false } } }
 #[derive(Clone, Debug, Default, Serialize)]
-pub struct Report { pub notes: Vec<String>, /** Length of a lap in game units. */ pub lap: f32, /** Seconds a good 150cc lap takes, roughly. */ pub seconds: f32, pub triangles: usize, pub ground: usize, pub bytes: usize }
+pub struct Report { pub notes: Vec<String>, /** How far everything was moved to lie where the game allows it. */ #[serde(skip)] pub moved: Vec3, /** Length of a lap in game units. */ pub lap: f32, /** Seconds a good 150cc lap takes, roughly. */ pub seconds: f32, pub triangles: usize, pub ground: usize, pub bytes: usize }
 
 /// What a material most likely is, going by its name.
 pub fn guess(name: &str) -> i32 {
@@ -100,7 +100,7 @@ fn fall_floor(lo: Vec3, hi: Vec3, y: f32) -> Vec<([[f32; 3]; 3], u16)> {
     let f = |i: usize, k: usize| [a.x + (b.x - a.x) * i as f32 / n as f32, y, a.z + (b.z - a.z) * k as f32 / n as f32];
     (0..n * n).flat_map(|c| { let (i, k) = (c % n, c / n); [([f(i, k), f(i, k + 1), f(i + 1, k + 1)], FALL), ([f(i, k), f(i + 1, k + 1), f(i + 1, k)], FALL)] }).collect()
 }
-fn weight(f: u16) -> f32 { match f & 31 { 2 => 3., 3 => 4., 4 => 8., _ => 1. } }
+fn weight(f: u16) -> f32 { match f & 31 { 2 => 5., 3 => 7., 4 => 12., _ => 1. } }
 fn ground_of(l: &[([[f32; 3]; 3], u16)]) -> Ground { Ground::new(l.iter().filter(|t| matches!(t.1 & 31, 0..=8 | 11 | 19 | 21..=23 | 29)).copied()) }
 
 fn put_f(r: &mut Vec<u8>, l: &[f32]) { for x in l { r.extend(x.to_be_bytes()); } }
@@ -130,7 +130,7 @@ pub fn race(l: &Lap, laps: u8, sun: [u8; 3]) -> Kmp {
             far *= 1.15;
         }
     };
-    let narrow = |i: usize| l.wide[i][0].min(l.wide[i][1]);
+    let narrow = |i: usize| l.road[i][0].min(l.road[i][1]);
     let e = line(180, 1800.);
     for i in &e { let mut r = vec![]; put_f(&mut r, &at(*i).to_array()); put_f(&mut r, &[(narrow(*i) / 50.).clamp(6., 40.)]); r.extend([0, 0, if l.air[*i] { 1 } else { 0 }, 0]); k.rows_mut(b"ENPT").push(r); }
     k.rows_mut(b"ENPH").push(group(e.len()));
@@ -189,14 +189,14 @@ pub fn item_rows(l: &Lap, rows: &[usize]) -> Vec<Vec<u8>> {
     let n = l.path.len();
     rows.iter().flat_map(|i| {
         let i = i % n; let p = Vec3::from(l.path[i]); let d = (Vec3::from(l.path[(i + 2) % n]) - Vec3::from(l.path[(i + n - 2) % n])).with_y(0.).normalize_or(Vec3::Z); let s = vec3(d.z, 0., -d.x);
-        let [a, b] = l.wide[i]; let (a, b) = ((a - 200.).clamp(0., 1500.), (b - 200.).clamp(0., 1500.));
+        let [a, b] = l.road[i]; let (a, b) = ((a - 200.).clamp(0., 1500.), (b - 200.).clamp(0., 1500.));
         let n = (((a + b) / 480.) as usize + 1).clamp(1, 6);
         (0..n).map(move |j| { let t = if n == 1 { (a - b) / 2. } else { a - (a + b) * j as f32 / (n - 1) as f32 }; object(101, p + s * t + Vec3::Y * 180., Vec3::ZERO) })
     }).collect()
 }
 fn item_spots(l: &Lap) -> Vec<usize> {
     let n = l.path.len(); let want = (l.length / 45_000.).round().clamp(2., 6.) as usize;
-    (0..want).filter_map(|i| { let at = ((i as f32 + 0.45) / want as f32 * n as f32) as usize; (0..20).flat_map(|d| [at + d, (at + n - d) % n]).map(|i| i % n).find(|i| !l.air[*i] && !l.air[(i + n - 5) % n] && l.wide[*i][0] + l.wide[*i][1] > 500.) }).collect()
+    (0..want).filter_map(|i| { let at = ((i as f32 + 0.45) / want as f32 * n as f32) as usize; (0..20).flat_map(|d| [at + d, (at + n - d) % n]).map(|i| i % n).find(|i| !l.air[*i] && !l.air[(i + n - 5) % n] && l.road[*i][0] + l.road[*i][1] > 500.) }).collect()
 }
 
 /// The small map in the corner of the screen, drawn from the ground.
@@ -254,7 +254,7 @@ pub fn make(mut s: Scene, o: &Order, game: &Path) -> Result<(Archive, Report), S
     let mid = (lo + hi) / 2.;
     let far = lo.x.min(lo.z).abs().max(hi.x.max(hi.z)) > 120_000.;
     let by = vec3(if far { -mid.x } else { 0. }, if lo.y < 4000. { 4000. - lo.y } else { 0. }, if far { -mid.z } else { 0. });
-    s.transform(Mat4::from_translation(by));
+    s.transform(Mat4::from_translation(by)); rep.moved = by;
     if by != Vec3::ZERO { rep.notes.push(format!("Moved by {:.0}, {:.0}, {:.0} so the whole track lies where the game allows it.", by.x, by.y, by.z)); }
     let place = |p: [f32; 3]| Vec3::from(p) * o.scale + by;
     let (tris, notes) = solid(&s, o); rep.notes.extend(notes);
@@ -294,7 +294,7 @@ pub fn make(mut s: Scene, o: &Order, game: &Path) -> Result<(Archive, Report), S
     let mut a = Archive::default();
     let mut seen = s.clone(); _ = seen.split(|s, p| only(&p.name) || only(&s.mats[p.mat].name));
     let coloured = seen.parts.iter().any(|p| p.tris.iter().flatten().any(|v| v.col[..3] != [255; 3]));
-    if o.light && !coloured { light::bake(&mut seen, &light::Sun::default(), &|n| guess(n) == FALL as i32); }
+    if o.light && !coloured { seen.finer(900., 30_000); light::bake(&mut seen, &light::Sun::default(), &|n| guess(n) == FALL as i32); }
     rep.triangles = seen.tris();
     if rep.triangles > 60_000 { rep.notes.push(format!("{} faces are a lot for the Wii: the game's own tracks have 10,000 to 40,000. Expect it to run slowly.", rep.triangles)); }
     a.set("course_model.brres", seen.brres("course", o.detail)?);
@@ -368,6 +368,18 @@ pub const THEMES: [Theme; 8] = [
 ];
 /// The longest gap a kart clears with some to spare, at 100cc too.
 const JUMP: f32 = 2500.;
+impl Theme { pub fn sky_of(&self) -> Sky { Sky::Colours { top: self.sky.0, bottom: self.sky.1, stars: self.sky.2 } } }
+/// A smooth closed line through points, with the number of the point each piece starts from.
+fn curve(p: &[Vec3], i: usize, t: f32) -> Vec3 {
+    let at = |i: i64| p[i.rem_euclid(p.len() as i64) as usize];
+    let i = i as i64; let q = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    let d = |a: Vec3, b: Vec3| a.distance(b).sqrt().max(1.);
+    let (t0, t1) = (0., d(q[0], q[1])); let t2 = t1 + d(q[1], q[2]); let t3 = t2 + d(q[2], q[3]); let t = t1 + (t2 - t1) * t;
+    let l = |a: Vec3, b: Vec3, s: f32, e: f32| a * ((e - t) / (e - s)) + b * ((t - s) / (e - s));
+    let (a, b, c) = (l(q[0], q[1], t0, t1), l(q[1], q[2], t1, t2), l(q[2], q[3], t2, t3));
+    l(l(a, b, t0, t2), l(b, c, t1, t3), t1, t2)
+}
+pub fn line(p: &[Vec3], steps: usize) -> Vec<(usize, Vec3)> { (0..p.len()).flat_map(|i| (0..steps).map(move |k| (i, k))).map(|(i, k)| (i, curve(p, i, k as f32 / steps as f32))).collect() }
 struct Dice(u32);
 impl Dice { fn next(&mut self) -> f32 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 17; self.0 ^= self.0 << 5; (self.0 >> 8) as f32 / 16_777_216. } fn range(&mut self, a: f32, b: f32) -> f32 { a + (b - a) * self.next() } }
 #[derive(Clone, Copy)]
@@ -381,15 +393,8 @@ pub fn draw(p: &Plan) -> Result<(Scene, Order, Vec<usize>), String> {
     if p.stops.iter().any(|s| s.at.iter().any(|v| !v.is_finite() || v.abs() > 110_000.)) { return Err("Keep every point within 110,000 units of the middle.".into()); }
     for (i, s) in p.stops.iter().enumerate() { let t = &p.stops[(i + 1) % n]; if Vec3::from(s.at).distance(t.at.into()) < 400. { return Err(format!("Points {} and {} are too close together. Leave at least 400 units.", i + 1, (i + 1) % n + 1)); } if !s.road.is_empty() && !art::KINDS.contains(&s.road.as_str()) { return Err(format!("There's no road called \"{}\". Choose one of: {}.", s.road, art::KINDS.join(", "))); } }
     // ---- a smooth curve through all points
-    let at = |i: i64| Vec3::from(p.stops[i.rem_euclid(n as i64) as usize].at);
-    let curve = |i: usize, t: f32| {
-        let i = i as i64; let q = [at(i - 1), at(i), at(i + 1), at(i + 2)];
-        let d = |a: Vec3, b: Vec3| a.distance(b).sqrt().max(1.);
-        let (t0, t1) = (0., d(q[0], q[1])); let t2 = t1 + d(q[1], q[2]); let t3 = t2 + d(q[2], q[3]); let t = t1 + (t2 - t1) * t;
-        let l = |a: Vec3, b: Vec3, s: f32, e: f32| a * ((e - t) / (e - s)) + b * ((t - s) / (e - s));
-        let (a, b, c) = (l(q[0], q[1], t0, t1), l(q[1], q[2], t1, t2), l(q[2], q[3], t2, t3));
-        l(l(a, b, t0, t2), l(b, c, t1, t3), t1, t2)
-    };
+    let points: Vec<Vec3> = p.stops.iter().map(|s| s.at.into()).collect();
+    let curve = |i: usize, t: f32| curve(&points, i, t);
     let mut cut: Vec<Slice> = vec![];
     let mut dist = 0.;
     for i in 0..n {

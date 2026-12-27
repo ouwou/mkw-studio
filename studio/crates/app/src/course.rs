@@ -44,11 +44,13 @@ pub fn load_model(a: &Archive, n: &str) -> Result<Arc<Model>, String> {
 impl Course {
     pub fn open(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
-        let files = Archive::parse(&raw)?;
+        Self::from_file(&path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), path, Archive::parse(&raw)?)
+    }
+    pub fn from_file(name: &str, path: &Path, files: Archive) -> Result<Self, String> {
         let kmp = Kmp::parse(files.get("course.kmp").ok_or("This archive has no course.kmp, so it isn't a track.")?)?;
         let kcl = files.get("course.kcl").ok_or("This track has no collision file (course.kcl).")?.to_vec();
         let mut c = Self {
-            name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            name: name.into(),
             path: path.into(), doc: Doc { kmp, kcl: Arc::new(kcl), files: Arc::new(files) },
             undo: vec![], redo: vec![], saved: true, saved_at: Some(0), tris: vec![], flags: vec![], models: BTreeMap::new(), broken: vec![], lap: vec![],
         };

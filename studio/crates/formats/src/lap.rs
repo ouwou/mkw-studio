@@ -31,9 +31,13 @@ impl Ground {
     /// The ground closest to this height, no further than `reach` away.
     pub fn at(&self, p: V, reach: f32) -> Option<(f32, u32)> { self.heights(p[0], p[2]).into_iter().filter(|h| (h.0 - p[1]).abs() <= reach).min_by(|a, b| (a.0 - p[1]).abs().total_cmp(&(b.0 - p[1]).abs())) }
     /// How far the ground goes on from here in one direction, without a step or a hole.
-    pub fn reach(&self, p: V, dir: [f32; 2], most: f32) -> f32 {
+    pub fn reach(&self, p: V, dir: [f32; 2], most: f32) -> f32 { self.go(p, dir, most, false) }
+    /// The same, but from road it stops where the grass begins.
+    pub fn road(&self, p: V, dir: [f32; 2], most: f32) -> f32 { self.go(p, dir, most, self.at(p, 90.).is_some_and(|h| !self.slow(h.1))) }
+    fn slow(&self, i: u32) -> bool { matches!(self.tris[i as usize].1 & 31, 2..=4) }
+    fn go(&self, p: V, dir: [f32; 2], most: f32, road: bool) -> f32 {
         let (mut y, mut d, step) = (p[1], 0., 60.);
-        while d < most { let Some(h) = self.at([p[0] + dir[0] * (d + step), y, p[2] + dir[1] * (d + step)], 90.) else { break }; y = h.0; d += step; }
+        while d < most { let Some(h) = self.at([p[0] + dir[0] * (d + step), y, p[2] + dir[1] * (d + step)], 90.) else { break }; if road && self.slow(h.1) { break; } y = h.0; d += step; }
         d
     }
 }
@@ -45,7 +49,7 @@ fn height(t: &[V; 3], x: f32, z: f32) -> Option<f32> {
     (s.abs() > 1e-3).then(|| (a * t[0][1] + b * t[1][1] + c * t[2][1]) / s)
 }
 #[derive(Clone, Debug)]
-pub struct Lap { /** The way round, a point about every 300 units. The last one leads back to the first. */ pub path: Vec<V>, /** Free ground to the left and right of each point. */ pub wide: Vec<[f32; 2]>, /** True where there's no ground below: a jump. */ pub air: Vec<bool>, pub length: f32 }
+pub struct Lap { /** The way round, a point about every 300 units. The last one leads back to the first. */ pub path: Vec<V>, /** Free ground to the left and right of each point. */ pub wide: Vec<[f32; 2]>, /** The same, without grass and the like. */ pub road: Vec<[f32; 2]>, /** True where there's no ground below: a jump. */ pub air: Vec<bool>, pub length: f32 }
 pub fn turn_of(a: V, b: V) -> f32 { (b[0] - a[0]).atan2(b[2] - a[2]).to_degrees() }
 
 struct Net { p: Vec<V>, edge: Vec<f32>, link: Vec<Vec<(u32, f32)>> }
@@ -72,9 +76,10 @@ fn net(g: &Ground, weight: &dyn Fn(u16) -> f32) -> Net {
             match k { Some(j) => link[*i as usize].push((*j, dist(a, p[*j as usize]))), None => open[*i as usize] = true }
         }
     } }
+    let rim: Vec<bool> = (0..p.len()).map(|i| open[i] || link[i].iter().any(|(j, _)| w[*j as usize] > w[i] * 1.5)).collect();
     // how far every spot is from the edge of the road
     let mut edge = vec![f32::MAX; p.len()];
-    let mut q: BinaryHeap<(std::cmp::Reverse<u32>, u32)> = open.iter().enumerate().filter(|x| *x.1).map(|(i, _)| { edge[i] = 0.; (std::cmp::Reverse(0), i as u32) }).collect();
+    let mut q: BinaryHeap<(std::cmp::Reverse<u32>, u32)> = rim.iter().enumerate().filter(|x| *x.1).map(|(i, _)| { edge[i] = 0.; (std::cmp::Reverse(0), i as u32) }).collect();
     while let Some((std::cmp::Reverse(d), i)) = q.pop() { if d as f32 > edge[i as usize] + 1. { continue; } for (j, l) in &link[i as usize] { let n = edge[i as usize] + l; if n < edge[*j as usize] { edge[*j as usize] = n; q.push((std::cmp::Reverse(n as u32), *j)); } } }
     // the middle is cheaper than the edge
     for (i, l) in link.iter_mut().enumerate() { for (j, c) in l.iter_mut() { let e = edge[i].min(edge[*j as usize]) + s * 0.5; *c *= (1. + (500. / e).powi(2).min(12.)) * w[i].max(w[*j as usize]); } }
@@ -182,7 +187,7 @@ pub fn along(g: &Ground, rough: &[V]) -> Lap {
             for i in 1..n {
                 let (a, b) = (o[(i + n - 2) % n], o[(i + 2) % n]); let l = (b[0] - a[0]).hypot(b[2] - a[2]).max(1.); let s = [(b[2] - a[2]) / l, -(b[0] - a[0]) / l];
                 if g.at(o[i], 60.).is_none() { continue; }
-                let (x, y) = (g.reach(o[i], s, 2500.), g.reach(o[i], [-s[0], -s[1]], 2500.));
+                let (x, y) = (g.road(o[i], s, 2500.), g.road(o[i], [-s[0], -s[1]], 2500.));
                 // wide open ground has no middle worth looking for
                 if x < 2400. && y < 2400. { let m = ((x - y) / 2. * 0.4).clamp(-120., 120.); let q = [o[i][0] + s[0] * m, o[i][1], o[i][2] + s[1] * m]; if g.at(q, 100.).is_some() { p[i] = q; } }
             }
@@ -191,9 +196,10 @@ pub fn along(g: &Ground, rough: &[V]) -> Lap {
     let mut p = even(&p, 300.);
     let n = p.len();
     let air: Vec<bool> = p.iter_mut().map(|q| !sit(q, 200.)).collect();
-    let wide = (0..n).map(|i| { let (a, b) = (p[(i + n - 1) % n], p[(i + 1) % n]); let l = (b[0] - a[0]).hypot(b[2] - a[2]).max(1.); let s = [(b[2] - a[2]) / l, -(b[0] - a[0]) / l]; if air[i] { [600., 600.] } else { [g.reach(p[i], s, 5000.), g.reach(p[i], [-s[0], -s[1]], 5000.)] } }).collect();
+    let across = |far: &dyn Fn(V, [f32; 2]) -> f32| (0..n).map(|i| { let (a, b) = (p[(i + n - 1) % n], p[(i + 1) % n]); let l = (b[0] - a[0]).hypot(b[2] - a[2]).max(1.); let s = [(b[2] - a[2]) / l, -(b[0] - a[0]) / l]; if air[i] { [600., 600.] } else { [far(p[i], s), far(p[i], [-s[0], -s[1]])] } }).collect();
+    let (wide, road) = (across(&|p, s| g.reach(p, s, 5000.)), across(&|p, s| g.road(p, s, 5000.)));
     let length = (0..n).map(|i| dist(p[i], p[(i + 1) % n])).sum();
-    Lap { path: p, wide, air, length }
+    Lap { path: p, wide, road, air, length }
 }
 /// A good place to start when nobody says: the longest straight.
 pub fn start(g: &Ground, weight: &dyn Fn(u16) -> f32) -> Option<(V, f32)> {

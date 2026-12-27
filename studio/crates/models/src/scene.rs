@@ -52,6 +52,23 @@ impl Scene {
     }
     pub fn mat(&mut self, m: Mat) -> usize { self.mats.iter().position(|x| x.name == m.name).unwrap_or_else(|| { self.mats.push(m); self.mats.len() - 1 }) }
     pub fn pic(&mut self, name: &str, i: Image) -> usize { self.pics.iter().position(|x| x.0 == name).unwrap_or_else(|| { self.pics.push((name.into(), i)); self.pics.len() - 1 }) }
+    /// Cuts long faces into smaller ones, so light and shade have points to sit on. Neighbours stay joined.
+    pub fn finer(&mut self, mut long: f32, most: usize) {
+        fn cut(t: [Point; 3], long: f32, o: &mut Vec<[Point; 3]>) {
+            let l = |k: usize| t[k].pos.distance_squared(t[(k + 1) % 3].pos);
+            let k = (0..3).max_by(|a, b| l(*a).total_cmp(&l(*b)).then(b.cmp(a))).unwrap();
+            if l(k) <= long * long { o.push(t); return; }
+            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            let m = Point { pos: (a.pos + b.pos) / 2., nrm: (a.nrm + b.nrm).normalize_or(a.nrm), uv: (a.uv + b.uv) / 2., col: std::array::from_fn(|i| ((a.col[i] as u16 + b.col[i] as u16) / 2) as u8), bones: a.bones };
+            cut([a, m, c], long, o); cut([m, b, c], long, o);
+        }
+        let now: usize = self.parts.iter().map(|p| p.tris.len()).sum();
+        loop {
+            let parts: Vec<Vec<[Point; 3]>> = self.parts.iter().map(|p| { let mut o = vec![]; for t in &p.tris { cut(*t, long, &mut o); if o.len() > most * 2 { break; } } o }).collect();
+            if parts.iter().map(Vec::len).sum::<usize>() <= most.max(now) { for (p, t) in self.parts.iter_mut().zip(parts) { p.tris = t; } return; }
+            long *= 1.4;
+        }
+    }
     /// Takes out the parts for which `f` says yes, as a scene of their own.
     pub fn split(&mut self, f: impl Fn(&Self, &Part) -> bool) -> Scene {
         let yes: Vec<bool> = self.parts.iter().map(|p| f(self, p)).collect();

@@ -10,7 +10,7 @@ fn main() {
         let name = p.file_name()?.to_string_lossy().into_owned();
         let t0 = std::time::Instant::now();
         let g = Ground::new(kcl::parse(z.get("course.kcl")?).ok()?.into_iter().filter(|t| matches!(t.flag & 31, 0..=8 | 11 | 17 | 19 | 21..=23 | 29)).map(|t| (t.p, t.flag)));
-        let w = |f: u16| match f & 31 { 2..=4 => 4., _ => 1. };
+        let w = |f: u16| match f & 31 { 2 => 5., 3 => 7., 4 => 12., _ => 1. };
         let s = &k.rows(b"KTPT")[0];
         let yaw = heading(get_vec(s, 12));
         let guess = start(&g, &w);
