@@ -55,6 +55,7 @@ fn place() -> PathBuf {
     }
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("MKW Studio").join("settings.json")
 }
+pub fn crash_file() -> PathBuf { place().with_file_name("last problem.txt") }
 impl Settings {
     pub fn load() -> Self {
         let mut s: Self = std::fs::read(place()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();

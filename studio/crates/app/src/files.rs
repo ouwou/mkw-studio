@@ -14,7 +14,7 @@ use crate::theme::{icon as ic, *};
 use crate::{App, Page};
 
 pub const CODES: [&str; 24] = ["mr", "bpc", "wl", "kp", "bds", "ka", "bmr", "lg", "ko", "dk", "ys", "wr", "blg", "kk", "nk", "ds", "pc", "ca", "dd", "kt", "jr", "bk", "fk", "rs"];
-const KINDS: [(&str, &str); 7] = [("Karts and bikes", "Every character on every vehicle, as seen in races"), ("Characters in menus", "The models on the selection screens"), ("Menus and pictures", "Everything drawn on the screen: icons, buttons, course pictures"), ("Courses", "The game's own tracks"), ("Objects and items", "Shared by all races"), ("Ceremonies and rest", "Trophies, credits and other scenes"), ("Particles", "Drift sparks, boosts, dust, explosions and everything else all races share")];
+const KINDS: [(&str, &str); 8] = [("Karts and bikes", "Every character on every vehicle, as seen in races"), ("Characters in menus", "The models on the selection screens"), ("Menus and pictures", "Everything drawn on the screen: icons, buttons, course pictures"), ("Courses", "The game's own tracks"), ("Objects and items", "Shared by all races"), ("Ceremonies and rest", "Trophies, credits and other scenes"), ("Particles", "Drift sparks, boosts, dust, explosions and everything else all races share"), ("Videos", "The title, the menus' moving pictures and the endings")];
 /// One file inside the open archive.
 struct Part { path: String, model: Option<(usize, Arc<Model>)>, pics: Vec<(String, u32, u32)>, bad: Option<String>, hidden: bool }
 struct Open { at: String, file: Archive, own: bool, parts: Vec<Part>, min: Vec3, max: Vec3 }
@@ -33,6 +33,7 @@ impl Files { pub fn at(&self) -> Option<String> { self.open.as_ref().map(|o| o.a
 /// What a file on the disc is, in words, and which group it belongs to.
 fn describe(at: &str) -> Option<(usize, String)> {
     let (dir, file) = at.rsplit_once('/')?;
+    if file.ends_with(".thp") { return Some((7, crate::film::name(at))); }
     let stem = file.strip_suffix(".szs")?;
     let who = |c: &str| CODES.iter().position(|x| *x == c).map(|i| CHARACTERS[i].0.to_owned()).or_else(|| c.contains("mii").then(|| format!("Mii ({})", if c.ends_with("_f") { "woman" } else { "man" })));
     let low = dir.to_lowercase();
@@ -203,10 +204,18 @@ impl App {
             egui::ScrollArea::vertical().id_salt(f.kind).auto_shrink(false).show_rows(ui, 30., l.len(), |ui, rows| for i in rows {
                 let (k, n, at) = l[i];
                 let changed = own.as_ref().is_some_and(|o| o.join(at).is_file());
-                if item(ui, [ic::CAR_PROFILE, ic::USER, ic::IMAGE, ic::FLAG_CHECKERED, ic::CUBE, ic::TROPHY][*k], if changed { q.accent } else { q.dim }, n, if changed { "changed" } else { "" }, f.open.as_ref().is_some_and(|o| o.at == *at)).on_hover_text(at).clicked() { go = Some(at.clone()); }
+                if item(ui, [ic::CAR_PROFILE, ic::USER, ic::IMAGE, ic::FLAG_CHECKERED, ic::CUBE, ic::TROPHY, ic::CUBE, ic::FILM_STRIP][*k], if changed { q.accent } else { q.dim }, n, if changed { "changed" } else { "" }, f.open.as_ref().is_some_and(|o| o.at == *at)).on_hover_text(at).clicked() { go = Some(at.clone()); }
             });
         });
-        if let Some(at) = go { self.open_file(&at); }
+        if let Some(at) = go { if at.ends_with(".thp") { self.open_film(&at); } else { self.open_file(&at); } }
+        let side = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| { egui::Panel::right("parts").default_size(380.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| add(ui)); };
+        let mid = egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back));
+        if self.files.kind == 7 { if self.films.open.is_some() { side(ui, &mut |ui| self.film_side(ui, &ctx)); } mid.show(ui, |ui| self.film_view(ui, &ctx)); return; }
+        if self.files.at().as_deref() == Some(crate::menus::FONTS) { side(ui, &mut |ui| self.letters_side(ui, &ctx)); mid.show(ui, |ui| self.letters_view(ui)); return; }
+        if self.files.kind == 2 && self.has_screens() {
+            if !self.menu.off { side(ui, &mut |ui| self.menu_side(ui, &ctx)); mid.show(ui, |ui| self.menu_view(ui, &ctx)); if self.menu.off && let Some(at) = self.files.at() { self.open_file(&at); } return; }
+            egui::Panel::top("menu way").show_separator_line(false).frame(egui::Frame::new().fill(q.back).inner_margin(10)).show(ui, |ui| ui.horizontal(|ui| { if ui.selectable_label(false, "Screens").on_hover_text("See and change the screens as the game draws them").clicked() { self.menu.off = false; self.menu.forget_font(); } _ = ui.selectable_label(true, "Pictures"); }));
+        }
         if self.files.open.is_some() { egui::Panel::right("parts").default_size(380.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| self.parts_side(ui, &ctx)); }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| self.file_view(ui, &ctx));
     }

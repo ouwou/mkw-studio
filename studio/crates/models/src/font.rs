@@ -40,6 +40,7 @@ impl Font {
         }
         Ok(s)
     }
+    pub fn has(&self, c: char) -> bool { u16::try_from(c as u32).is_ok_and(|c| self.signs.contains_key(&c)) }
     pub fn glyph(&self, c: char) -> Option<&Glyph> { let i = u16::try_from(c as u32).ok().and_then(|c| self.signs.get(&c)).copied().unwrap_or(self.other); self.glyphs.get(i as usize) }
     /// Puts a sign in: replaces the picture it has or adds a new one.
     pub fn put(&mut self, c: char, g: Glyph) -> Res<()> {

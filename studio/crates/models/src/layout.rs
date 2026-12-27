@@ -212,6 +212,11 @@ impl Layout {
     }
     pub fn size(&self) -> Vec2 { vec2(wf(&self.lyt, 4), wf(&self.lyt, 8)) }
     pub fn panes(&self) -> Vec<(&Pane, usize)> { let mut l = vec![]; self.root.walk(&mut |p, d| l.push((p, d)), 0); l }
+    /// How the inside of a pane's parent lies on the screen.
+    pub fn around(&self, n: &str) -> Mat4 {
+        fn go(p: &Pane, n: &str, m: Mat4) -> Option<Mat4> { if p.name() == n { return Some(m); } let m = m * p.matrix(); p.kids.iter().find_map(|k| go(k, n, m)) }
+        go(&self.root, n, Mat4::IDENTITY).unwrap_or(Mat4::IDENTITY)
+    }
     /// The sets of panes the movements belong to.
     pub fn groups(&self) -> Vec<(String, Vec<String>)> { self.rest.iter().filter(|r| &r.0 == b"grp1").map(|(_, d)| (word(d, 0, 16), (0..w16(d, 16)).map(|i| word(d, 20 + i * 16, 16)).collect())).collect() }
     /// A name nothing on the screen has yet.
@@ -433,7 +438,7 @@ impl<'a> Look<'a> {
                 let av = |x: u8| match x { 0..=3 => r[x as usize][3], 4 => tx[3], 5 => ra[3], 6 => k(ai[3] >> 3, 3), _ => 0. };
                 let unit = |v: f32| v.clamp(0., 1.);
                 let mut o = [0.; 4];
-                let compare = |op: u8, a: f32, b: f32, c: f32, d: f32| d + if (if op & 1 > 0 { a == b } else { a > b }) { c } else { 0. };
+                let compare = |op: u8, a: f32, b: f32, c: f32, d: f32| { let on = if op & 1 > 0 { a == b } else { a > b }; d + if on { c } else { 0. } };
                 for n in 0..3 { let (a, b, c, d) = (cv(ci[0] & 15, n), cv(ci[0] >> 4, n), cv(ci[1] & 15, n), cv(ci[1] >> 4, n)); o[n] = if ci[2] & 15 >= 8 { compare(ci[2], unit(a), unit(b), unit(c), d) } else { mix(unit(a), unit(b), unit(c), d, ci[2]) }; }
                 let (a, b, c, d) = (av(ai[0] & 15), av(ai[0] >> 4), av(ai[1] & 15), av(ai[1] >> 4)); o[3] = if ai[2] & 15 >= 8 { compare(ai[2], unit(a), unit(b), unit(c), d) } else { mix(unit(a), unit(b), unit(c), d, ai[2]) };
                 let lim = |v: f32, cl: u8| if cl & 1 > 0 { v.clamp(0., 1.) } else { v.clamp(-4., 4.) };
@@ -512,15 +517,15 @@ impl Canvas {
             }
             b"txt1" => {
                 let text = words(&p.name()).or_else(|| p.text()).unwrap_or_default(); let Some(font) = l.fonts.get(p.font()).and_then(|n| shelf.fonts.get(n)) else { return self.kids(l, shelf, looks, p, m, clear, mine, on, words, spots) };
-                let k = vec2(p.letter(0) / font.size.0.max(1) as f32, p.letter(1) / font.size.1.max(1) as f32); let (gap, line) = (p.letter(2), font.line as f32 * k.y + p.letter(3));
+                let size = |f: &Font| vec2(p.letter(0) / f.size.0.max(1) as f32, p.letter(1) / f.size.1.max(1) as f32); let k = size(font); let spare = shelf.fonts.get("kart_kanji_font.brfnt"); let pick = |c: char| -> Option<(&crate::font::Glyph, Vec2)> { if font.has(c) { return Some((font.glyph(c)?, k)); } if let Some(s) = spare.filter(|s| s.has(c)) { return Some((s.glyph(c)?, size(s))); } Some((font.glyph(c)?, k)) }; let (gap, line) = (p.letter(2), font.line as f32 * k.y + p.letter(3));
                 let rows: Vec<Vec<char>> = text.split('\n').map(|r| r.chars().collect()).collect();
-                let wide = |r: &[char]| r.iter().map(|c| font.glyph(*c).map_or(0., |g| g.step as f32 * k.x + gap)).sum::<f32>() - if r.is_empty() { 0. } else { gap };
+                let wide = |r: &[char]| r.iter().map(|c| pick(*c).map_or(0., |(g, k)| g.step as f32 * k.x + gap)).sum::<f32>() - if r.is_empty() { 0. } else { gap };
                 let (whole, tall) = (rows.iter().map(|r| wide(r)).fold(0., f32::max), line * rows.len() as f32 - p.letter(3)); let (pos, al) = p.words_at(); let (px, py) = (pos % 3, pos / 3);
                 let x0 = (s.x - whole) * px as f32 / 2.; let mut y = (s.y - tall) * py as f32 / 2.; let inks = [f(p.ink(0)), f(p.ink(1))];
                 let mat = p.material().and_then(|m| l.mats.get(m)); let (r0, r1) = mat.map_or(([0.; 4], [1.; 4]), |m| (m.colour(0).map(|v| v as f32 / 255.), m.colour(1).map(|v| v as f32 / 255.)));
                 for r in &rows {
                     let j = match al { 1 => 0., 2 => 0.5, 3 => 1., _ => px as f32 / 2. }; let mut x = x0 + (whole - wide(r)) * j;
-                    for c in r { let Some(g) = font.glyph(*c) else { continue };
+                    for c in r { let Some((g, k)) = pick(*c) else { continue };
                         let look = Look { reg: [r0, r1, r1], fixed: [[1.; 4]; 4], tex: vec![(Some(&g.image), 0, 0)], gens: vec![], chan: [1, 1, 0, 0], col: [1.; 4], swap: [0xE4; 4], stages: vec![], test: [0x77, 0, 0, 0], blend: [1, 4, 5, 0] };
                         let (a, w, h) = (vec2(x + g.left as f32 * k.x, y), g.image.w as f32 * k.x, g.image.h as f32 * k.y);
                         self.quad(&look, &Quad { at: [a, a + vec2(w, 0.), a + vec2(0., h), a + vec2(w, h)].map(|v| place(tl + vec2(v.x, -v.y))), col: [inks[0], inks[0], inks[1], inks[1]], uv: vec![] });

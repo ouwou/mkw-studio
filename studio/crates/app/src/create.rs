@@ -18,7 +18,7 @@ impl Default for Orbit { fn default() -> Self { Self { yaw: 0.6, pitch: 0.75, zo
 impl Orbit {
     pub fn show(&mut self, ui: &mut Ui, r: Rect, rs: &eframe::egui_wgpu::RenderState, gpu: &mut Renderer, items: &[Item], low: Vec3, high: Vec3, time: f32) {
         let ctx = ui.ctx().clone();
-        let resp = ui.interact(r, ui.id().with("orbit"), Sense::click_and_drag());
+        let resp = ui.interact(r, ui.scope_id().with("orbit"), Sense::click_and_drag());
         if resp.dragged() { let d = resp.drag_delta(); self.yaw -= d.x * 0.01; self.pitch = (self.pitch + d.y * 0.01).clamp(-1.5, 1.5); self.spin = false; }
         if resp.hovered() { self.zoom = (self.zoom * (1. - ctx.input(|i| i.smooth_scroll_delta.y) * 0.002)).clamp(0.05, 6.); }
         if resp.double_clicked() { self.spin = !self.spin; }
@@ -296,7 +296,7 @@ impl App {
         let (mid, unit) = (m.mid, m.unit);
         let to = |p: Vec3| map.center() + vec2(p.x - mid.x, p.z - mid.z) / unit;
         let from = |s: Pos2| { let d = (s - map.center()) * unit; vec3(mid.x + d.x, 0., mid.z + d.y) };
-        let resp = ui.interact(map, ui.id().with("map"), Sense::click_and_drag());
+        let resp = ui.interact(map, ui.scope_id().with("map"), Sense::click_and_drag());
         let step = 5000f32 * (unit / 40.).log2().ceil().exp2().max(0.25);
         let (a, b) = (from(map.min), from(map.max));
         let mut x = (a.x / step).ceil() * step; while x < b.x { let s = to(vec3(x, 0., 0.)).x; paint.vline(s, map.y_range(), Stroke::new(1., q.raised)); x += step; }
@@ -356,7 +356,7 @@ impl App {
             paint.add(egui::Shape::line(line.iter().zip(&far).map(|(p, f)| at(*f, p.1.y)).collect(), Stroke::new(3., q.dim)));
             for i in 0..n {
                 let f = line.iter().position(|l| l.0 == i).map_or(0., |k| far[k]); let c = at(f, pts[i].y);
-                let re = ui.interact(Rect::from_center_size(c, vec2(18., 30.)), ui.id().with(("high", i)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+                let re = ui.interact(Rect::from_center_size(c, vec2(18., 30.)), ui.scope_id().with(("high", i)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
                 if re.dragged() { m.sel = Some(i); m.plan.stops[i].at[1] = (m.plan.stops[i].at[1] - re.drag_delta().y / (r.height() - 26.) * (hi - lo)).clamp(-20_000., 40_000.); }
                 if re.clicked() { m.sel = Some(i); }
                 paint.circle(c, if m.sel == Some(i) || re.hovered() { 7. } else { 5. }, if m.sel == Some(i) { q.accent } else if i == 0 { q.go } else { q.text }, Stroke::new(2., q.panel));

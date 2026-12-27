@@ -94,6 +94,49 @@ A track is one packed file with these pieces inside:
 - [[CPU path points]] all the way round. Your place in the race is worked out from checkpoints, but computer drivers need their path.
 - [[Item path points]], so red shells and Bullet Bills follow the road
 
+## Making a track from a 3D model | blender glb gltf obj import own model track
+Build it in any 3D program and save it as **.glb** (or .gltf, .obj). Then choose **New track**, **From a 3D model**, or drop the file on the window. The studio paints it, makes the ground solid, finds the lap and places the start, checkpoints, CPU path, item boxes and cameras.
+
+### Names that help
+- A material or object with **road**, **grass**, **sand**, **ice**, **boost**, **wall**, **fall** or a similar word in its name gets that surface by itself. Everything can be changed before you bring it in.
+- Something called **start** marks the starting line; its front shows the way to drive.
+- Empty markers named like an object, such as **itembox** or **goomba**, become that object.
+
+### Size
+A road is comfortable when it is about 1,500 to 3,000 units wide and a kart is about 200 long. The window shows how long a lap will take, so you see right away whether the size suits.
+
+### What works best
+- Up to about 60,000 triangles for the whole track. The studio warns you before it gets too much.
+- Pictures up to 1024 x 1024. Bigger ones are made smaller.
+- One closed loop of road. If there are several ways, the shortest one that comes back to the start becomes the lap; you can change it under **Race**.
+
+## Changing the shape of a track | shape move edge soft block ramp vertices mesh edit reshape
+Open a track and choose **Shape** (key 3). Click a piece to choose it, or drag a box around several. Then drag the arrows to move it, or type exact numbers at the side.
+- **What a click takes**: the whole piece, everything with the same material, a single face, or only the solid ground under it.
+- **Soft edge** pulls the surroundings along, less the further away. A flat field becomes a hill that way.
+- **Take along** decides what moves too: the picture, the solid ground, and the race data that stands on it, such as item boxes and checkpoints.
+- **Add** puts in ready blocks: floors, walls, ramps, boost pads, half-pipes, columns and more, already solid.
+- **A 3D model** adds anything you made elsewhere.
+
+Every step can be undone. When you're done, **Redraw the small map** makes the map in the corner match the road again.
+
+## Your own character or vehicle | custom character model skin rig kart bike import driver
+Open **Game files**, pick any file of the character or vehicle, and press **Replace** under **Your own model**. The studio changes every copy the game has: all vehicles, split screen and the menus.
+
+### The easy way
+Any model that stands with its arms stretched out to the sides (a T) works. The studio hangs it on the original's skeleton by itself, so it sits, steers, leans and celebrates.
+
+### The exact way
+Press the arrow next to **Replace** to save the original as a .glb with its bones. In Blender, fit your model to those bones, and bring the file back. The names of the bones must stay.
+
+### Vehicles
+A vehicle is made of parts that move by themselves: body, handlebars and wheels. Name your objects after them, as the saved original shows, and the wheels will turn. A model without such names becomes the body.
+
+### Good to know
+- Characters keep the size of the original, since the seats and the handlebars are made for it.
+- About 3,000 triangles look good and stay fast with twelve racers.
+- The voice and the small picture on the map are changed under **Sound** and in the menu pictures.
+
 ## How laps are counted | lap checkpoint key ultra shortcut
 The road is cut into slices by checkpoints. The game always knows which slice you're in and which key checkpoint you crossed last.
 A lap counts when you cross the finish line (key 0) **after the last key checkpoint**. Crossing them in the wrong order, or skipping one, means the lap doesn't count.
@@ -243,10 +286,11 @@ Changed vehicle values and item odds count as cheating in public rooms.
 - **.brsar**: all sound effects and voices in one file. See [[Sound effects and voices]].
 - **.bmg**: the texts of the game.
 - **.tpl**: menu pictures.
-- **.brlyt, .brlan, .brctr**: where things are on a menu screen, and how they move.
+- **.brlyt, .brlan, .brctr**: where things are on a menu screen, and how they move. See [[Changing the menus]].
 - **.breff, .breft**: [[Particles|particle effects]] and their pictures.
 - **.bfg, .bblm, .blight, .blmap, .bdof**: [[Fog|fog]], [[Glow (bloom)|glow]], [[Lights|lights]], light maps and depth blur.
-- **.thp**: films, such as the ones behind the menus.
+- **.brfnt**: [[Letters|letters]].
+- **.thp**: films, such as the ones behind the menus. See [[Your own videos]].
 - **main.dol, StaticR.rel**: the program itself.
 The studio opens these for you; you never have to unpack anything.
 
@@ -274,6 +318,23 @@ Add any song under **Sound**: the studio converts it, finds the length, and can 
 ## Sound effects and voices | brsar sfx engine voice
 All effects, engine noises and voices are in one archive: sound/revo_kart.brsar. Under **Sound**, choose **Effects and voices** to hear each one and swap it for your own.
 Sounds that belong together are loaded together. A replacement should be about as long as the original or shorter, since the game has little memory for them.
+
+## Changing the menus | screens layout brlyt brlan brctr buttons text move picture interface hud
+Open **Game files**, **Menus and pictures**, and pick a menu, such as the single-player ones or the race screen. You see it as the game draws it.
+- **Screens** are the working parts: buttons, lists, windows. Drag one to move it. The game keeps separate places for widescreen and 4:3; both move together unless you say otherwise.
+- **Double-click** a button to change how it looks: its pictures, colours, sizes and words.
+- **Parts** lists every layout. You can add pictures and texts of your own, copy what is there, hide or delete things.
+- Pick a **movement** at the top to see how something slides in or lights up. Its moments can be changed at the side.
+
+The game looks for its own panes by name. Hide the ones you don't want rather than deleting them. Words are changed on the **Text** page, letters under **Letters** in the same list.
+
+## Letters | font brfnt typeface signs characters accents
+**Game files**, **Menus and pictures**, **Letters** shows every sign the game can write. Replace one with a picture, or choose a typeface (.ttf or .otf) and draw all of them again. Signs the game doesn't have, such as ñ or Ж, can be added; after that they work in every text.
+Words have only as much room as the menus give them, so narrow typefaces work best.
+
+## Your own videos | thp film movie title intro ending mp4
+**Game files**, **Videos** plays the title film, the moving pictures in the menus and the endings. Put any video or picture in the place of one; the studio cuts it to the size and speed the game expects. Any of them can be saved as .mp4 too.
+Long videos make the distribution big: about 1 MB for every second.
 
 ## How distributions work inside | engine loader pulsar riivolution
 The studio adds a small program of its own to the game. It draws the track browser, remembers what you chose and hands the right track, song and lap count to the game.

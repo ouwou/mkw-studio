@@ -11,7 +11,7 @@ use crate::{App, Page};
 
 pub struct Line { pub file: String, pub id: u32, pub text: String, pub low: String }
 #[derive(Default)]
-pub struct Texts { pub all: Vec<Line>, load: Option<Job<Result<Vec<Line>, String>>>, find: String, group: usize, pub sel: Option<usize>, was: (usize, String), hits: Vec<usize>, edit: Option<(usize, String)> }
+pub struct Texts { pub all: Vec<Line>, load: Option<Job<Result<Vec<Line>, String>>>, find: String, group: usize, pub sel: Option<usize>, was: (usize, String), hits: Vec<usize>, edit: Option<(usize, String)>, pub want: Option<(String, u32)> }
 const GROUPS: [(&str, &str, &str); 5] = [("All", "", ""), ("Names and common", "Common", "Characters, courses, vehicles and words used on every screen"), ("Menus", "Menu", "Everything the menus say"), ("Races", "Race", "What appears during a race"), ("Changed", "", "What you changed in this distribution")];
 
 impl App {
@@ -35,7 +35,7 @@ impl App {
     pub fn text_page(&mut self, ui: &mut Ui) {
         let q = p();
         let ctx = ui.ctx().clone();
-        self.load_texts(&ctx);
+        self.load_texts(&ctx); self.poll_text_want();
         if self.cups.open.is_none() { self.look_for_dists(); }
         let Some((file, d)) = &mut self.cups.open else {
             ui.add_space(80.);

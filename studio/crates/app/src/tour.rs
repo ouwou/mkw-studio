@@ -264,6 +264,23 @@ impl Tour {
             210 => { let f = a.shape.mesh.as_ref().and_then(|m| m.as_ref().ok()).and_then(|m| { let at = a.course.as_ref().unwrap().lap.first().copied().unwrap_or_default() + glam::vec3(0., 0., 0.); (0..m.faces.len() as u32).min_by(|x, y| { let d = |i: u32| m.faces[i as usize].p[0].distance(at); d(*x).total_cmp(&d(*y)) }) }); if let Some(f) = f { a.choose([f].into(), false); a.shape.with.soft = 5000.; a.shape.by.by.y = 2500.; let t = std::time::Instant::now(); a.shape_commit(ctx); self.log += &format!("pulling a hill took {:.2}s\n", t.elapsed().as_secs_f32()); } self.wait = 14; }
             211 => self.snap(ctx, "52-hill"),
             212 => { a.step(ctx, true); self.ok("finished", true); self.end(ctx); }
+            // menus, letters, videos and characters
+            300 => { if a.cups.open.is_none() { a.new_dist("Test"); } a.page = Page::Files; a.files_kind(2); a.open_file("Scene/UI/MenuSingle.szs"); self.wait = 20; }
+            301 => { let c = a.menu.control.as_ref().map(|c| c.variants.len()); self.ok(&format!("the single player menu opens: {c:?} buttons"), c.is_some_and(|c| c > 3)); self.snap(ctx, "60-menu"); }
+            302 => { a.menu.var = Some(0); let c = a.menu.control.as_mut().unwrap(); c.variants[0].place[0][0] = 40.; c.variants[0].place[1][0] = 40.; a.commit_menu(ctx, vec![]); self.wait = 40; }
+            303 => { let m = a.menu.open.as_ref().unwrap(); let c = m.control(crate::menus::SINGLE).unwrap(); self.ok("a moved button is kept", c.variants[0].place[1][0] == 40. && a.cups.open.as_ref().unwrap().1.own.join("Scene/UI/MenuSingle.szs").is_file()); a.step_menu(ctx, true); let c = a.menu.open.as_ref().unwrap().control(crate::menus::SINGLE).unwrap(); self.ok("undo puts it back", c.variants[0].place[1][0] != 40.); self.wait = 30; }
+            304 => { a.show_screen("button/blyt/common_w129_movie_button_single_top.brlyt"); let l = a.menu.layout.as_mut().unwrap(); let n = l.add_text("RootPane", "hello", "Hello!", 300., 60.).unwrap(); l.root.find_mut(&n).unwrap().put(1, 90.); a.menu.sel = Some(n); a.commit_menu(ctx, vec![]); self.wait = 60; }
+            305 => { let own = a.cups.open.as_ref().unwrap().1.own.join("Scene/UI"); self.ok("the new text is in this menu", a.menu.open.as_ref().unwrap().layout("button/blyt/common_w129_movie_button_single_top.brlyt").unwrap().root.find("hello").is_some()); self.log += &format!("menus changed: {}\n", std::fs::read_dir(own).map_or(0, |d| d.count())); self.snap(ctx, "61-part"); }
+            306 => { a.open_file("Scene/UI/Race.szs"); self.wait = 10; }
+            307 => { a.show_screen("game_image/ctrl/time_number.brctr"); self.wait = 8; }
+            308 => { self.snap(ctx, "62-race"); }
+            309 => { a.open_file(crate::menus::FONTS); self.wait = 10; }
+            310 => { self.ok(&format!("letters: {}", a.letters.count()), a.letters.count() > 500); let r = a.letters_test(ctx); self.ok(&format!("another typeface: {r:?}"), r.is_ok()); self.wait = 15; }
+            311 => self.snap(ctx, "63-letters"),
+            312 => { a.files_kind(7); a.open_film("thp/button/drift_select.thp"); self.ok("a video opens", a.films.open.is_some()); self.wait = 25; }
+            313 => { self.snap(ctx, "64-video"); }
+            314 => { let p = self.dir.join("still.png"); _ = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 90])).save(&p); a.replace_film(ctx, p); }
+            315 => { if a.film_busy() { self.n = 315; self.wait = 5; return; } let m = a.films.open.as_ref().unwrap(); self.ok("a picture became a video", m.2 && m.1.picture(10).is_ok_and(|i| i.rgba[2].abs_diff(90) < 25)); self.end(ctx); }
             _ => {}
         }
     }
