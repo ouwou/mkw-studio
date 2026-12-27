@@ -5,6 +5,46 @@ pub struct Image {
     pub h: u32,
     pub rgba: Vec<u8>,
 }
+impl Image {
+    pub fn plain(w: u32, h: u32, c: [u8; 4]) -> Self { Self { w, h, rgba: c.repeat((w * h) as usize) } }
+    /// Half as wide and high.
+    pub fn half(&self) -> Self {
+        let (w, h) = ((self.w / 2).max(1), (self.h / 2).max(1));
+        let g = |x: u32, y: u32, c: u32| self.rgba[((y.min(self.h - 1) * self.w + x.min(self.w - 1)) * 4 + c) as usize] as u32;
+        let rgba = (0..w * h * 4).map(|k| { let (x, y, c) = (k / 4 % w * 2, k / 4 / w * 2, k % 4); ((g(x, y, c) + g(x + 1, y, c) + g(x, y + 1, c) + g(x + 1, y + 1, c)) / 4) as u8 }).collect();
+        Self { w, h, rgba }
+    }
+    /// Smooth resizing. The console wants sides that are powers of two.
+    pub fn resized(&self, w: u32, h: u32) -> Self {
+        let mut s = self.clone();
+        while s.w >= w * 2 && s.h >= h * 2 { s = s.half(); }
+        if (s.w, s.h) == (w, h) { return s; }
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h { for x in 0..w {
+            let (fx, fy) = (((x as f32 + 0.5) * s.w as f32 / w as f32 - 0.5).max(0.), ((y as f32 + 0.5) * s.h as f32 / h as f32 - 0.5).max(0.));
+            let (x0, y0) = (fx as u32, fy as u32);
+            let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+            for c in 0..4 {
+                let g = |x: u32, y: u32| s.rgba[((y.min(s.h - 1) * s.w + x.min(s.w - 1)) * 4 + c) as usize] as f32;
+                let v = (g(x0, y0) * (1. - tx) + g(x0 + 1, y0) * tx) * (1. - ty) + (g(x0, y0 + 1) * (1. - tx) + g(x0 + 1, y0 + 1) * tx) * ty;
+                rgba.push((v + 0.5) as u8);
+            }
+        } }
+        Self { w, h, rgba }
+    }
+    /// The nearest size the console takes, no larger than `most`.
+    pub fn fitted(&self, most: u32) -> Self {
+        let f = |v: u32| { let up = v.next_power_of_two(); (if up - v > v - up / 2 { up / 2 } else { up }).clamp(8, most) };
+        self.resized(f(self.w), f(self.h))
+    }
+    /// 0 nowhere see-through, 1 holes only, 2 soft edges or glass.
+    pub fn clearness(&self) -> u8 {
+        let (mut hole, mut soft) = (0usize, 0usize);
+        for p in self.rgba.chunks_exact(4) { if p[3] < 16 { hole += 1 } else if p[3] < 240 { soft += 1 } }
+        let n = self.rgba.len() / 4;
+        if soft * 12 > n { 2 } else if hole + soft > 0 { 1 } else { 0 }
+    }
+}
 pub const FORMATS: [(u32, &str); 11] = [(0, "I4"), (1, "I8"), (2, "IA4"), (3, "IA8"), (4, "RGB565"), (5, "RGB5A3"), (6, "RGBA32"), (8, "C4"), (9, "C8"), (10, "C14X2"), (14, "CMPR")];
 
 fn c565(v: u16) -> [u8; 4] {

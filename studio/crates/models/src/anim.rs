@@ -227,17 +227,17 @@ pub const SWAPS: &str = "AnmTexPat(NW4R)";
 
 // ---- writing
 /// Bytes with strings that are put behind the data and pointed at from it.
-struct Out { b: Vec<u8>, names: Vec<(usize, usize, String)> }
+pub(crate) struct Out { pub b: Vec<u8>, pub names: Vec<(usize, usize, String)> }
 impl Out {
-    fn u16(&mut self, v: usize) { self.b.extend((v as u16).to_be_bytes()); }
-    fn u32(&mut self, v: usize) { self.b.extend((v as u32).to_be_bytes()); }
-    fn f32(&mut self, v: f32) { self.b.extend(v.to_be_bytes()); }
-    fn put(&mut self, at: usize, v: usize) { self.b[at..at + 4].copy_from_slice(&(v as u32).to_be_bytes()); }
-    fn here(&self) -> usize { self.b.len() }
+    pub fn u16(&mut self, v: usize) { self.b.extend((v as u16).to_be_bytes()); }
+    pub fn u32(&mut self, v: usize) { self.b.extend((v as u32).to_be_bytes()); }
+    pub fn f32(&mut self, v: f32) { self.b.extend(v.to_be_bytes()); }
+    pub fn put(&mut self, at: usize, v: usize) { self.b[at..at + 4].copy_from_slice(&(v as u32).to_be_bytes()); }
+    pub fn here(&self) -> usize { self.b.len() }
     /// A place for a pointer to a name, counted from `base`.
-    fn name(&mut self, base: usize, s: &str) { self.names.push((self.b.len(), base, s.into())); self.u32(0); }
+    pub fn name(&mut self, base: usize, s: &str) { self.names.push((self.b.len(), base, s.into())); self.u32(0); }
     /// The index with its search tree; answers where the data pointers are.
-    fn dict(&mut self, names: &[String]) -> Vec<usize> {
+    pub fn dict(&mut self, names: &[String]) -> Vec<usize> {
         let g = self.here();
         self.u32(8 + 16 * (names.len() + 1)); self.u32(names.len());
         let mut r = vec![];
@@ -248,7 +248,7 @@ impl Out {
         r
     }
     /// Turns the place kept by `dict` into a pointer to here.
-    fn land(&mut self, at: usize) { let g = u32::from_be_bytes(self.b[at..at + 4].try_into().unwrap()) as usize; let h = self.here(); self.put(at, h - g); }
+    pub fn land(&mut self, at: usize) { let g = u32::from_be_bytes(self.b[at..at + 4].try_into().unwrap()) as usize; let h = self.here(); self.put(at, h - g); }
 }
 /// The game looks names up bit by bit in this tree: which bit to look at, where to go for 0 and for 1.
 pub fn tree(names: &[String]) -> Vec<(u16, usize, usize)> {
@@ -279,10 +279,10 @@ pub fn tree(names: &[String]) -> Vec<(u16, usize, usize)> {
     }
     t
 }
-fn begin(magic: &[u8; 4], version: usize) -> Out { let mut o = Out { b: magic.to_vec(), names: vec![] }; o.u32(0); o.u32(version); o.u32(0); o }
+pub(crate) fn begin(magic: &[u8; 4], version: usize) -> Out { let mut o = Out { b: magic.to_vec(), names: vec![] }; o.u32(0); o.u32(version); o.u32(0); o }
 /// Data, then where its names go.
 pub struct Made { data: Vec<u8>, names: Vec<(usize, usize, String)> }
-fn done(mut o: Out) -> Made { while o.b.len() % 4 != 0 { o.b.push(0); } let n = o.here(); o.put(4, n); Made { data: o.b, names: o.names } }
+pub(crate) fn done(mut o: Out) -> Made { while o.b.len() % 4 != 0 { o.b.push(0); } let n = o.here(); o.put(4, n); Made { data: o.b, names: o.names } }
 fn groups<T>(l: &[T], name: impl Fn(&T) -> &String) -> Vec<String> { let mut v: Vec<String> = vec![]; for x in l { if !v.contains(name(x)) { v.push(name(x).clone()); } } v }
 fn keys(o: &mut Out, k: &[Key]) {
     o.u16(k.len()); o.u16(0);
@@ -504,12 +504,16 @@ impl Anims {
 const NONE: &str = "The game plays only movements this object already has, so none can be added.";
 const FULL: &str = "This file has no room for another length. Pick the length of one that's already in it.";
 /// A new picture as a file for a BRRES, in the given format.
-pub fn new_picture(name: &str, i: &crate::tex::Image, format: u32) -> Res<Made> {
+pub fn new_picture(name: &str, i: &crate::tex::Image, format: u32) -> Res<Made> { new_picture_with(name, i, format, false) }
+/// The same, with smaller versions for far away.
+pub fn new_picture_with(name: &str, i: &crate::tex::Image, format: u32, small: bool) -> Res<Made> {
+    let mut l = vec![i.clone()];
+    while small && l.len() < 6 && l.last().is_some_and(|x| x.w > 8 && x.h > 8) { let n = l.last().unwrap().half(); l.push(n); }
     let mut o = begin(b"TEX0", 1);
     o.u32(0x40); o.name(0, name); o.u32(0);
-    o.u16(i.w as usize); o.u16(i.h as usize); o.u32(format as usize); o.u32(1); o.f32(0.); o.f32(0.);
+    o.u16(i.w as usize); o.u16(i.h as usize); o.u32(format as usize); o.u32(l.len()); o.f32(0.); o.f32((l.len() - 1) as f32);
     o.b.resize(0x40, 0);
-    o.b.extend(crate::tex::encode(format, i)?);
+    for x in &l { o.b.extend(crate::tex::encode(format, x)?); }
     Ok(done(o))
 }
 const MARK: &[u8] = b"MKWS";

@@ -1251,6 +1251,7 @@ dependencies = [
  "image",
  "mkw-formats",
  "rayon",
+ "serde_json",
  "wgpu",
 ]
 
