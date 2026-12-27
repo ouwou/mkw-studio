@@ -1,0 +1,227 @@
+# Start here
+
+## Welcome | help guide start
+Everything about Mario Kart Wii and this studio, in plain words. Search at the left, or start with one of these:
+- [[What "Stands in for" means]]: the setting that decides which special objects and sounds work in your track
+- [[How a track is made]]: the pieces every track consists of
+- [[Your first distribution]]: from a pile of tracks to a game you can play
+- [[Why did my track break?]]: the usual problems and their fixes
+- [[Words you'll meet]]: a short dictionary
+Every course, object, road surface, item, vehicle and character has its own page. Object pages also tell how often other makers use an object, counted in @TRACKS@ different custom tracks, and which of the game's own courses have it.
+
+## What "Stands in for" means | slot property stands in for course replace special
+Mario Kart Wii only knows its own 32 courses. A custom track has to pretend to be one of them. **Stands in for** is the course it pretends to be. Modders call this the track's **slot**.
+It does not change how the track looks, its road, its laps or its shape. It changes these things:
+- **Music**: unless the track has its own song, you hear the music of that course.
+- **Special objects**: a few objects check which course is running, and do nothing, or only half their job, anywhere else.
+- **Background sounds**: rivers, waterfalls, the sea and crowds are only heard in courses that have them.
+- **A few effects**, such as freezing in cold water.
+### Which one should I choose?
+Leave it on **Automatic**. The studio looks at the objects in the track and picks a course where they work. A track with none of the special objects works in any slot; then it's Luigi Circuit.
+Choose it yourself when the maker of the track names a slot, or when an object misbehaves.
+### Objects that need a certain course
+@BOUND@
+### If you choose the wrong one
+The race still works, but something is off: falling blocks you drive straight through, cones that don't do anything, a silent waterfall. Some objects can even stop the game. Change the setting, build again, done.
+Two objects may need two different courses. Then one track can't have both, unless you pick which one matters more.
+
+## Your first distribution | build pack play cups
+A distribution is your own version of the game: your tracks in your cups, with your songs, rules, texts and graphics.
+- Open **Distributions** and make a new one.
+- Add tracks from the **Library**, or drop track files into the window.
+- Put them into cups. Four or eight per cup look good in the game.
+- Press **Play**. The studio builds everything and starts Dolphin.
+In the game, the studio's own track browser appears where the cups used to be. It lists any number of cups, sorts by name and shows tags and pictures.
+Your copy of the game is never changed. The build is a separate folder.
+### Good to know
+- [[What "Stands in for" means|Stands in for]] can stay on Automatic.
+- **Music** takes mp3, ogg, flac, wav, m4a and the game's own format.
+- **Laps** can be set for each track.
+
+## Why did my track break? | problem crash freeze bug fix help
+### The game freezes while loading
+- An object's model file is missing from the track. **Health check** in the editor lists this.
+- The collision is missing or damaged.
+### The game freezes in the race
+- An enemy or moving object has no [[Routes|route]] although it needs one.
+- An object has a setting the game can't handle. Its page in this guide names the known ones.
+- There is no [[Respawn points|respawn point]], or a checkpoint asks for one that doesn't exist.
+### Laps don't count
+- There must be a finish line: a [[Checkpoints|checkpoint]] whose "Must be crossed" is 0.
+- Key checkpoints are numbered 1, 2, 3 and so on without a gap, in driving order.
+### Karts fall through the road
+- The road has no collision there, or its triangles face down.
+### Computer drivers get stuck
+- Their path points are too far apart, or a point is behind a wall. See [[CPU path points]].
+### An object is there but does nothing
+- It may need a certain slot. See [[What "Stands in for" means]].
+### You always come back at the wrong place
+- The checkpoint you crossed last names the respawn point. Check its number.
+
+## Words you'll meet | glossary dictionary terms
+- **Slot**: the course a custom track pretends to be. See [[What "Stands in for" means]].
+- **SZS**: the packed file a track, vehicle or menu is stored in. See [[File types]].
+- **KMP**: the part of a track that says where everything is: objects, checkpoints, paths, cameras.
+- **KCL**: the collision: the invisible ground and walls karts actually drive on.
+- **BRRES**: 3D models, their pictures and their animations.
+- **Checkpoint**: an invisible line across the road that tells the game how far you are.
+- **CC**: how fast a race is. See [[Engine classes]].
+- **Mini-turbo**: the short boost after a long enough drift.
+- **Trick**: a move in the air, off a ramp, which boosts you on landing.
+- **Ultra shortcut**: skipping most of a lap by crossing the checkpoints in a way the maker didn't expect.
+- **Retro course**: one of the 16 courses that first appeared in an older Mario Kart.
+- **CT**: custom track. **CTGP** and **CTDX** are large collections of them.
+- **ISO, WBFS, RVZ**: a whole game disc in one file.
+- **Riivolution**: a way to load changed files over the game without changing the disc. Dolphin can do it by itself.
+- **Region**: E is America, P is Europe, J is Japan, K is Korea. This studio works with the American game.
+
+# Making tracks
+
+## How a track is made | parts pieces basics
+A track is one packed file with these pieces inside:
+- **The model** (course_model.brres): what you see. It has no effect on driving.
+- **The sky** (vrcorn_model.brres): the big backdrop.
+- **The collision** (course.kcl): what karts drive on. Each triangle has a [[Road|surface]].
+- **The layout** (course.kmp): objects, start, checkpoints, paths, respawns, cameras.
+- **The minimap** (map_model.brres).
+- **Extra models** for objects, unless the game always has them loaded.
+- **Light, fog and glow** (the posteffect folder). See [[Fog]], [[Glow (bloom)]] and [[Lights]].
+### What a track needs at least
+- A model and a collision that fit together
+- A [[Start position|start position]]
+- A closed ring of [[Checkpoints|checkpoints]] with a finish line and key checkpoints
+- At least one [[Respawn points|respawn point]]
+- [[CPU path points]] all the way round. Your place in the race is worked out from checkpoints, but computer drivers need their path.
+- [[Item path points]], so red shells and Bullet Bills follow the road
+
+## How laps are counted | lap checkpoint key ultra shortcut
+The road is cut into slices by checkpoints. The game always knows which slice you're in and which key checkpoint you crossed last.
+A lap counts when you cross the finish line (key 0) **after the last key checkpoint**. Crossing them in the wrong order, or skipping one, means the lap doesn't count.
+- Put key checkpoints about a quarter of a lap apart, and one shortly after the finish line.
+- Put one behind every place where people could cut the track.
+- Too few key checkpoints allow an ultra shortcut. Too many, close to a wide shortcut, make honest laps fail.
+
+## Size and speed | units scale meters
+Lengths are in the game's own units. Some measures help to get a feeling for them:
+- Speed is in units per frame, 60 frames a second. A kart with top speed 80 covers 4,800 units each second in 150cc.
+- A lap of 30 seconds at that speed is about 144,000 units long.
+- For a feeling of size, put an item box or a Goomba on the road and look at it.
+
+## Fog | bfg distance haze
+Fog blends far things into one colour. A track has up to four kinds of it, stored in posteffect.bfg.
+- **Where it starts and ends** are distances from the camera. Before the start there is none; behind the end you see only fog.
+- **The colour** should match the bottom of the sky, or the edge of the world shows.
+- **How it thickens** decides the curve in between: evenly, or slowly first and then fast.
+A track normally uses the first fog everywhere. An [[Areas|area]] that does "Fog" switches to another one for a tunnel or a cave.
+Change it in the editor under **Look**, and see the result at once.
+
+## Glow (bloom) | bblm bloom brightness
+Glow makes bright places shine over their edges. It's stored in posteffect.bblm.
+- **From which brightness** decides which places glow at all.
+- **How strong** decides how much.
+- **How wide** decides how far the shine spreads.
+Too much of it makes a bright track milky. Many custom tracks turn it down or remove it.
+
+## Lights | blight blmap shading
+Karts, characters and objects are lit by the lights in posteffect.blight; the road usually has its light painted on already.
+- **Surrounding light** reaches everything from everywhere.
+- **Directional lights** act like the sun: only their direction matters.
+- **Point lights and spotlights** stand somewhere and fade with distance.
+Materials then look up their shine in a light map made from these lights (posteffect.blmap).
+
+## Particles | effect breff breft dust smoke
+Dust, sparks, splashes, smoke and boost flames are made of small flat pictures that appear, move, change and vanish. That's a particle effect.
+- A **breff** file says how they behave: how many, how fast, how long they live, how size and colour change.
+- A **breft** file holds the pictures.
+The game's own are in the effect folder of Race/Common and in some courses. See them under **Game files**.
+
+## Moving textures | animation water conveyor
+A material can slide, turn or swap its picture over time. Water, boost panels, conveyor belts and glowing signs work this way. It's stored beside the model and plays by itself in the editor.
+
+# How racing works
+
+## Engine classes | cc 50 100 150 mirror speed
+- **50cc**: everyone drives at 80% of full speed.
+- **100cc**: 90%.
+- **150cc**: full speed.
+- **Mirror**: 150cc with left and right swapped.
+Time trials and most custom track packs use 150cc. Computer drivers also get better with each class.
+
+## Drifting and mini-turbos | boost drift bike kart super
+Hold drift through a curve and sparks appear: that's a mini-turbo charging. Let go to use it.
+- With **manual** drift you choose when to drift, and get mini-turbos.
+- With **automatic** drift the kart turns by itself, but never gets a mini-turbo.
+- **Karts** can charge a second, orange stage that lasts longer.
+- **Bikes** have no orange stage. They can do a **wheelie** instead: faster, but hard to steer and easily knocked over.
+- **Inside-drifting bikes** cut into a curve; other vehicles swing outward first.
+How long the boost lasts is the vehicle's Mini-turbo value. You can change it under **Rules**.
+
+## Tricks and boosts | trick ramp half-pipe
+Press trick just as you leave a ramp, and you get a boost when you land.
+- [[Boost ramp]] and [[Half-pipe ramp]] are made for it.
+- Other surfaces allow it when their "Tricks" switch is on.
+
+## How items are chosen | odds probability chance place position
+When you hit an item box, the game looks at your place and draws from a list made for it. The first place gets bananas and green shells; the last places get stars, Bullet Bills and golden mushrooms.
+There are separate lists for players and for computer drivers. In every place, all chances add up to 200, so a value of 20 is 10%.
+Some items have extra rules in the game's code: there's never more than one blue shell or lightning on its way, and they don't come right after the start.
+Change the odds under **Rules**, or start from a ready set such as "Only shells". A single [[Item Box|item box]] can also be set to always give one thing.
+
+## Falling and coming back | respawn lakitu fall
+You fall when you touch a surface such as [[Fall boundary]] or [[Solid fall]], or drive through an area marked as one. Lakitu puts you back at the respawn point named by the checkpoint you're in.
+If several respawn points are set for one place, the game takes the one the checkpoint names, so set them checkpoint by checkpoint.
+
+## Battle arenas | battle balloon coin
+Battle arenas have no laps, so checkpoints don't matter. They have a start position for each player and links between CPU points in all directions. The ten arenas are listed under Courses.
+
+## Online play | wifi wiimmfi retro rewind
+Nintendo closed its servers in 2014. Fan-run servers took over. Everyone in a room needs the same tracks in the same places, so changed tracks belong on your own distribution among friends, not in the normal rooms.
+Changed vehicle values and item odds count as cheating in public rooms.
+
+# The game's files
+
+## File types | szs brres kmp kcl brstm brsar thp formats extension
+- **.szs**: a packed folder. Tracks, vehicles, menus and most other things.
+- **.brres**: models, textures and animations.
+- **.kmp**: a track's layout. See [[How a track is made]].
+- **.kcl**: a track's collision.
+- **.brstm**: a song, loops included.
+- **.brsar**: all sound effects and voices in one file. See [[Sound effects and voices]].
+- **.bmg**: the texts of the game.
+- **.tpl**: menu pictures.
+- **.brlyt, .brlan, .brctr**: where things are on a menu screen, and how they move.
+- **.breff, .breft**: [[Particles|particle effects]] and their pictures.
+- **.bfg, .bblm, .blight, .blmap, .bdof**: [[Fog|fog]], [[Glow (bloom)|glow]], [[Lights|lights]], light maps and depth blur.
+- **.thp**: films, such as the ones behind the menus.
+- **main.dol, StaticR.rel**: the program itself.
+The studio opens these for you; you never have to unpack anything.
+
+## Where things are | folders disc files
+- **Race/Course**: all courses. A name ending in _d is the simpler version for split screen.
+- **Race/Kart**: every character in every vehicle, one file each. See [[Vehicle and character files]].
+- **Race/Common.szs**: items, shared objects, item odds, vehicle values.
+- **Scene/UI**: the menus. The letter at the end is the language.
+- **Scene/Model**: characters and vehicles as shown in the menus.
+- **sound**: revo_kart.brsar with all effects; the folder strm has the songs.
+- **thp**: films.
+
+## Vehicle and character files | names codes kart bike
+A file such as **la_bike-fk.szs** is read like this:
+- The first letter is the size: **s**mall, **m**edium or **l**arge.
+- The second part is the vehicle: **df** is the standard one, **a** to **e** are the other five.
+- Then **kart** or **bike**, and the character's letters: fk is Funky Kong.
+- **_red** and **_blue** are the team colours; **_2** and **_4** are simpler versions for more players.
+To give a vehicle a new look everywhere, change its other versions too.
+
+## Songs | brstm music loop last lap
+A song is a .brstm file. It has an intro and a part that repeats for ever. Songs ending in _n are for normal laps, those ending in _f for the last lap, which is faster.
+Add any song under **Sound**: the studio converts it, finds the length, and can make the fast last-lap version by itself.
+
+## Sound effects and voices | brsar sfx engine voice
+All effects, engine noises and voices are in one archive: sound/revo_kart.brsar. Under **Sound**, choose **Effects and voices** to hear each one and swap it for your own.
+Sounds that belong together are loaded together. A replacement should be about as long as the original or shorter, since the game has little memory for them.
+
+## How distributions work inside | engine loader pulsar riivolution
+The studio adds a small program of its own to the game. It draws the track browser, remembers what you chose and hands the right track, song and lap count to the game.
+Everything else is the original game. The build uses the same way of loading changed files as Riivolution, which Dolphin supports by itself.
+Track files keep a number for ever, so changing the order of cups doesn't need a full new build.

@@ -180,6 +180,7 @@ impl App {
         let f = popup_frame(ui);
         egui::Popup::menu(&b).frame(f).width(330.).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             title(ui, "Race settings");
+            let mut learn = false;
             let o = &mut self.set.play;
             let old = o.clone();
             choose(ui, "Character", "Who you drive as", &mut o.character, &mut (0..24).map(|i| (i, CHARACTERS[i as usize].0)));
@@ -194,11 +195,13 @@ impl App {
             choose(ui, "They drive", "How good the computer drivers are", &mut o.level, &mut [(0, "Easy"), (1, "Normal"), (2, "Hard")].into_iter());
             choose(ui, "Items", "What item boxes give", &mut o.items, &mut [(0, "Balanced"), (1, "Frantic"), (2, "Strategic"), (3, "None")].into_iter());
             choose(ui, "Stands in for", "The course this track replaces. It decides the music and a few special effects", &mut o.slot, &mut (0..32).map(|i| (i, SLOTS[i as usize].0)));
+            if more(ui, "What does this mean?") { learn = true; }
             switch(ui, "Automatic drift", &mut o.auto_drift);
             let mut k = o.pad as u32;
             choose(ui, "Controller", "Automatic follows Dolphin's own settings", &mut k, &mut [(0, "Automatic"), (1, "GameCube"), (2, "Wii Remote")].into_iter());
             o.pad = [Pad::Auto, Pad::GameCube, Pad::WiiRemote][k as usize];
             if *o != old { _ = self.set.save(); }
+            if learn { self.guide("What \"Stands in for\" means"); ui.close(); }
             ui.add_space(6.);
             if self.page == crate::Page::Track && wide(ui, &format!("{}  Start where the camera is   F6", ic::MAP_PIN)).clicked() { self.play(&ctx, true); ui.close(); }
         });

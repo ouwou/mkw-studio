@@ -223,6 +223,7 @@ impl App {
         let sel = self.cups.sel;
         let mut open = None;
         let mut hear = None;
+        let mut learn = false;
         if self.cups.open.is_none() { return; }
         let Some((path, d)) = &mut self.cups.open else { return };
         let before: u32 = d.cups.iter().take(k).map(|c| c.tracks.len() as u32).sum();
@@ -242,6 +243,8 @@ impl App {
             let mut s = t.slot as u32;
             choose(ui, "Stands in for", "The course whose special rules and default music this track uses. Some objects only work on certain courses", &mut s, &mut std::iter::once(dist::AUTO as u32).chain(0..32).map(|i| (i, dist::slot_name(i as u8))));
             t.slot = s as u8;
+            if more(ui, "What does this mean?") { learn = true; }
+            ui.add_space(6.);
             let mut l = t.laps as u32;
             choose(ui, "Laps", "How many laps to drive", &mut l, &mut [(0, "As made"), (1, "1"), (2, "2"), (3, "3"), (4, "4"), (5, "5"), (6, "6"), (7, "7"), (8, "8"), (9, "9")].into_iter());
             t.laps = l as u8;
@@ -287,9 +290,10 @@ impl App {
         if let Some(i) = gone { d.mods.remove(i); }
         if let Some(i) = up { d.mods.swap(i, i - 1); }
         if wide(ui, &format!("{}  Add a mod folder", ic::PUZZLE_PIECE)).clicked() && let Some(f) = rfd::FileDialog::new().pick_folder() { d.mods.push(dist::Mod { name: f.file_name().unwrap_or_default().to_string_lossy().into(), folder: f, off: false }); }
-        let (a, b) = (d.words.len(), d.songs.len());
+        let (a, b, fx) = (d.words.len(), d.songs.len(), d.effects.len());
         if a > 0 && wide(ui, &format!("{}  {a} changed texts", ic::TEXT_T)).clicked() { self.page = Page::Text; }
-        if b > 0 && wide(ui, &format!("{}  {b} replaced songs", ic::MUSIC_NOTES)).clicked() { self.page = Page::Sound; }
+        if b > 0 && wide(ui, &format!("{}  {b} replaced songs", ic::MUSIC_NOTES)).clicked() { self.effects.on = false; self.page = Page::Sound; }
+        if fx > 0 && wide(ui, &format!("{}  {fx} replaced effects and voices", ic::WAVEFORM)).clicked() { self.effects.on = true; self.page = Page::Sound; }
         head(ui, "Arrange");
         if self.cups.per_cup == 0 { self.cups.per_cup = 4; }
         let mut n = self.cups.per_cup as f32;
@@ -316,6 +320,7 @@ impl App {
             head(ui, "Left out of the last build");
             for x in &self.cups.left_out { note(ui, x.clone()); }
         }
+        if learn { self.guide("What \"Stands in for\" means"); }
         if let Some(m) = hear { self.page = Page::Sound; self.hear(ctx, &m, true); }
         if let Some(f) = open { self.open(ctx, &f); }
     }

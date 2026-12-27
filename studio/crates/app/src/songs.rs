@@ -81,7 +81,7 @@ impl App {
         let p = p.to_owned();
         self.sounds.load = Some(Job::start(ctx, "Reading the song", move || { let s = Sound::open(&p)?; let o = s.outline(500); Ok((p, s, o)) }));
     }
-    fn start_sound(&mut self, from: usize) {
+    pub fn start_sound(&mut self, from: usize) {
         let Some((_, s, _)) = &self.sounds.now else { return };
         let v = if std::env::var_os("MKW_STUDIO_MUTE").is_some() { 0. } else { self.sounds.volume.unwrap_or(0.6) };
         self.sounds.speaker.volume(v * v);
@@ -117,8 +117,11 @@ impl App {
         let ctx = ui.ctx().clone();
         self.tunes();
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) && !ctx.text_edit_focused() && self.sounds.now.is_some() { self.toggle_sound(); }
-        for f in ctx.input(|i| i.raw.dropped_files.clone()) { self.import_song(&ctx, f.path().to_path_buf()); break; }
+        if !self.effects.on { for f in ctx.input(|i| i.raw.dropped_files.clone()) { self.import_song(&ctx, f.path().to_path_buf()); break; } }
         egui::Panel::left("songs").default_size(430.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| {
+            ui.horizontal(|ui| for (on, n) in [(false, "Songs"), (true, "Effects and voices")] { if ui.selectable_label(self.effects.on == on, egui::RichText::new(n).font(bold(15.))).clicked() && self.effects.on != on { self.effects.on = on; self.sounds.speaker.stop(); self.sounds.now = None; self.sounds.sel = None; } });
+            ui.add_space(6.);
+            if self.effects.on { self.effects_list(ui); return; }
             ui.add(egui::TextEdit::singleline(&mut self.sounds.find).hint_text(format!("{}  Find a song", ic::MAGNIFYING_GLASS)).desired_width(f32::INFINITY));
             ui.add_space(4.);
             let mut names: Vec<String> = vec!["All".into(), "My music".into()];
@@ -138,7 +141,7 @@ impl App {
             });
             if let Some(p) = go { self.hear(&ctx, &p, true); }
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back).inner_margin(24)).show(ui, |ui| egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.song_view(ui, &ctx)));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back).inner_margin(24)).show(ui, |ui| egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| if self.effects.on { self.effect_view(ui, &ctx) } else { self.song_view(ui, &ctx) }));
     }
     fn toggle_sound(&mut self) { if self.sounds.speaker.playing() { self.sounds.speaker.stop(); } else { let at = self.sounds.speaker.at(); let n = self.sounds.now.as_ref().map_or(0, |n| n.1.data.len()); self.start_sound(if at < n { at } else { 0 }); } }
     fn song_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {

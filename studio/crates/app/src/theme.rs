@@ -249,6 +249,11 @@ pub fn switch(ui: &mut Ui, label: &str, v: &mut bool) {
     });
 }
 
+/// A quiet link to a page of the guide.
+pub fn more(ui: &mut Ui, text: &str) -> bool {
+    ui.add(egui::Label::new(RichText::new(format!("{}  {text}", icon::QUESTION)).font(body(13.)).color(p().accent)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Opens the guide").clicked()
+}
+
 pub fn key(ui: &mut Ui, k: &str) {
     egui::Frame::new().fill(p().raised).corner_radius(5).inner_margin(Margin::symmetric(6, 1)).show(ui, |ui| ui.label(RichText::new(k).font(bold(12.))));
 }

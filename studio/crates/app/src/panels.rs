@@ -101,7 +101,7 @@ fn setting(ui: &mut Ui, id: u16, k: usize, r: &mut [u8]) {
     let at = SETTINGS_AT + k * 2;
     let v = get_u16(r, at) as i16;
     let s = objects::get(id).and_then(|o| o.settings.get(&(k as u8 + 1)));
-    let (name, help) = s.map_or((format!("Setting {}", k + 1), "What this does for this object isn't documented yet."), |s| (s.label.clone(), &s.help));
+    let (name, help) = s.map_or((format!("Setting {}", k + 1), "Nobody has written down what this does. The guide shows the values other makers use."), |s| (s.label.clone(), &s.help));
     if let Some(s) = s.filter(|s| !s.choices.is_empty()) {
         ui.label(dim(name)).on_hover_text(help);
         egui::ComboBox::from_id_salt(("set", k)).width(ui.available_width()).selected_text(s.choices.get(&v.to_string()).cloned().unwrap_or(format!("Other ({v})"))).show_ui(ui, |ui| for (x, n) in &s.choices { if ui.selectable_label(*x == v.to_string(), n).clicked() && let Ok(x) = x.parse::<i16>() { set_u16(r, at, x as u16); } }).response.on_hover_text(help);
@@ -336,6 +336,7 @@ impl App {
                 let (n, h, _) = kcl::SURFACES[self.brush as usize];
                 title(ui, n);
                 note(ui, h);
+                if more(ui, "More about this surface") { self.guide(n); return; }
                 ui.add_space(6.);
                 let mut v = self.brush_variant as f32;
                 slide(ui, "Variant", &mut v, 0.0..=7.0, "#").on_hover_text("Eight versions of each surface: other sounds and dust, a stronger boost, or the number of the cannon");
@@ -363,7 +364,9 @@ impl App {
             let id = get_u16(&c.doc.kmp.rows(b"GOBJ")[first.row], 0);
             if let Some(o) = objects::get(id) { note(ui, if o.help.is_empty() { objects::GROUPS[objects::group(id)] } else { &o.help }); }
             if obj_model(c, id).is_none() { note(ui, "It has no model of its own here, so the views show a dot."); }
-        } else { note(ui, kmp::about(&first.tag).1); }
+            if let Some(b) = crate::guide::bound(id) { note(ui, b.replace("[[", "").replace("]]", "")); }
+            if more(ui, "More about this object") { self.guide_object(id); return; }
+        } else { note(ui, kmp::about(&first.tag).1); if let Some(t) = crate::guide::section(&first.tag) && more(ui, "How this works") { self.guide(t); return; } }
         ui.horizontal(|ui| {
             if ui.button(format!("{}  Go to", ic::CROSSHAIR)).clicked() && let Some(p) = self.sel_pos() { self.focus(p, 2500.); }
             if ui.button(ic::ARROW_LINE_DOWN).on_hover_text("Drop to the ground").clicked() { self.drop_down(); }

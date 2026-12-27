@@ -16,10 +16,24 @@ pub struct Song {
     blocks: u32, block: u32, per_block: u32, last: u32, last_samples: u32, last_padded: u32,
 }
 /// Bytes for this many samples: whole frames, then a short one.
-fn packed(samples: u64) -> u64 { samples / 14 * 8 + if samples % 14 > 0 { 1 + (samples % 14).div_ceil(2) } else { 0 } }
+pub(crate) fn packed(samples: u64) -> u64 { samples / 14 * 8 + if samples % 14 > 0 { 1 + (samples % 14).div_ceil(2) } else { 0 } }
 fn u16_at(b: &[u8], at: usize) -> Result<u16> { b.get(at..at + 2).map(|x| u16::from_be_bytes([x[0], x[1]])).ok_or_else(|| "The song file is cut off".into()) }
 fn u8_at(b: &[u8], at: usize) -> Result<u8> { b.get(at).copied().ok_or_else(|| "The song file is cut off".into()) }
 
+pub(crate) fn unpack(d: &[u8], coef: &[[i32; 2]; 8], a: &mut i32, b: &mut i32, out: &mut Vec<i16>) {
+    for f in d.chunks(8) {
+        let [p, q] = coef[(f[0] >> 4) as usize & 7];
+        let shift = (f[0] & 15) as u32;
+        for n in 0..(f.len() - 1) * 2 {
+            let v = f[1 + n / 2];
+            let v = (if n % 2 == 0 { v >> 4 } else { v & 15 }) as i32;
+            let v = if v > 7 { v - 16 } else { v };
+            let x = (((v << shift) << 11) + 1024 + p * *a + q * *b >> 11).clamp(-32768, 32767);
+            (*b, *a) = (*a, x);
+            out.push(x as i16);
+        }
+    }
+}
 impl Song {
     pub fn parse(b: &[u8]) -> Result<Self> {
         if b.get(..4) != Some(b"RSTM") { return Err("This isn't a Wii song (.brstm)".into()); }
@@ -73,18 +87,7 @@ impl Song {
             match self.kind {
                 0 => out.extend(d.iter().map(|x| (*x as i8 as i16) << 8)),
                 1 => out.extend(d.as_chunks::<2>().0.iter().map(|x| i16::from_be_bytes(*x))),
-                _ => for f in d.chunks(8) {
-                    let [p, q] = ch.coef[(f[0] >> 4) as usize & 7];
-                    let shift = (f[0] & 15) as u32;
-                    for n in 0..(f.len() - 1) * 2 {
-                        let v = f[1 + n / 2];
-                        let v = (if n % 2 == 0 { v >> 4 } else { v & 15 }) as i32;
-                        let v = if v > 7 { v - 16 } else { v };
-                        let x = (((v << shift) << 11) + 1024 + p * a + q * b >> 11).clamp(-32768, 32767);
-                        (b, a) = (a, x);
-                        out.push(x as i16);
-                    }
-                },
+                _ => unpack(d, &ch.coef, &mut a, &mut b, &mut out),
             }
             out.truncate(want);
         }
@@ -133,7 +136,7 @@ impl Fit {
     fn cost(&self, [p, q]: [f64; 2]) -> f64 { p * p * self.aa + 2. * p * q * self.ab + q * q * self.bb - 2. * p * self.xa - 2. * q * self.xb }
 }
 /// Eight pairs of factors that together suit the whole channel.
-fn factors(s: &[i16]) -> [[i32; 2]; 8] {
+pub(crate) fn factors(s: &[i16]) -> [[i32; 2]; 8] {
     // quiet frames matter as much to the ear as loud ones
     let fits: Vec<Fit> = (0..s.len()).step_by(14).map(|i| { let f = Fit::of(s, i); let mut g = Fit::default(); g.add(&f, 1. / (f.aa + 1000.)); g }).collect();
     let mut set: [[f64; 2]; 8] = [[0., 0.], [0.95, 0.], [1.8, -0.82], [1.5, -0.6], [1.92, -0.95], [1.2, -0.3], [0.5, 0.2], [1.7, -0.9]];
@@ -146,7 +149,7 @@ fn factors(s: &[i16]) -> [[i32; 2]; 8] {
     set.map(|p| p.map(|v| (v * 2048.).round().clamp(-32768., 32767.) as i32))
 }
 /// One frame of 14 samples in 8 bytes, with the pair and size that lose the least.
-fn frame(s: &[i16], coef: &[[i32; 2]; 8], past: &mut [i32; 2]) -> [u8; 8] {
+pub(crate) fn frame(s: &[i16], coef: &[[i32; 2]; 8], past: &mut [i32; 2]) -> [u8; 8] {
     let mut best = (i64::MAX, [0u8; 8], *past);
     for (k, [p, q]) in coef.iter().enumerate() {
         let [mut a, mut b] = *past;

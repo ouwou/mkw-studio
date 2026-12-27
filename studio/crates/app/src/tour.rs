@@ -136,12 +136,34 @@ impl Tour {
             43 => { self.snap(ctx, "16-menus"); }
             44 => { a.page = Page::Rules; self.wait = 20; }
             45 => { self.snap(ctx, "17-rules"); }
-            46 => { if let Some((p, _)) = a.cups.open.take() { _ = std::fs::remove_file(p); } a.dists_changed(); }
-            47 => {
+            46 => { a.guide("What \"Stands in for\" means"); self.wait = 20; }
+            47 => { self.snap(ctx, "18-guide"); }
+            48 => { a.guide("Chain Chomp"); self.wait = 60; }
+            49 => { self.snap(ctx, "19-object"); }
+            50 => { a.guide("Mach Bike"); self.wait = 20; }
+            51 => { self.snap(ctx, "20-vehicle"); }
+            52 => { if let Some((p, _)) = a.cups.open.take() { _ = std::fs::remove_file(p); } a.dists_changed(); }
+            53 => { a.new_dist("Self-test"); a.page = Page::Sound; a.effects.on = true; self.wait = 60; }
+            54 => {
+                let n = a.effects.all.len();
+                self.ok(&format!("{n} effects and voices"), n > 5000);
+                if let Some(i) = a.effects.all.iter().position(|f| f.name == "Bowser's Castle: Bowser laughs") {
+                    a.effects.sel = Some(i);
+                    let (id, speed) = a.effects.all[i].plays[0];
+                    let song = a.set.files().join("sound/strm/n_Farm_n.brstm");
+                    if let Some(o) = &mut a.cups.open { o.1.effects.insert(crate::effects::key(id), song); }
+                    a.hear_effect(id, speed, false);
+                    self.ok("a long song fits in a laugh's place", a.sounds.now.is_some());
+                }
+                self.wait = 20;
+            }
+            55 => { self.snap(ctx, "21-effects"); }
+            56 => { a.effects.on = false; a.sounds.speaker.stop(); if let Some((p, _)) = a.cups.open.take() { _ = std::fs::remove_file(p); } a.dists_changed(); }
+            57 => {
                 a.page = Page::Track;
                 if std::env::var_os("MKW_STUDIO_DOLPHIN_USER").is_some() { a.set.play.cpus = 5; a.set.play.character = 22; a.set.play.vehicle = 23; a.lens = Lens::Objects; let n = a.course.as_ref().unwrap().lap.len() / 2; a.ride(n); a.play(ctx, true); let up = a.game.running(); self.ok(&format!("started Dolphin ({:?})", a.toast), up); a.game.keep(&self.dir); }
             }
-            48 => { self.ok("finished", true); self.end(ctx); }
+            58 => { self.ok("finished", true); self.end(ctx); }
             _ => {}
         }
     }

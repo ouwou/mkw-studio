@@ -25,6 +25,36 @@ impl Sound {
         Ok(Self { rate, loop_start: Some(0), data })
     }
     pub fn of(s: &Song, layers: &[usize]) -> Self { Self { rate: s.rate, loop_start: s.loop_start, data: s.stereo(layers) } }
+    /// The same sound with fewer or more samples a second.
+    pub fn at_rate(&self, rate: u32) -> Self {
+        if rate == self.rate { return Self { rate, loop_start: self.loop_start, data: self.data.clone() }; }
+        let step = self.rate as f64 / rate as f64;
+        // tones too high for the new rate would come back as noise, so they are taken out
+        let (cut, reach) = ((1. / step).min(1.) * 0.95, (12. * step.max(1.)).ceil() as isize);
+        let n = self.data.len() as isize;
+        let data = (0..(n as f64 / step).ceil().max(1.) as usize).map(|i| {
+            let x = i as f64 * step;
+            let mid = x.floor() as isize;
+            let (mut sum, mut all) = ([0f64; 2], 0f64);
+            for k in mid - reach + 1..=mid + reach {
+                let d = x - k as f64;
+                let t = std::f64::consts::PI * d;
+                let w = if d.abs() < 1e-9 { cut } else { (t * cut).sin() / t } * (0.5 + 0.5 * (t / reach as f64).cos());
+                all += w;
+                if (0..n).contains(&k) { let v = self.data[k as usize]; sum[0] += v[0] as f64 * w; sum[1] += v[1] as f64 * w; }
+            }
+            sum.map(|v| (v / all).round().clamp(-32768., 32767.) as i16)
+        }).collect();
+        Self { rate, loop_start: self.loop_start.map(|l| (l as f64 / step) as u32), data }
+    }
+    /// As a .wav file.
+    pub fn wav(&self) -> Vec<u8> {
+        let size = self.data.len() as u32 * 4;
+        let mut o = b"RIFF".to_vec();
+        o.extend((36 + size).to_le_bytes()); o.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0"); o.extend(self.rate.to_le_bytes()); o.extend((self.rate * 4).to_le_bytes()); o.extend(b"\x04\0\x10\0data"); o.extend(size.to_le_bytes());
+        for v in self.data.iter().flatten() { o.extend(v.to_le_bytes()); }
+        o
+    }
     pub fn seconds(&self) -> f32 { self.data.len() as f32 / self.rate as f32 }
     pub fn pack(&self) -> Result<Vec<u8>, String> { encode(&[0, 1].map(|c| self.data.iter().map(|x| x[c]).collect()), self.rate, self.loop_start) }
     /// The loudest sample in each of `n` equal parts, for drawing.

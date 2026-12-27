@@ -9,7 +9,7 @@ use crate::theme::{icon as ic, *};
 use crate::{App, Page};
 
 pub const ITEMS: [&str; 19] = ["Green shell", "Red shell", "Banana", "Fake item box", "Mushroom", "Triple mushrooms", "Bob-omb", "Blue shell", "Lightning", "Star", "Golden mushroom", "Mega mushroom", "Blooper", "POW block", "Thunder cloud", "Bullet Bill", "Triple green shells", "Triple red shells", "Triple bananas"];
-const STATS: [(usize, &str, &str, f32, f32); 15] = [
+pub const STATS: [(usize, &str, &str, f32, f32); 15] = [
     (0x18, "Top speed", "How fast it goes on the road", 60., 110.), (0x1C, "Speed in curves", "How much of the speed is left while steering", 0.9, 1.),
     (0x10, "Weight", "Who gets pushed away in a bump", 1., 10.),
     (0x24, "Acceleration from standing", "Push at the very start", 0.05, 2.), (0x28, "Acceleration, slow", "Push while still slow", 0.05, 2.), (0x2C, "Acceleration, medium", "Push at half speed", 0.05, 2.), (0x30, "Acceleration, fast", "Push close to top speed", 0.01, 0.5),
@@ -18,14 +18,14 @@ const STATS: [(usize, &str, &str, f32, f32); 15] = [
     (0x78, "On light off-road", "Share of its speed left on light off-road", 0., 1.), (0x7C, "On off-road", "Share of its speed left on off-road", 0., 1.), (0x80, "On heavy off-road", "Share of its speed left on heavy off-road", 0., 1.), (0x84, "On slippery ground", "Share of its speed left on slippery ground", 0., 1.)];
 const SIZE: usize = 0x18C;
 /// The game's own numbers.
-pub struct Base { karts: Vec<u8>, people: Vec<u8>, slots: Vec<Vec<Vec<u8>>> }
+pub struct Base { pub karts: Vec<u8>, pub people: Vec<u8>, pub slots: Vec<Vec<Vec<u8>>> }
 fn slots(b: &[u8]) -> Option<Vec<Vec<Vec<u8>>>> {
     let mut at = 1;
     let mut out = vec![];
     for _ in 0..*b.first()? { let (c, r) = (*b.get(at)? as usize, *b.get(at + 1)? as usize); at += 2; let mut t = vec![]; for _ in 0..r { t.push(b.get(at..at + c)?.to_vec()); at += c; } out.push(t); }
     Some(out)
 }
-fn f32_at(b: &[u8], row: usize, o: usize) -> f32 { let k = 4 + row * SIZE + o; b.get(k..k + 4).map_or(0., |x| { let x: [u8; 4] = x.try_into().unwrap(); if o == 0x6C { u32::from_be_bytes(x) as f32 } else { f32::from_be_bytes(x) } }) }
+pub fn f32_at(b: &[u8], row: usize, o: usize) -> f32 { let k = 4 + row * SIZE + o; b.get(k..k + 4).map_or(0., |x| { let x: [u8; 4] = x.try_into().unwrap(); if o == 0x6C { u32::from_be_bytes(x) as f32 } else { f32::from_be_bytes(x) } }) }
 fn put(b: &mut [u8], row: usize, o: usize, v: f32) { let k = 4 + row * SIZE + o; if let Some(x) = b.get_mut(k..k + 4) { x.copy_from_slice(&if o == 0x6C { (v.max(0.).round() as u32).to_be_bytes() } else { v.to_be_bytes() }); } }
 /// Puts a distribution's rules into the game's shared archive.
 pub fn apply(a: &mut Archive, rules: &BTreeMap<String, f32>) -> Result<(), String> {
@@ -70,9 +70,9 @@ pub fn apply(a: &mut Archive, rules: &BTreeMap<String, f32>) -> Result<(), Strin
     Ok(())
 }
 #[derive(Default)]
-pub struct Rules { base: Option<Result<Base, String>>, tab: usize, vehicle: usize, person: usize, who: usize }
+pub struct Rules { pub base: Option<Result<Base, String>>, tab: usize, vehicle: usize, person: usize, who: usize }
 /// Race odds: for the player in Grand Prix, VS and online, then for the computer's drivers.
-const WHO: [(&str, &[usize]); 2] = [("Players", &[0, 2, 4]), ("Computer drivers", &[1, 3])];
+pub const WHO: [(&str, &[usize]); 2] = [("Players", &[0, 2, 4]), ("Computer drivers", &[1, 3])];
 type Odds = fn(usize, usize) -> f32;
 const MODES: [(&str, &str, Odds); 8] = [
     ("Only shells", "Greens and reds in front, blue shells behind", |i, p| match i { 0 | 16 => 40., 1 | 17 => 40., 7 => if p > 5 { 10. } else { 0. }, _ => 0. }),
@@ -84,14 +84,16 @@ const MODES: [(&str, &str, Odds); 8] = [
     ("No blue shells", "Everything else as usual", |_, _| -1.), ("No lightning or thunder clouds", "Everything else as usual", |_, _| -2.)];
 
 impl App {
+    pub fn load_rules(&mut self) {
+        if self.rules.base.is_some() { return; }
+        let go = || -> Result<Base, String> { let a = Archive::parse(&std::fs::read(self.set.files().join("Race/Common.szs")).map_err(|e| e.to_string())?)?; let g = |n: &str| a.get(n).map(<[u8]>::to_vec).ok_or(format!("{n} is missing")); Ok(Base { karts: g("kartParam.bin")?, people: g("driverParam.bin")?, slots: slots(&g("ItemSlot.bin")?).ok_or("ItemSlot.bin is damaged")? }) };
+        self.rules.base = Some(go());
+    }
     pub fn rules_page(&mut self, ui: &mut Ui) {
         let q = p();
         let ctx = ui.ctx().clone();
         if self.cups.open.is_none() { self.look_for_dists(); }
-        if self.rules.base.is_none() {
-            let go = || -> Result<Base, String> { let a = Archive::parse(&std::fs::read(self.set.files().join("Race/Common.szs")).map_err(|e| e.to_string())?)?; let g = |n: &str| a.get(n).map(<[u8]>::to_vec).ok_or(format!("{n} is missing")); Ok(Base { karts: g("kartParam.bin")?, people: g("driverParam.bin")?, slots: slots(&g("ItemSlot.bin")?).ok_or("ItemSlot.bin is damaged")? }) };
-            self.rules.base = Some(go());
-        }
+        self.load_rules();
         let Some((file, d)) = &mut self.cups.open else {
             ui.add_space(80.);
             ui.vertical_centered(|ui| { title(ui, "Rules belong to a distribution"); if ui.button("Go to Distributions").clicked() { self.page = Page::Cups; } });

@@ -62,6 +62,8 @@ pub struct Dist {
     pub own: PathBuf,
     /// The game's songs that play another file instead.
     pub songs: BTreeMap<String, PathBuf>,
+    /// The game's effects and voices that play another file instead, by "file/recording".
+    pub effects: BTreeMap<String, PathBuf>,
     /// Changed texts by "file/number".
     pub words: BTreeMap<String, String>,
     /// Changed numbers of vehicles, characters and item odds, as `rules.rs` names them.
@@ -120,6 +122,10 @@ fn changes(d: &Dist, game: &Path, out: &Path) -> Result<String, String> {
         let mut a = Archive::parse(&std::fs::read(&p).map_err(|e| e.to_string())?)?;
         crate::rules::apply(&mut a, &d.rules)?;
         made.insert(at.clone(), mkw_formats::archive::yaz0_pack(&a.write(), 16));
+    }
+    if !d.effects.is_empty() && let Some(at) = disc.get("sound/revo_kart.brsar") {
+        let p = from.get(at).cloned().unwrap_or_else(|| game.join("files").join(at));
+        made.insert(at.clone(), crate::effects::apply(std::fs::read(&p).map_err(|e| e.to_string())?, &d.effects)?);
     }
     if !d.words.is_empty() {
         let mut by = BTreeMap::<&str, Vec<(u32, &str)>>::new();
@@ -423,21 +429,52 @@ fn shot(file: &Path, previews: &Path, gpu: &std::sync::Mutex<Option<Renderer>>) 
     _ = i.save(&png);
     Some(i)
 }
+/// `mkw-studio --study <file>`: how the game's courses and all added packs use objects, surfaces and settings. The guide shows the result.
+fn study(to: &Path) -> Result<usize, String> {
+    use mkw_formats::kmp::get_u16;
+    #[derive(Default, Serialize)]
+    struct Use { game: Vec<String>, tracks: u32, slots: BTreeMap<u8, u32>, settings: BTreeMap<usize, BTreeMap<i16, u32>> }
+    #[derive(Default, Serialize)]
+    struct Study { tracks: usize, objects: BTreeMap<u16, Use>, surfaces: BTreeMap<u16, (u32, BTreeMap<u16, u32>, Vec<String>)>, slots: BTreeMap<u8, u32> }
+    let set = crate::settings::Settings::load();
+    mkw_formats::archive::set_originals(set.original_folders());
+    let own: Vec<(PathBuf, Option<String>, Option<u8>)> = std::fs::read_dir(set.files().join("Race/Course")).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "szs") && !p.to_string_lossy().ends_with("_d.szs")).map(|p| { let n = crate::library::label(&p); (p, Some(n), None) }).collect();
+    let mut seen = std::collections::HashSet::new();
+    let packs: Vec<_> = set.sources.iter().enumerate().flat_map(|(i, d)| crate::packs::read(d, i)).filter(|t| seen.insert(crate::cups::plain_name(&t.name))).map(|t| (t.path, None, t.slot)).collect();
+    let parts: Vec<_> = own.into_par_iter().chain(packs).filter_map(|(p, course, slot)| {
+        let a = Archive::parse(&std::fs::read(p).ok()?).ok()?;
+        let k = Kmp::parse(a.get("course.kmp")?).ok()?;
+        let mut objects = BTreeMap::<u16, Vec<[i16; 8]>>::new();
+        for r in k.rows(b"GOBJ") { objects.entry(get_u16(r, 0) & 0x3FF).or_default().push(std::array::from_fn(|i| get_u16(r, 0x2A + i * 2) as i16)); }
+        let flags: std::collections::BTreeSet<u16> = a.get("course.kcl").and_then(|b| mkw_formats::kcl::parse(b).ok()).map(|t| t.iter().map(|x| x.flag & 0xFF).collect()).unwrap_or_default();
+        Some((course, slot, objects, flags))
+    }).collect();
+    let mut s = Study { tracks: parts.iter().filter(|p| p.0.is_none()).count(), ..Default::default() };
+    for (course, slot, objects, flags) in parts {
+        if let Some(x) = slot { *s.slots.entry(x).or_default() += 1; }
+        for (id, rows) in objects {
+            let u = s.objects.entry(id).or_default();
+            if let Some(c) = &course { u.game.push(c.clone()); } else { u.tracks += 1; if let Some(x) = slot { *u.slots.entry(x).or_default() += 1; } }
+            let mut vals: Vec<(usize, i16)> = rows.iter().flat_map(|r| r.iter().copied().enumerate()).collect();
+            vals.sort(); vals.dedup();
+            for (i, v) in vals { *u.settings.entry(i + 1).or_default().entry(v).or_default() += 1; }
+        }
+        for f in flags { let u = s.surfaces.entry(f & 0x1F).or_default(); *u.1.entry(f >> 5).or_default() += 1; if f >> 5 < 8 { if let Some(c) = &course { if !u.2.contains(c) { u.2.push(c.clone()); } } } }
+    }
+    for u in s.surfaces.values_mut() { u.0 = u.1.values().copied().max().unwrap_or(0); }
+    for u in s.objects.values_mut() {
+        u.game.sort();
+        // only what matters: the five usual values of settings that aren't always 0
+        u.settings.retain(|_, v| v.keys().any(|x| *x != 0));
+        for v in u.settings.values_mut() { let mut l: Vec<(i16, u32)> = v.iter().map(|x| (*x.0, *x.1)).collect(); l.sort_by_key(|x| std::cmp::Reverse(x.1)); l.truncate(5); *v = l.into_iter().collect(); }
+    }
+    write_safely(to, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;
+    Ok(s.tracks)
+}
 /// `mkw-studio --build <distribution file> <folder>`: builds without opening a window.
 pub fn from_command_line() -> bool {
     let a: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    if a.first().is_some_and(|f| f.as_os_str() == "--slots") {
-        // which course slots the packs use for tracks with each object
-        let set = crate::settings::Settings::load();
-        mkw_formats::archive::set_originals(set.original_folders());
-        let all: Vec<_> = set.sources.par_iter().enumerate().flat_map(|(i, d)| crate::packs::read(d, i)).filter(|t| t.slot.is_some()).collect();
-        let seen: Vec<(u8, std::collections::BTreeSet<u16>)> = all.par_iter().step_by(2).filter_map(|t| { let a = Archive::parse(&std::fs::read(&t.path).ok()?).ok()?; let k = Kmp::parse(a.get("course.kmp")?).ok()?; Some((t.slot?, k.rows(b"GOBJ").iter().map(|r| mkw_formats::kmp::get_u16(r, 0)).collect())) }).collect();
-        let mut of = BTreeMap::<u16, BTreeMap<u8, u32>>::new();
-        for (s, o) in &seen { for id in o { *of.entry(*id).or_default().entry(*s).or_default() += 1; } }
-        println!("{} tracks", seen.len());
-        for (id, m) in of { let n: u32 = m.values().sum(); let mut v: Vec<_> = m.into_iter().map(|(s, c)| (c, slot_name(s))).collect(); v.sort(); v.reverse(); if n >= 8 && v[0].0 * 10 >= n * 6 { println!("{id} {} n={n} {:?}", crate::course::obj_name(id), &v[..v.len().min(3)]); } }
-        return true;
-    }
+    if let [flag, to] = &a[..] && flag.as_os_str() == "--study" { println!("{:?}", study(to)); return true; }
     if let [flag, name, packs, per] = &a[..] && flag.as_os_str() == "--collect" {
         // --collect <name> <pack numbers, best first> <tracks per cup>: every different track of those packs
         let set = crate::settings::Settings::load();
