@@ -146,8 +146,22 @@ A file holds several sources. Some show nothing and only start others, so an exp
 - **Pull** makes sparks fall and flames rise. **Speeds up or slows down** below 1 is what makes smoke drift to a halt.
 **Recolour** turns every colour round the colour wheel in one step. 180 makes orange fire blue.
 
-## Moving textures | animation water conveyor
-A material can slide, turn or swap its picture over time. Water, boost panels, conveyor belts and glowing signs work this way. It's stored beside the model and plays by itself in the editor.
+## Moving textures | animation water conveyor scroll slide flash sign screen colour
+A material can slide, turn, grow, swap its picture or change colour over time. Water, boost panels, conveyor belts and glowing signs work this way.
+
+Click a surface under **Look**. Each of its pictures has its own movement:
+- **Make it move** starts an even movement. *Slides sideways* and *Slides up* are in pictures a second, *Turns* in rounds a second.
+- **Shape it by hand** gives it curves, for things that sway, jerk or pulse. Drag the points; double-click for a new one.
+- **Change its picture over time** shows one picture after another. *From this PC* adds a new one to the track.
+- **Changing colours** blends between colours you choose. What the colour does depends on the material.
+
+The 3D view plays all of it at the speed of the game.
+
+**Loops.** A movement repeats after a while, and it only looks smooth if the picture has moved by a whole number of pictures by then. The studio picks a length that fits your speeds, so a number can shift by a hair.
+
+**What shares a length.** Everything in one animation file has the same length. The track and its sky play every animation file they hold, so the studio makes a new one when a length doesn't fit. Objects ask for theirs by name, so an object can only move in the ways it already does, though you can change those.
+
+**Costs.** Movement costs next to nothing. New pictures take up memory like any other.
 
 # How racing works
 

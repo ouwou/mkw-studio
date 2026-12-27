@@ -265,11 +265,11 @@ impl App {
             }
         });
     }
-    fn picture(&mut self, ctx: &egui::Context, file: &str, tex: &str) -> Option<egui::TextureHandle> {
+    pub fn picture(&mut self, ctx: &egui::Context, file: &str, tex: &str) -> Option<egui::TextureHandle> {
         let k = (file.to_owned(), tex.to_owned());
         if !self.swatch.contains_key(&k) {
             let i = self.course.as_ref()?.models.get(file)?.images.get(tex)?.clone();
-            let t = ctx.load_texture(format!("{file}/{tex}"), egui::ColorImage::from_rgba_unmultiplied([i.w as usize, i.h as usize], &i.rgba), egui::TextureOptions::LINEAR);
+            let t = ctx.load_texture(format!("{file}/{tex}"), egui::ColorImage::from_rgba_unmultiplied([i.w as usize, i.h as usize], &i.rgba), egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::LINEAR });
             self.swatch.insert(k.clone(), t);
         }
         self.swatch.get(&k).cloned()
@@ -287,7 +287,7 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| for (n, m) in c.models.iter().filter(|(n, _)| c.doc.files.get(n).is_some()) {
             let open = self.mat.as_ref().is_some_and(|x| &x.0 == n);
             egui::CollapsingHeader::new(RichText::new(n).font(bold(14.))).id_salt(n).default_open(n == "course_model.brres").open((open && !f.is_empty()).then_some(true)).show(ui, |ui| for (i, x) in m.materials.iter().enumerate().filter(|(_, x)| x.name.to_lowercase().contains(&f)) {
-                if item(ui, ic::PALETTE, q.accent, &x.name, &x.layers.len().to_string(), self.mat == Some((n.clone(), i))).clicked() { pick = Some((n.clone(), i)); }
+                if item(ui, ic::PALETTE, q.accent, &x.name, if m.anims.slide_of(&x.name).is_some() || m.anims.swap_of(&x.name).is_some() || m.anims.tint_of(&x.name).is_some() { "moves" } else { "" }, self.mat == Some((n.clone(), i))).clicked() { pick = Some((n.clone(), i)); }
             });
         });
         if pick.is_some() { self.mat = pick; self.air = None; self.stage_open = false; }
@@ -313,7 +313,7 @@ impl App {
         });
     }
     /// After any packed file was swapped: keep the open data and the models in step.
-    fn files_changed(&mut self, ctx: &egui::Context) {
+    pub fn files_changed(&mut self, ctx: &egui::Context) {
         let c = self.course.as_mut().unwrap();
         c.reload_models();
         let msg = c.broken.first().cloned();
@@ -425,13 +425,10 @@ impl App {
         note(ui, format!("Material in {file}. The pictures are blended the way the game blends them."));
         value(ui, "See-through", if mat.see_through { "yes" } else { "no" });
         value(ui, "Sides drawn", ["both", "back", "front", "none"][(mat.cull & 3) as usize]);
-        for l in &mat.layers {
+        for (li, l) in mat.layers.iter().enumerate() {
             head(ui, &l.texture);
             let Some(i) = m.images.get(&l.texture).cloned() else { note(ui, "This picture is missing from the file."); continue };
-            if let Some(t) = self.picture(ctx, &file, &l.texture) {
-                let w = ui.available_width().min(240.);
-                ui.image((t.id(), vec2(w, w * i.h as f32 / i.w as f32)));
-            }
+            self.live_picture(ui, ctx, &file, &m, mi, li);
             note(ui, format!("{} x {}", i.w, i.h));
             ui.horizontal(|ui| {
                 if ui.button(format!("{}  Replace", ic::IMAGE)).on_hover_text("Any PNG or JPG. It's resized to fit").clicked() && let Some(p) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "bmp"]).pick_file() {
@@ -442,7 +439,9 @@ impl App {
                     self.say(ctx, r.map_or_else(|e| e.to_string(), |()| "Exported".into()));
                 }
             });
+            self.layer_moves(ui, ctx, &file, mi, li);
         }
+        self.colour_moves(ui, ctx, &file, mi);
     }
     pub fn set_picture(&mut self, ctx: &egui::Context, file: &str, tex: &str, img: &image::DynamicImage) {
         let c = self.course.as_mut().unwrap();

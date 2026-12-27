@@ -15,7 +15,7 @@ fn main() {
     for (n, sky) in [("vrcorn_model.brres", true), ("course_model.brres", false), ("course_d_model.brres", false)] {
         let Some(b) = ar.get(n) else { continue };
         match Brres::parse(b).and_then(|b| Model::load(&b, None, &|_| None)) {
-            Ok(m) => { println!("{n}: {} verts {} draws {} mats {:?}..{:?} missing {:?} anim {}", m.verts.len(), m.draws.len(), m.materials.len(), m.min, m.max, m.missing, m.anim.is_some()); items.push(Item { model: r.add(Arc::new(m)), at: vec![one], sky }); }
+            Ok(m) => { println!("{n}: {} verts {} draws {} mats {:?}..{:?} missing {:?} anim {}", m.verts.len(), m.draws.len(), m.materials.len(), m.min, m.max, m.missing, !m.anims.slides.is_empty()); items.push(Item { model: r.add(Arc::new(m)), at: vec![one], sky }); }
             Err(e) => println!("{n}: {e}"),
         }
     }

@@ -8,6 +8,7 @@ mod cups;
 mod dist;
 mod effects;
 mod library;
+mod moves;
 mod packs;
 mod panels;
 mod particles;
@@ -109,6 +110,7 @@ pub struct App {
     pub rules: rules::Rules, pub guide: guide::Guide, pub effects: effects::Effects,
     /// The fog, glow or light that is open on the Look page.
     pub shared: particles::Shared, pub stage: particles::Stage, pub stage_open: bool,
+    pub moves: moves::Moves,
     pub air: Option<air::Air>, pub air_off: bool, pub fog_row: usize,
     pub rules_dirty: bool,
     pub texts: texts::Texts,
@@ -127,7 +129,7 @@ impl App {
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
             maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
             brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
-            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), play_at: None, set,
+            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), play_at: None, set,
         };
         s.start_up(&cc.egui_ctx);
         s
@@ -157,6 +159,7 @@ impl App {
     pub fn upload(&mut self) {
         self.gpu.clear();
         self.swatch.clear();
+        self.forget_moves();
         self.ids = self.course.iter().flat_map(|c| &c.models).map(|(n, m)| (n.clone(), self.gpu.add(m.clone()))).collect();
     }
     fn opened(&mut self, ctx: &egui::Context, c: Course) {
@@ -419,6 +422,7 @@ impl eframe::App for App {
         self.keys(&ctx);
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
         self.time += dt;
+        self.keep_moves(&ctx);
         self.tick(&ctx, dt);
         if let Some(c) = &self.course && self.drag.is_none() {
             let now = (c.undo.len(), c.redo.len());

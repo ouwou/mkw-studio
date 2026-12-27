@@ -4,30 +4,37 @@ use std::sync::Arc;
 
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 
+use crate::anim::{self, Anims};
 use crate::tex::{self, Image};
 
-type Res<T> = Result<T, String>;
+pub type Res<T> = Result<T, String>;
 
 /// Big-endian reader that never goes out of bounds.
 #[derive(Clone, Copy)]
-struct B<'a>(&'a [u8]);
+pub struct B<'a>(pub &'a [u8]);
 impl<'a> B<'a> {
-    fn n<const N: usize>(self, at: usize) -> Res<[u8; N]> {
+    pub fn n<const N: usize>(self, at: usize) -> Res<[u8; N]> {
         self.0.get(at..at.wrapping_add(N)).map(|x| x.try_into().unwrap()).ok_or_else(|| "The model file is damaged or cut short.".into())
     }
-    fn u8(self, at: usize) -> Res<u8> { self.n::<1>(at).map(|x| x[0]) }
-    fn u16(self, at: usize) -> Res<usize> { self.n(at).map(|x| u16::from_be_bytes(x) as usize) }
-    fn i16(self, at: usize) -> Res<i32> { self.n(at).map(|x| i16::from_be_bytes(x) as i32) }
-    fn u32(self, at: usize) -> Res<u32> { self.n(at).map(u32::from_be_bytes) }
-    fn i32(self, at: usize) -> Res<i32> { self.n(at).map(i32::from_be_bytes) }
-    fn f32(self, at: usize) -> Res<f32> { self.n(at).map(f32::from_be_bytes) }
-    fn v3(self, at: usize) -> Res<Vec3> { Ok(Vec3::new(self.f32(at)?, self.f32(at + 4)?, self.f32(at + 8)?)) }
-    fn rel(self, base: usize, at: usize) -> Res<usize> { Ok((base as i64 + self.i32(at)? as i64) as usize) }
-    fn text(self, at: usize) -> String {
+    pub fn u8(self, at: usize) -> Res<u8> { self.n::<1>(at).map(|x| x[0]) }
+    pub fn u16(self, at: usize) -> Res<usize> { self.n(at).map(|x| u16::from_be_bytes(x) as usize) }
+    pub fn i16(self, at: usize) -> Res<i32> { self.n(at).map(|x| i16::from_be_bytes(x) as i32) }
+    pub fn u32(self, at: usize) -> Res<u32> { self.n(at).map(u32::from_be_bytes) }
+    pub fn i32(self, at: usize) -> Res<i32> { self.n(at).map(i32::from_be_bytes) }
+    pub fn f32(self, at: usize) -> Res<f32> { self.n(at).map(f32::from_be_bytes) }
+    pub fn v3(self, at: usize) -> Res<Vec3> { Ok(Vec3::new(self.f32(at)?, self.f32(at + 4)?, self.f32(at + 8)?)) }
+    pub fn rel(self, base: usize, at: usize) -> Res<usize> { Ok((base as i64 + self.i32(at)? as i64) as usize) }
+    pub fn text(self, at: usize) -> String {
         let s = self.0.get(at..).unwrap_or_default();
         String::from_utf8_lossy(&s[..s.iter().take(256).position(|c| *c == 0).unwrap_or(0)]).into_owned()
     }
-    fn dict(self, at: usize) -> Res<Vec<(String, usize)>> {
+    /// Name, where the name is, and where the data is, for every entry of an index.
+    pub fn dict_at(self, at: usize) -> Res<Vec<(String, usize, usize)>> {
+        let n = self.u32(at + 4)? as usize;
+        if n > self.0.len() / 16 { return Err("The model file's index is damaged.".into()); }
+        (1..=n).map(|i| { let e = at + 8 + i * 16; let t = at + self.u32(e + 8)? as usize; Ok((self.text(t), t, at + self.u32(e + 12)? as usize)) }).collect()
+    }
+    pub fn dict(self, at: usize) -> Res<Vec<(String, usize)>> {
         let n = self.u32(at + 4)? as usize;
         if n > self.0.len() / 16 { return Err("The model file's index is damaged.".into()); }
         (1..=n).map(|i| { let e = at + 8 + i * 16; Ok((self.text(at + self.u32(e + 8)? as usize), at + self.u32(e + 12)? as usize)) }).collect()
@@ -200,28 +207,7 @@ pub struct Bone {
     pub billboard: u32,
     pub inverse: Mat4,
 }
-#[derive(Clone, Copy, Debug)]
-struct Key(f32, f32, f32);
-#[derive(Clone, Debug)]
-enum Curve { Fixed(f32), Keys(Vec<Key>) }
-impl Curve {
-    fn at(&self, t: f32) -> f32 {
-        let k = match self { Curve::Fixed(v) => return *v, Curve::Keys(k) => k };
-        let i = k.partition_point(|x| x.0 <= t);
-        if i == 0 { return k.first().map_or(0., |x| x.1); }
-        let Some(b) = k.get(i) else { return k[i - 1].1 };
-        let a = k[i - 1];
-        let (d, s) = (b.0 - a.0, t - a.0);
-        let p = s / d;
-        a.1 + s * p * p * (a.2 + b.2) - s * p * (2. * a.2 + b.2) + s * a.2 + p * p * (3. - 2. * p) * (b.1 - a.1)
-    }
-}
-/// Moving textures: material, layer, five curves (scale x, y, turn, move x, y).
-#[derive(Clone, Debug)]
-pub struct TexAnim {
-    pub frames: f32,
-    tracks: Vec<(String, usize, [Curve; 5])>,
-}
+#[derive(Clone)]
 pub struct Model {
     pub name: String,
     pub verts: Vec<Vert>,
@@ -233,7 +219,9 @@ pub struct Model {
     pub nodes: Vec<Mat4>,
     pub images: BTreeMap<String, Arc<Image>>,
     pub missing: Vec<String>,
-    pub anim: Option<TexAnim>,
+    pub anims: Anims,
+    /// The bone of every vertex group, and the groups that mix several.
+    rigid: Vec<Option<usize>>, mixed: Vec<(usize, Vec<(usize, f32)>)>,
     pub min: Vec3,
     pub max: Vec3,
 }
@@ -305,6 +293,7 @@ impl Model {
         }
         // ---- what gets drawn, and mixed bones
         let mut plan = vec![];
+        let mut mixed = vec![];
         for (n, o) in sec(k[0])? {
             let mut i = o;
             loop {
@@ -313,11 +302,12 @@ impl Model {
                     3 => {
                         let (id, c) = (b.u16(i + 1)?, b.u8(i + 3)? as usize);
                         let mut sum = Mat4::ZERO;
+                        let mut parts = vec![];
                         for j in 0..c {
                             let (z, w) = (b.u16(i + 4 + j * 6)?, b.f32(i + 6 + j * 6)?);
-                            if let Some(Some(x)) = rigid.get(z) { sum += world[*x] * bones[*x].inverse * w; }
+                            if let Some(Some(x)) = rigid.get(z) { sum += world[*x] * bones[*x].inverse * w; parts.push((*x, w)); }
                         }
-                        if let Some(q) = nodes.get_mut(id) { *q = sum; }
+                        if let Some(q) = nodes.get_mut(id) { *q = sum; mixed.push((id, parts)); }
                         i += 4 + c * 6;
                     }
                     4 => { plan.push((b.u16(i + 1)?, b.u16(i + 3)?, b.u8(i + 7)?, n == "DrawXlu")); i += 8; }
@@ -458,22 +448,56 @@ impl Model {
                 None => missing.push(l.texture.clone()),
             }
         }
-        let anim = brres.list("AnmTexSrt(NW4R)").find(|a| a.name == f.name).or_else(|| brres.list("AnmTexSrt(NW4R)").next()).and_then(|a| tex_anim(b, a.at).ok());
+        let mut anims = Anims::load(brres, &f.name);
+        if anims.motion.as_ref().is_some_and(|a| !a.tracks.iter().any(|t| bones.iter().any(|b| b.name == t.bone))) { anims.motion = None; }
+        // pictures that only show up later
+        for n in anims.swaps.iter().flat_map(|a| &a.tracks).flat_map(|t| &t.steps) {
+            if !n.1.is_empty() && !images.contains_key(&n.1) && let Some(i) = own.iter().find(|t| t.name == n.1).and_then(|t| brres.image(t, &n.2).ok()).map(Arc::new).or_else(|| other(&n.1)) { images.insert(n.1.clone(), i); }
+        }
         if min.x > max.x { (min, max) = (Vec3::ZERO, Vec3::ZERO); }
-        Ok(Model { name: f.name.clone(), verts, index, draws, materials, bones, nodes, images, missing, anim, min, max })
+        Ok(Model { name: f.name.clone(), verts, index, draws, materials, bones, nodes, images, missing, anims, rigid, mixed, min, max })
     }
     /// Texture matrix for a layer at a time in seconds.
     pub fn layer_rows(&self, mat: usize, layer: usize, time: f32) -> [[f32; 4]; 2] {
         let m = &self.materials[mat];
-        let mut s = m.layers[layer].srt;
-        if let Some(a) = &self.anim
-            && let Some(t) = a.tracks.iter().find(|t| t.1 == layer && t.0 == m.name)
-        {
-            let f = (time * 60.) % a.frames.max(1.);
-            let c = |i: usize| t.2[i].at(f);
+        let (mut s, mut mode) = (m.layers[layer].srt, m.tex_mode);
+        for a in &self.anims.slides {
+            let Some(t) = a.tracks.iter().find(|t| t.layer == layer && t.material == m.name) else { continue };
+            let f = anim::frame(time, a.frames);
+            let c = |i: usize| t.curves[i].at(f);
             s = Srt { scale: Vec2::new(c(0), c(1)), rot: c(2), trans: Vec2::new(c(3), c(4)) };
+            mode = a.mode;
         }
-        s.rows(m.tex_mode)
+        s.rows(mode)
+    }
+    /// Vertex groups at a time, if the model moves.
+    pub fn moving(&self, time: f32) -> Option<Vec<Mat4>> {
+        let a = self.anims.motion.as_ref()?;
+        let bones = a.pose(&self.bones, anim::frame(time, a.frames));
+        let world = pose(&bones);
+        let mut n = self.nodes.clone();
+        for (i, r) in self.rigid.iter().enumerate() { if let Some(r) = r { n[i] = world[*r]; } }
+        for (id, parts) in &self.mixed { n[*id] = parts.iter().fold(Mat4::ZERO, |a, (x, w)| a + world[*x] * self.bones[*x].inverse * *w); }
+        Some(n)
+    }
+    /// The picture a layer wears at a time, if it changes.
+    pub fn wears(&self, mat: usize, layer: usize, time: f32) -> Option<&str> {
+        let m = &self.materials[mat].name;
+        self.anims.swaps.iter().find_map(|a| a.tracks.iter().find(|t| t.layer == layer && t.material == *m)?.at(anim::frame(time, a.frames)).map(|s| s.1.as_str())).filter(|n| !n.is_empty())
+    }
+    /// The material with its colours at a time.
+    pub fn tinted(&self, mat: usize, time: f32) -> Option<Material> {
+        let m = &self.materials[mat];
+        let l: Vec<_> = self.anims.tints.iter().flat_map(|a| a.tracks.iter().filter(|t| t.material == m.name).map(move |t| (a.frames, t))).collect();
+        if l.is_empty() { return None; }
+        let mut m = m.clone();
+        for (n, t) in l {
+            let Some(c) = t.colours.get(anim::frame(time, n) as usize).or(t.colours.last()) else { continue };
+            let mix = |old: [u8; 4]| (u32::from_be_bytes(old) & t.mask | c).to_be_bytes();
+            let mix16 = |old: [i16; 4]| if t.mask == 0 { c.to_be_bytes().map(i16::from) } else { mix(old.map(|x| x.clamp(0, 255) as u8)).map(i16::from) };
+            match t.target { 0 | 1 => m.chan[t.target].mat = mix(m.chan[t.target].mat), 2 | 3 => m.chan[t.target - 2].amb = mix(m.chan[t.target - 2].amb), 4..=6 => m.reg[t.target - 3] = mix16(m.reg[t.target - 3]), _ => m.konst[t.target - 7] = mix16(m.konst[t.target - 7]) }
+        }
+        Some(m)
     }
 }
 pub fn pose(bones: &[Bone]) -> Vec<Mat4> {
@@ -484,37 +508,4 @@ pub fn pose(bones: &[Bone]) -> Vec<Mat4> {
         out.push(match b.parent { Some(p) if p < i => out[p] * l, _ => l });
     }
     out
-}
-fn tex_anim(b: B, a: usize) -> Res<TexAnim> {
-    let v5 = b.u32(a + 8)? >= 5;
-    let frames = b.u16(a + if v5 { 0x20 } else { 0x1C })? as f32;
-    let mut tracks = vec![];
-    for (name, e) in b.dict(a + b.u32(a + 0x10)? as usize)? {
-        let bits = b.u32(e + 4)?;
-        let mut p = e + 12;
-        for layer in (0..8).filter(|l| bits >> l & 1 == 1) {
-            let t = e + b.u32(p)? as usize;
-            p += 4;
-            let fl = b.u32(t)?;
-            let mut at = t + 4;
-            let mut curve = |fixed: bool| -> Res<Curve> {
-                let c = if fixed { Curve::Fixed(b.f32(at)?) } else {
-                    let d = at + b.u32(at)? as usize;
-                    let n = b.u16(d)?;
-                    Curve::Keys((0..n).map(|i| { let q = d + 8 + i * 12; Ok(Key(b.f32(q)?, b.f32(q + 4)?, b.f32(q + 8)?)) }).collect::<Res<_>>()?)
-                };
-                at += 4;
-                Ok(c)
-            };
-            let mut c = [Curve::Fixed(1.), Curve::Fixed(1.), Curve::Fixed(0.), Curve::Fixed(0.), Curve::Fixed(0.)];
-            if fl & 2 == 0 {
-                c[0] = curve(fl & 0x20 != 0)?;
-                c[1] = if fl & 0x10 != 0 { c[0].clone() } else { curve(fl & 0x40 != 0)? };
-            }
-            if fl & 4 == 0 { c[2] = curve(fl & 0x80 != 0)?; }
-            if fl & 8 == 0 { c[3] = curve(fl & 0x100 != 0)?; c[4] = curve(fl & 0x200 != 0)?; }
-            tracks.push((name.clone(), layer, c));
-        }
-    }
-    Ok(TexAnim { frames, tracks })
 }

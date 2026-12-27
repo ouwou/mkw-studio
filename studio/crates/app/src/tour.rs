@@ -8,10 +8,10 @@ use mkw_formats::kmp::{get_u16, get_vec};
 use crate::course::Course;
 use crate::{App, Lens, Page};
 
-pub struct Tour { dir: PathBuf, n: usize, wait: u32, pub fake: Vec<Event>, log: String, was: Vec<u8>, start: std::time::Instant }
+pub struct Tour { dir: PathBuf, n: usize, wait: u32, pub fake: Vec<Event>, log: String, was: Vec<u8>, at: (usize, usize), start: std::time::Instant }
 impl Tour {
     pub fn from_env() -> Option<Self> {
-        Some(Self { dir: std::env::var_os("MKW_STUDIO_TOUR")?.into(), n: 0, wait: 5, fake: vec![], log: String::new(), was: vec![], start: std::time::Instant::now() })
+        Some(Self { dir: std::env::var_os("MKW_STUDIO_TOUR")?.into(), n: 0, wait: 5, fake: vec![], log: String::new(), was: vec![], at: (0, 0), start: std::time::Instant::now() })
     }
     fn ok(&mut self, what: &str, good: bool) { self.log += &format!("{} {what}\n", if good { "ok  " } else { "FAIL" }); }
     fn mouse(&mut self, at: Pos2, down: bool) { self.fake.push(Event::PointerMoved(at)); self.fake.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE }); }
@@ -195,7 +195,40 @@ impl Tour {
             }
             72 => { self.snap(ctx, "28-sparks"); }
             73 => { a.page = Page::Track; a.step(ctx, true); self.wait = 5; }
-            74 => { let bad = a.gpu.bad.len(); self.ok(&format!("every material drawn ({bad} refused)"), bad == 0); self.ok("finished", true); self.end(ctx); }
+            // movement: one the track has, then new ones on the material seen most
+            74 => {
+                a.set_lens(Lens::Look); a.stage_open = false; a.air = None;
+                let m = a.course.as_ref().unwrap().models["course_model.brres"].clone();
+                let i = m.materials.iter().position(|x| m.anims.slide_of(&x.name).is_some());
+                self.log += &format!("track has {} slides, {} swaps, {} colour changes\n", m.anims.slides.len(), m.anims.swaps.len(), m.anims.tints.len());
+                a.mat = Some(("course_model.brres".into(), i.unwrap_or(0))); self.wait = 12;
+            }
+            75 => { self.snap(ctx, "29-moves"); }
+            76 => {
+                let f = "course_model.brres";
+                let m = a.course.as_ref().unwrap().models[f].clone();
+                let still = (0..m.materials.len()).filter(|i| { let x = &m.materials[*i]; m.anims.slide_of(&x.name).is_none() && !x.layers.is_empty() && x.layers[0].map == 0 && m.images.contains_key(&x.layers[0].texture) }).max_by_key(|i| m.draws.iter().filter(|d| d.material == *i).map(|d| d.count).sum::<u32>());
+                if let Some(i) = still {
+                    self.at = (i, a.course.as_ref().unwrap().undo.len());
+                    a.mat = Some((f.into(), i));
+                    a.test_moves(ctx, f, i);
+                    let c = a.course.as_ref().unwrap();
+                    let n = &m.materials[i].name;
+                    let again = crate::course::load_model(&c.doc.files, f).unwrap();
+                    let live = &c.models[f];
+                    self.ok(&format!("{n} now slides, swaps and changes colour"), again.anims.slide_of(n).is_some() && again.anims.swap_of(n).is_some() && again.anims.tint_of(n).is_some());
+                    self.ok("the file holds what the view shows", again.anims.slides == live.anims.slides && again.anims.swaps == live.anims.swaps && again.anims.tints == live.anims.tints && again.images.len() == live.images.len());
+                } else { self.ok("a still material to move", false); }
+                self.wait = 25;
+            }
+            77 => { self.snap(ctx, "30-moves-new"); self.wait = 25; }
+            78 => { self.snap(ctx, "31-moves-later"); }
+            79 => {
+                while a.course.as_ref().unwrap().undo.len() > self.at.1 { a.step(ctx, true); }
+                let m = &a.course.as_ref().unwrap().models["course_model.brres"];
+                self.ok("undo stills it again", m.anims.slide_of(&m.materials[self.at.0].name).is_none()); self.wait = 5;
+            }
+            80 => { let bad = a.gpu.bad.len(); self.ok(&format!("every material drawn ({bad} refused)"), bad == 0); self.ok("finished", true); self.end(ctx); }
             _ => {}
         }
     }

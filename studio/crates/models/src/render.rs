@@ -39,8 +39,8 @@ pub struct Scene {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MatU { reg: [[f32; 4]; 4], kon: [[f32; 4]; 4], mat: [[f32; 4]; 2], amb: [[f32; 4]; 2], tm: [[f32; 4]; 24], ind: [[f32; 4]; 6], misc: [f32; 4] }
-struct GpuMat { buf: wgpu::Buffer, bind: wgpu::BindGroup, tex: Option<wgpu::BindGroup>, pipe: Option<[wgpu::RenderPipeline; 2]> }
-struct GpuModel { model: Arc<Model>, verts: wgpu::Buffer, index: wgpu::Buffer, edges: wgpu::Buffer, edge_n: u32, nodes: wgpu::BindGroup, mats: Vec<GpuMat>, order: Vec<usize> }
+struct GpuMat { buf: wgpu::Buffer, bind: wgpu::BindGroup, tex: Option<wgpu::BindGroup>, pipe: Option<[wgpu::RenderPipeline; 2]>, layout: wgpu::BindGroupLayout, samplers: Vec<wgpu::Sampler>, wears: Vec<String> }
+struct GpuModel { model: Arc<Model>, verts: wgpu::Buffer, index: wgpu::Buffer, edges: wgpu::Buffer, edge_n: u32, nodes: wgpu::BindGroup, node_buf: wgpu::Buffer, mats: Vec<GpuMat>, order: Vec<usize> }
 struct Pane { glow: Option<Glow>, size: [u32; 2], msaa: wgpu::TextureView, depth: wgpu::TextureView, out: wgpu::Texture, buf: wgpu::Buffer, bind: wgpu::BindGroup }
 struct Glow { bright: wgpu::TextureView, buf: wgpu::Buffer, binds: [wgpu::BindGroup; 2] }
 pub struct Renderer {
@@ -138,12 +138,12 @@ impl Renderer {
                 if x != y && edges.insert(if x < y { (x, y) } else { (y, x) }) { lines.extend([a, b]); }
             }
         }
-        let nb = buf(cast_slice(&model.nodes), wgpu::BufferUsages::STORAGE);
+        let nb = buf(cast_slice(&model.nodes), wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         let nodes = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.nodes, entries: &[wgpu::BindGroupEntry { binding: 0, resource: nb.as_entire_binding() }] });
         let mats = model.materials.iter().map(|m| self.material(&model, m)).collect();
         let mut order: Vec<usize> = (0..model.draws.len()).collect();
         order.sort_by_key(|&i| (model.draws[i].see_through, model.draws[i].priority, i));
-        self.models.push(GpuModel { verts: buf(cast_slice(&model.verts), wgpu::BufferUsages::VERTEX), index: buf(cast_slice(&model.index), wgpu::BufferUsages::INDEX), edges: buf(cast_slice(&lines), wgpu::BufferUsages::INDEX), edge_n: lines.len() as u32, nodes, mats, order, model });
+        self.models.push(GpuModel { verts: buf(cast_slice(&model.verts), wgpu::BufferUsages::VERTEX), index: buf(cast_slice(&model.index), wgpu::BufferUsages::INDEX), edges: buf(cast_slice(&lines), wgpu::BufferUsages::INDEX), edge_n: lines.len() as u32, nodes, node_buf: nb, mats, order, model });
         self.models.len() - 1
     }
     fn picture(&mut self, i: &Arc<Image>) -> wgpu::TextureView {
@@ -212,7 +212,23 @@ impl Renderer {
         let pipe = [make("fs", false), make("wire", true)];
         let err = wait(guard.pop());
         if let Some(e) = &err { eprintln!("material {}: {e}", m.name); self.bad.push(m.name.clone()); }
-        GpuMat { buf, bind, tex: Some(tex), pipe: err.is_none().then_some(pipe) }
+        GpuMat { buf, bind, tex: Some(tex), pipe: err.is_none().then_some(pipe), layout: tl, samplers: res.into_iter().map(|x| x.1).collect(), wears: m.layers.iter().map(|l| l.texture.clone()).collect() }
+    }
+    /// Takes the same model with other animations, without building it anew.
+    pub fn swap_model(&mut self, model: usize, m: Arc<Model>) { if let Some(g) = self.models.get_mut(model) { g.model = m; } }
+    /// Puts the pictures on that belong to this moment.
+    fn dress(&mut self, model: usize, time: f32) {
+        let m = self.models[model].model.clone();
+        for (k, x) in m.materials.iter().enumerate() {
+            let now: Vec<String> = x.layers.iter().enumerate().map(|(i, l)| m.wears(k, i, time).filter(|n| m.images.contains_key(*n)).unwrap_or(&l.texture).to_string()).collect();
+            if now == self.models[model].mats[k].wears { continue; }
+            let grey = Arc::new(Image { w: 1, h: 1, rgba: vec![255; 4] });
+            let v: Vec<_> = now.iter().map(|n| self.picture(m.images.get(n).unwrap_or(&grey))).collect();
+            let g = &mut self.models[model].mats[k];
+            let en: Vec<_> = v.iter().zip(&g.samplers).enumerate().flat_map(|(i, (v, s))| [wgpu::BindGroupEntry { binding: i as u32 * 2, resource: wgpu::BindingResource::TextureView(v) }, wgpu::BindGroupEntry { binding: i as u32 * 2 + 1, resource: wgpu::BindingResource::Sampler(s) }]).collect();
+            g.tex = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &g.layout, entries: &en }));
+            g.wears = now;
+        }
     }
     /// Draws one view. The bool says the picture is a new one (first time, or the size changed).
     pub fn draw(&mut self, pane: usize, size: [u32; 2], v: &View, items: &[Item], solid: &[Flat], over: &[Flat], time: f32) -> (wgpu::Texture, bool) {
@@ -226,6 +242,7 @@ impl Renderer {
             let bind = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.views, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() }] });
             self.panes.insert(pane, Pane { glow: None, size, msaa: t(4, COLOR, att).create_view(&Default::default()), depth: t(4, DEPTH, att).create_view(&Default::default()), out: t(1, COLOR, att | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC), buf, bind });
         }
+        for i in items { self.dress(i.model, time); }
         let real = v.style == Style::Rendered;
         let sc = if real { self.scene } else { Scene::default() };
         if sc.glow.is_some() { self.make_glow(pane); }
@@ -236,7 +253,8 @@ impl Renderer {
         let insts: Vec<_> = items.iter().map(|i| (!i.at.is_empty()).then(|| buf(cast_slice(&i.at)))).collect();
         for i in items {
             let g = &self.models[i.model];
-            for (k, m) in g.model.materials.iter().enumerate() { self.queue.write_buffer(&g.mats[k].buf, 0, bytes_of(&mat_u(&g.model, k, m, time))); }
+            if let Some(n) = g.model.moving(time) { self.queue.write_buffer(&g.node_buf, 0, cast_slice(&n)); }
+            for (k, m) in g.model.materials.iter().enumerate() { let t = g.model.tinted(k, time); let m = t.as_ref().unwrap_or(m); self.queue.write_buffer(&g.mats[k].buf, 0, bytes_of(&mat_u(&g.model, k, m, time))); }
         }
         let (sb, ob) = ((!solid.is_empty()).then(|| buf(cast_slice(solid))), (!over.is_empty()).then(|| buf(cast_slice(over))));
         let mut enc = d.create_command_encoder(&Default::default());
