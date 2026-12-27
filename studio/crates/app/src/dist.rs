@@ -474,7 +474,7 @@ fn study(to: &Path) -> Result<usize, String> {
 /// `mkw-studio --build <distribution file> <folder>`: builds without opening a window.
 pub fn from_command_line() -> bool {
     let a: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    if let Some(r) = crate::maker::from_command_line(&a) { match r { Ok(t) => println!("{t}"), Err(e) => { eprintln!("{e}"); std::process::exit(1) } } return true; }
+    if let Some(r) = crate::maker::from_command_line(&a).or_else(|| crate::actors::from_command_line(&a)) { match r { Ok(t) => println!("{t}"), Err(e) => { eprintln!("{e}"); std::process::exit(1) } } return true; }
     if let [flag, to] = &a[..] && flag.as_os_str() == "--study" { println!("{:?}", study(to)); return true; }
     if let [flag, name, packs, per] = &a[..] && flag.as_os_str() == "--collect" {
         // --collect <name> <pack numbers, best first> <tracks per cup>: every different track of those packs

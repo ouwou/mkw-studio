@@ -29,6 +29,7 @@ pub struct Files {
     pick: Option<(usize, String)>,
     shift: [f32; 3],
 }
+impl Files { pub fn at(&self) -> Option<String> { self.open.as_ref().map(|o| o.at.clone()) } }
 /// What a file on the disc is, in words, and which group it belongs to.
 fn describe(at: &str) -> Option<(usize, String)> {
     let (dir, file) = at.rsplit_once('/')?;
@@ -266,6 +267,8 @@ impl App {
             whole = ui.button(format!("{}  Replace all", ic::SWAP)).on_hover_text("Use a finished .szs made by someone else, such as a custom character").clicked();
             if o.own { reset = ui.button(format!("{}  Undo changes", ic::ARROW_COUNTER_CLOCKWISE)).on_hover_text("Goes back to the original of this file").clicked(); }
         });
+        self.actor_ui(ui, ctx, &at);
+        let Some(o) = &self.files.open else { return };
         let picked = self.files.pick.clone();
         let mut show = vec![];
         if let Some((i, name)) = &picked && let Some(x) = o.parts.get(*i) { show.push((x.path.clone(), name.clone(), x.pics.iter().find(|p| p.0 == *name).map_or((0, 0), |p| (p.1, p.2)))); }

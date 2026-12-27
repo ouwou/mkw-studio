@@ -89,7 +89,7 @@ pub fn tag_color(t: &Tag) -> Color32 {
     match t { b"CKPT" => c(0x78c8ff), b"ENPT" => c(0xff6e60), b"ITPT" => c(0x6ee68c), b"JGPT" => c(0xc496ff), b"POTI" => c(0x82dce6), b"CAME" => c(0xff96c8), b"AREA" => c(0xf0dc70), b"CNPT" => c(0xff78d0), b"KTPT" => c(0xffffff), _ => c(0xffb52e) }
 }
 pub fn surface_color(flag: u16) -> Color32 { let h = kcl::SURFACES[(flag & 31) as usize].2; Color32::from_rgb((h >> 16) as u8, (h >> 8) as u8, h as u8) }
-fn hit(o: Vec3, d: Vec3, v: [Vec3; 3]) -> Option<f32> {
+pub fn hit(o: Vec3, d: Vec3, v: [Vec3; 3]) -> Option<f32> {
     let (a, b) = (v[1] - v[0], v[2] - v[0]);
     let p = d.cross(b);
     let k = a.dot(p);
@@ -149,11 +149,13 @@ impl App {
         ctx.request_repaint();
     }
     pub fn sel_pos(&self) -> Option<Vec3> {
+        if self.lens == Lens::Shape { return self.shape_box().map(|(a, b)| (a + b) / 2. + self.shape.by.by); }
         let c = self.course.as_ref()?;
         let p: Vec<Vec3> = self.sel.iter().filter_map(|p| c.pos(*p)).collect();
         (!p.is_empty()).then(|| p.iter().sum::<Vec3>() / p.len() as f32)
     }
     fn sel_move(&mut self, d: Vec3) {
+        if self.lens == Lens::Shape { self.shape.by.by += d; return; }
         let s = self.sel.clone();
         if let Some(c) = &mut self.course { s.iter().for_each(|p| c.shift(*p, d)); }
     }
@@ -163,6 +165,7 @@ impl App {
         vec3((p.x / g).round() * g, p.y, (p.z / g).round() * g)
     }
     pub fn views(&mut self, ui: &mut Ui) {
+        self.keep_shape();
         self.strip(ui);
         let full = ui.available_rect_before_wrap();
         let rects = self.layout(ui, full);
@@ -244,6 +247,7 @@ impl App {
             let hint = match (self.placing, self.lens) {
                 (Some(id), _) => format!("Click to place {}, or drag to lay a line of them.  Shift keeps placing, Esc stops", obj_name(id).to_lowercase()),
                 (_, Lens::Surface) => format!("Drag to paint {}.  Alt+click picks up a surface", kcl::SURFACES[self.brush as usize].0.to_lowercase()),
+                (_, Lens::Shape) => "Click a piece, then drag it.  Shift+click takes more, drag empty space for a box".into(),
                 (_, Lens::Look) => "Click any surface to see its pictures".into(),
                 (_, Lens::Race | Lens::Cameras) => "Drag points to move them.  Ctrl+D adds one after the selected point".into(),
                 _ => "Drag to move, Shift+click for more, drag empty space for a box".into(),
@@ -367,7 +371,7 @@ impl App {
         if resp.drag_started_by(PointerButton::Primary) {
             let from = ctx.input(|i| i.pointer.press_origin()).unwrap_or(at);
             self.drag = self.grab(&v, r, from, shift);
-            if matches!(self.drag, Some(Drag::Move(_) | Drag::Axis(_))) { let w = self.sel_name(); self.course.as_mut().unwrap().mark(format!("move {w}")); }
+            if matches!(self.drag, Some(Drag::Move(_) | Drag::Axis(_))) && self.lens != Lens::Shape { let w = self.sel_name(); self.course.as_mut().unwrap().mark(format!("move {w}")); }
         }
         if resp.dragged_by(PointerButton::Primary) {
             match self.drag.clone() {
@@ -387,11 +391,18 @@ impl App {
         if resp.drag_stopped() {
             if let Some(Drag::Box(a)) = self.drag {
                 let b = Rect::from_two_pos(a, at);
+                if self.lens == Lens::Shape { self.drag = None; return self.shape_in(&v, r, b, shift); }
                 let c = self.course.as_ref().unwrap();
                 let hit: Vec<Pick> = tags(self.lens).iter().filter(|t| self.show(t)).flat_map(|t| c.picks(*t)).filter(|p| c.pos(*p).and_then(|q| v.project(r, q)).is_some_and(|q| b.contains(q)) && !(&p.tag == b"CKPT" && p.pt != 2)).collect();
                 if shift { self.sel.extend(hit) } else { self.sel = hit }
             }
             self.drag = None;
+            if self.lens == Lens::Shape { self.shape_commit(&ctx); }
+        }
+        if self.lens == Lens::Shape {
+            if resp.clicked() { self.shape_click(&v, r, at, shift); }
+            if resp.double_clicked() && let Some((a, b)) = self.shape_box() { self.focus((a + b) / 2., (b - a).length().max(2000.) * 1.2); }
+            return;
         }
         if resp.clicked() {
             let h = self.find(&v, r, at);
@@ -468,6 +479,7 @@ impl App {
             let u = v.unit(r, c);
             for a in 0..3 { for t in [30., 42., 54., 66., 76.] { if v.project(r, c + Vec3::AXES[a] * u * t).is_some_and(|p| p.distance(at) < 9.) && v.axes().2.dot(Vec3::AXES[a]).abs() < 0.95 { return Some(Drag::Axis(a)); } } }
         }
+        if self.lens == Lens::Shape { return if self.shape_grab(v, r, at) { self.sel_pos().map(Drag::Move) } else { Some(Drag::Box(at)) }; }
         match self.find(v, r, at) {
             Some(h) => if !self.sel.contains(&h) { if !shift { self.sel.clear(); } self.sel.push(h); },
             None => return if self.sel_pos().and_then(|c| v.project(r, c)).is_some_and(|p| p.distance(at) < 24.) { self.sel_pos().map(Drag::Move) } else { Some(Drag::Box(at)) },
@@ -582,6 +594,7 @@ impl App {
         let Some(c) = &self.course else { return o };
         let k = &c.doc.kmp;
         let acc = p().accent;
+        if self.lens == Lens::Shape { self.shape_over(&mut o); }
         let on = |t: &Tag, i: usize| self.sel.iter().any(|p| &p.tag == t && p.row == i);
         let up = Vec3::Y;
         let head = |o: &mut Over, p: Vec3, yaw: f32, s: f32, col| { let (z, x) = yaw.to_radians().sin_cos(); let (f, r) = (vec3(z, 0., x), vec3(x, 0., -z)); o.tri([p + f * s * 1.6, p - f * s * 0.8 + r * s, p - f * s * 0.8 - r * s], fade(col, 0.85)); o.line(p, p + up * s * 3., 2., col); };

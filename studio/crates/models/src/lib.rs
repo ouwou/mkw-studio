@@ -1,4 +1,5 @@
 //! Models, textures and a renderer that follows the Wii's own graphics steps.
+pub mod actor;
 pub mod anim;
 pub mod art;
 pub mod brres;

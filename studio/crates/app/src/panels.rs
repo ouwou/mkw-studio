@@ -124,6 +124,7 @@ impl App {
             Lens::Race => self.sections(ui, &[b"KTPT", b"CKPT", b"JGPT", b"ENPT", b"ITPT", b"CNPT", b"MSPT", b"CKPH", b"ENPH", b"ITPH"]),
             Lens::Cameras => self.sections(ui, &[b"CAME", b"AREA", b"POTI"]),
             Lens::Surface => self.surfaces(ui),
+            Lens::Shape => self.shape_left(ui),
             Lens::Look => self.look_list(ui),
             Lens::Files => self.file_list(ui),
             Lens::Track => { title(ui, "Health check"); egui::ScrollArea::vertical().show(ui, |ui| self.problem_list(ui)); }
@@ -349,6 +350,7 @@ impl App {
                 head(ui, "Tips");
                 note(ui, "Only faces that point the same way as the one under the pointer are painted, so walls stay walls. Right-click a surface in the list to hide it.");
             }
+            Lens::Shape => self.shape_right(ui),
             Lens::Look => self.look_facts(ui, &ctx),
             Lens::Files => self.file_facts(ui, &ctx),
             Lens::Track => { title(ui, "Track settings"); self.rows_ui(ui, vec![Pick { tag: *b"STGI", row: 0, pt: 0 }]); }
@@ -476,6 +478,7 @@ impl App {
             ui.horizontal_wrapped(|ui| for t in names { if let Some(h) = self.picture(ctx, &n, &t) { ui.image((h.id(), vec2(64., 64.))).on_hover_text(t); } });
         }
         ui.add_space(10.);
+        if n.ends_with(".brres") && self.course.as_ref().unwrap().models.contains_key(&n) && wide(ui, &format!("{}  Save as a 3D model", ic::CUBE)).on_hover_text("A .glb file for Blender").clicked() { self.save_glb(ctx, &n); }
         if wide(ui, &format!("{}  Replace", ic::SWAP)).clicked() && let Some(p) = rfd::FileDialog::new().pick_file() { match std::fs::read(&p) { Ok(b) => self.swap(ctx, &n, b), Err(e) => self.say(ctx, e.to_string()) } }
         if wide(ui, &format!("{}  Export", ic::EXPORT)).clicked() && let Some(p) = rfd::FileDialog::new().set_file_name(n.rsplit('/').next().unwrap_or(&n)).save_file() {
             let c = self.course.as_ref().unwrap();

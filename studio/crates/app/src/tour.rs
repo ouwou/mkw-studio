@@ -246,6 +246,24 @@ impl Tour {
             112 => { let r = a.make.ready.as_ref().unwrap(); self.ok(&format!("track from a model ({:?})", r.as_ref().map(|r| (r.1.seconds, &r.1.notes))), r.as_ref().is_ok_and(|r| !r.0.problems().iter().any(|p| p.bad))); self.wait = 20; }
             113 => self.snap(ctx, "43-model"),
             119 => { self.ok("finished", true); self.end(ctx); }
+            // ---- part three: changing the shape of a track
+            200 => { self.was = a.course.as_ref().unwrap().bytes(); a.set_lens(Lens::Shape); self.wait = 8; }
+            201 => { let n = a.shape.mesh.as_ref().and_then(|m| m.as_ref().ok()).map(|m| (m.faces.len(), m.pieces)); self.ok(&format!("the track in pieces: {n:?}"), n.is_some()); self.mouse(view + vec2(0., 150.), true); }
+            202 => self.mouse(view + vec2(0., 150.), false),
+            203 => { let o = &a.shape.on; self.ok(&format!("a click chose {} faces and {} solid ones", o.faces.len(), o.ground.len()), !o.faces.is_empty()); self.wait = 12; }
+            204 => self.snap(ctx, "50-piece"),
+            205 => {
+                let (s, o) = crate::shape::block(&crate::shape::Block { kind: "Ramp".into(), look: "brick".into(), ..Default::default() }).or_else(|_| crate::shape::block(&crate::shape::Block { kind: "Ramp".into(), ..Default::default() })).unwrap();
+                let t = std::time::Instant::now(); a.shape_add(ctx, s, &o, "ramp"); self.log += &format!("adding took {:.2}s\n", t.elapsed().as_secs_f32());
+                self.ok(&format!("a ramp was added ({:?})", a.toast.as_ref().filter(|_| a.shape.on.is_empty())), a.shape.on.faces.len() >= 6 && !a.shape.on.ground.is_empty()); self.wait = 12;
+            }
+            206 => self.snap(ctx, "51-ramp"),
+            207 => { let was = a.shape_box().unwrap(); a.shape.by.by.y = 700.; a.shape.by.turn.y = 90.; let t = std::time::Instant::now(); a.shape_commit(ctx); self.log += &format!("moving took {:.2}s\n", t.elapsed().as_secs_f32()); let now = a.shape_box(); self.ok("it moved up", now.is_some_and(|n| ((n.0.y + n.1.y) - (was.0.y + was.1.y) - 1400.).abs() < 5.)); }
+            208 => { let n = a.shape.on.faces.len(); a.shape_copy(ctx); self.ok("copied", a.shape.on.faces.len() == n); a.shape_delete(ctx); self.ok("deleted", a.shape.on.is_empty()); }
+            209 => { for _ in 0..4 { a.step(ctx, true); } let same = a.course.as_ref().unwrap().bytes() == self.was; self.ok("undo brings back the same file", same); self.wait = 8; }
+            210 => { let f = a.shape.mesh.as_ref().and_then(|m| m.as_ref().ok()).and_then(|m| { let at = a.course.as_ref().unwrap().lap.first().copied().unwrap_or_default() + glam::vec3(0., 0., 0.); (0..m.faces.len() as u32).min_by(|x, y| { let d = |i: u32| m.faces[i as usize].p[0].distance(at); d(*x).total_cmp(&d(*y)) }) }); if let Some(f) = f { a.choose([f].into(), false); a.shape.with.soft = 5000.; a.shape.by.by.y = 2500.; let t = std::time::Instant::now(); a.shape_commit(ctx); self.log += &format!("pulling a hill took {:.2}s\n", t.elapsed().as_secs_f32()); } self.wait = 14; }
+            211 => self.snap(ctx, "52-hill"),
+            212 => { a.step(ctx, true); self.ok("finished", true); self.end(ctx); }
             _ => {}
         }
     }

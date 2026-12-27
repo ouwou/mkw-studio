@@ -499,7 +499,7 @@ impl Mdl {
         // one picture, one colour, one step, no bending
         d.data[0x14..0x18].copy_from_slice(&[1, 1, 1, 0]);
         d.set(0x18, if k.both { 0 } else { 2 });
-        d.data[0x1C..0x20].copy_from_slice(&[(k.clear != 1) as u8, 0xFF, if k.fog { 0 } else { 0xFF }, 0]);
+        d.data[0x1C..0x20].copy_from_slice(&[(k.clear != 1) as u8, if k.lit { 0 } else { 0xFF }, if k.fog { 0 } else { 0xFF }, 0]);
         d.set(0x24, u32::MAX); d.set(0x2C, 1); d.set(0x30, 0x418); d.set(0x3C, 0x468);
         d.set(0x1A8, 0xF);
         let one = 1f32.to_bits();
@@ -510,7 +510,7 @@ impl Mdl {
             for r in 0..3 { d.set(e + 4 + (r * 4 + r) * 4, one); }
         }
         let light = if k.lit { 0x703 } else { 0x701 };
-        for (at, v) in [(0x3F0, 0x3F), (0x3F4, u32::MAX), (0x3F8, if k.lit { 0x8080_80FF } else { 0xFF }), (0x3FC, light), (0x400, 0x701), (0x404, 0xF), (0x408, 0xFF)] { d.set(at, v); }
+        for (at, v) in [(0x3F0, 0x3F), (0x3F4, u32::MAX), (0x3F8, if k.lit { u32::MAX } else { 0xFF }), (0x3FC, light), (0x400, light), (0x404, 0xF), (0x408, 0xFF)] { d.set(at, v); }
         let l = 0x418;
         for (at, v) in [(0x18, k.wrap[0]), (0x1C, k.wrap[1]), (0x20, if k.small { 5 } else { 1 }), (0x24, 1), (0x28, (-1f32).to_bits())] { d.set(l + at, v); }
         let mut q: Vec<u8> = vec![];

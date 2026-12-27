@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod air;
 mod course;
+mod shape;
+mod actors;
+mod reshape;
 mod create;
 mod files;
 mod guide;
@@ -37,13 +40,14 @@ use theme::{icon as ic, *};
 use view::{Drag, GRIDS, Pane, Proj};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Lens { Objects, Race, Surface, Cameras, Look, Files, Track }
+pub enum Lens { Objects, Race, Shape, Surface, Cameras, Look, Files, Track }
 impl Lens {
-    pub const ALL: [Self; 7] = [Self::Objects, Self::Race, Self::Surface, Self::Cameras, Self::Look, Self::Files, Self::Track];
+    pub const ALL: [Self; 8] = [Self::Objects, Self::Race, Self::Shape, Self::Surface, Self::Cameras, Self::Look, Self::Files, Self::Track];
     pub fn info(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Objects => ("Objects", ic::SHAPES, "Item boxes, hazards, crowds, scenery"),
             Self::Race => ("Race", ic::FLAG_CHECKERED, "Start, checkpoints, respawns, CPU and item paths, cannons"),
+            Self::Shape => ("Shape", ic::CUBE, "Move, stretch, copy, delete and add pieces of the track"),
             Self::Surface => ("Surface", ic::PAINT_ROLLER, "Paint what karts feel: road, wall, boost, out of bounds"),
             Self::Cameras => ("Cameras", ic::VIDEO_CAMERA, "Intro and replay cameras, areas and routes"),
             Self::Look => ("Look", ic::PALETTE, "Pictures on the models"),
@@ -117,7 +121,7 @@ pub struct App {
     pub rules_dirty: bool,
     pub texts: texts::Texts,
     pub play_at: Option<Pos2>,
-    pub make: create::Create,
+    pub make: create::Create, pub shape: reshape::Reshape, pub actors: actors::Actors,
 }
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -132,7 +136,7 @@ impl App {
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
             maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
             brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
-            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), play_at: None, set,
+            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), play_at: None, set,
         };
         s.start_up(&cc.egui_ctx);
         s
@@ -172,7 +176,7 @@ impl App {
         self.set.recent.truncate(12);
         _ = self.set.save();
         if !c.broken.is_empty() { self.say(ctx, format!("Some models can't be shown: {}", c.broken.join("; "))); }
-        self.course = Some(c);
+        self.course = Some(c); self.forget_shape();
         self.stage_open = false;
         (self.sel, self.placing, self.mat, self.file, self.lap_at, self.checked, self.page) = (vec![], None, None, None, 0, None, Page::Track);
         self.upload();
@@ -202,6 +206,7 @@ impl App {
         let Some(c) = &mut self.course else { return };
         let before = c.doc.files.clone();
         let Some(n) = c.step(back) else { return };
+        self.shape.mesh = None; (self.shape.on, self.shape.by) = Default::default();
         if !std::sync::Arc::ptr_eq(&before, &c.doc.files) { self.upload(); }
         let c = self.course.as_ref().unwrap();
         self.sel.retain(|p| p.row < c.doc.kmp.rows(&p.tag).len() && (p.tag != *b"POTI" || c.pos(*p).is_some()));
@@ -214,6 +219,7 @@ impl App {
         self.find.clear();
     }
     pub fn delete(&mut self, ctx: &egui::Context) {
+        if self.lens == Lens::Shape { return self.shape_delete(ctx); }
         self.sel.retain(|p| !matches!(&p.tag, b"ENPH" | b"ITPH" | b"CKPH" | b"STGI"));
         if self.sel.is_empty() { return; }
         let w = self.sel_name();
@@ -253,12 +259,13 @@ impl App {
         let hit = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
         if hit(cmd | egui::Modifiers::SHIFT, Key::Z) || hit(cmd, Key::Y) { self.step(ctx, false); }
         if hit(cmd, Key::Z) { self.step(ctx, true); }
-        if hit(cmd, Key::D) { self.duplicate(); }
-        if hit(cmd, Key::A) { let c = self.course.as_ref().unwrap(); self.sel = view::tags(self.lens).iter().filter(|t| self.show(t)).flat_map(|t| c.picks(*t)).filter(|p| &p.tag != b"CKPT" || p.pt == 2).collect(); }
+        if hit(cmd, Key::D) { if self.lens == Lens::Shape { self.shape_copy(ctx); } else { self.duplicate(); } }
+        if self.lens == Lens::Shape { if hit(cmd, Key::A) && let Some(Ok(m)) = &self.shape.mesh { let l = (0..m.faces.len() as u32).collect(); self.choose(l, false); } }
+        else if hit(cmd, Key::A) { let c = self.course.as_ref().unwrap(); self.sel = view::tags(self.lens).iter().filter(|t| self.show(t)).flat_map(|t| c.picks(*t)).filter(|p| &p.tag != b"CKPT" || p.pt == 2).collect(); }
         for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4].into_iter().enumerate() { if hit(egui::Modifiers::ALT, k) { (self.count, self.maxed, self.active) = (n + 1, None, 0); } }
         if ctx.input(|i| i.modifiers.any()) { return; }
         let key = |k| ctx.input(|i| i.key_pressed(k));
-        for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7].into_iter().enumerate() { if key(k) { self.set_lens(Lens::ALL[n]); } }
+        for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8].into_iter().enumerate() { if key(k) { self.set_lens(Lens::ALL[n]); } }
         if key(Key::Z) { self.set_fly(ctx, true); }
         if key(Key::G) { self.snap = !self.snap; }
         if key(Key::OpenBracket) { self.grid = self.grid.saturating_sub(1); }
@@ -266,7 +273,7 @@ impl App {
         if key(Key::Space) { self.maxed = if self.maxed.is_some() { None } else { self.hovered }; }
         if key(Key::F) && let Some(p) = self.sel_pos() { self.focus(p, 2500.); }
         if key(Key::Delete) { self.delete(ctx); }
-        if key(Key::Escape) { if self.placing.take().is_none() { if self.adding { self.adding = false } else { self.sel.clear() } } self.drag = None; }
+        if key(Key::Escape) { if self.placing.take().is_none() { if self.adding { self.adding = false } else { self.sel.clear(); self.shape.on = Default::default(); self.shape.by = Default::default(); } } self.drag = None; }
     }
     fn top(&mut self, ui: &mut Ui) {
         let q = p();
@@ -370,7 +377,7 @@ impl App {
             let mut open = true;
             win("Keys and mouse").open(&mut open).show(ctx, |ui| egui::Grid::new("keys").num_columns(2).spacing(vec2(24., 8.)).show(ui, |ui| for (k, t) in [
                 ("Z", "Fly through the 3D view. Z or Esc to stop"), ("W A S D", "While flying: move.  E / Q: up and down.  Shift: faster"), ("Wheel", "Flying: change speed.  Otherwise: zoom at the pointer"),
-                ("Right drag", "3D: look around.  Flat views: slide"), ("Middle drag", "Slide any view"), ("Space", "Blow up the view under the pointer, and back"), ("Alt 1-4", "Number of views"), ("1-7", "Switch job"),
+                ("Right drag", "3D: look around.  Flat views: slide"), ("Middle drag", "Slide any view"), ("Space", "Blow up the view under the pointer, and back"), ("Alt 1-4", "Number of views"), ("1-8", "Switch job"),
                 ("[  ]  G", "Grid smaller, larger.  Snap on or off"), ("F", "Jump to the selection"), ("Ctrl A", "Select everything shown"), ("Ctrl D, Del", "Duplicate, delete"), ("Ctrl Z, Ctrl Y", "Undo, redo"), ("Ctrl S", "Save"), ("F5, F6", "Play from the start line, or where the camera is"),
             ] { key(ui, k); ui.label(t); ui.end_row(); }));
             self.help = open;
@@ -416,6 +423,7 @@ impl eframe::App for App {
         self.lib.poll(&ctx);
         self.poll_build(&ctx);
         self.poll_make(&ctx);
+        self.poll_actors(&ctx);
         self.poll_sound(&ctx); self.poll_effects();
         self.poll_texts(&ctx);
         if let Some(r) = jobs::finished(&mut self.open_job) { match r { Ok(c) => self.opened(&ctx, c), Err(e) => self.say(&ctx, e) } }
