@@ -1,5 +1,5 @@
 //! The Wii's picture formats.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub w: u32,
     pub h: u32,

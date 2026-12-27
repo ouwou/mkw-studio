@@ -26,3 +26,8 @@ pub fn set(b: &mut [u8], i: usize, img: &Image) -> Res<()> {
     to.copy_from_slice(d.get(..to.len()).ok_or("The picture came out too small.")?);
     Ok(())
 }
+/// A new file with one picture.
+pub fn make(img: &Image, fmt: u32) -> Res<Vec<u8>> {
+    let mut o: Vec<u8> = [0x0020_AF30u32, 1, 12, 0x14, 0, img.h << 16 | img.w, fmt, 0x40, 0, 0, 1, 1].iter().flat_map(|v| v.to_be_bytes()).collect();
+    o.resize(0x40, 0); o.extend(encode(fmt, img)?); Ok(o)
+}
