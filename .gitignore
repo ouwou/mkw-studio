@@ -1,0 +1,20 @@
+# Nintendo's files, other people's tracks and everything made from them
+/game/
+/backup/
+/tracks/
+/library/
+/build/
+/work/
+# downloaded tools
+/tools/*
+!/tools/testdrive/
+# built or temporary
+target/
+/engine/out/
+studio/engine/out/
+*.exe
+__pycache__/
+*.log
+*.stackdump
+# the old mock-up holds pictures taken from tracks
+/studio/mockup/

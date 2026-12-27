@@ -1,0 +1,7 @@
+//! Bytes <-> typed structs for Mario Kart Wii's files. No UI, no file access.
+pub mod archive;
+pub mod bmg;
+pub mod brstm;
+pub mod kcl;
+pub mod kmp;
+pub mod objects;

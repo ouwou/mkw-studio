@@ -1,0 +1,152 @@
+//! Drives the studio by itself to check that everything works. Runs only with MKW_STUDIO_TOUR set to a folder.
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use egui::{Event, Modifiers, PointerButton, Pos2, pos2, vec2};
+use mkw_formats::kmp::{get_u16, get_vec};
+
+use crate::course::Course;
+use crate::{App, Lens, Page};
+
+pub struct Tour { dir: PathBuf, n: usize, wait: u32, pub fake: Vec<Event>, log: String, was: Vec<u8>, start: std::time::Instant }
+impl Tour {
+    pub fn from_env() -> Option<Self> {
+        Some(Self { dir: std::env::var_os("MKW_STUDIO_TOUR")?.into(), n: 0, wait: 5, fake: vec![], log: String::new(), was: vec![], start: std::time::Instant::now() })
+    }
+    fn ok(&mut self, what: &str, good: bool) { self.log += &format!("{} {what}\n", if good { "ok  " } else { "FAIL" }); }
+    fn mouse(&mut self, at: Pos2, down: bool) { self.fake.push(Event::PointerMoved(at)); self.fake.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE }); }
+    pub fn step(&mut self, a: &mut App, ctx: &egui::Context) {
+        ctx.request_repaint();
+        if a.course.is_none() || a.parts.is_empty() {
+            if self.start.elapsed().as_secs() > 25 { self.ok(&format!("opened a track ({:?})", a.toast), false); self.end(ctx); }
+            return;
+        }
+        if self.wait > 0 { self.wait -= 1; return; }
+        self.wait = 4;
+        let count = |a: &App| a.course.as_ref().unwrap().doc.kmp.rows(b"GOBJ").len();
+        let view = a.shown.first().map_or(pos2(700., 400.), |v| v.1.center());
+        let n = self.n;
+        self.n += 1;
+        match n {
+            0 => { self.log += &format!("opened in {:.1}s\n", self.start.elapsed().as_secs_f32()); self.was = a.course.as_ref().unwrap().bytes(); let i = a.course.as_ref().unwrap().doc.kmp.rows(b"GOBJ").iter().position(|r| get_u16(r, 0) == 101).unwrap_or(0); a.show_row(*b"GOBJ", i); }
+            1 => self.snap(ctx, "1-objects"),
+            2 => { a.adding = true; a.placing = Some(101); self.mouse(view + vec2(-120., 120.), true); }
+            3 => self.fake.push(Event::PointerMoved(view + vec2(0., 125.))),
+            4 => self.fake.push(Event::PointerMoved(view + vec2(150., 130.))),
+            5 => self.snap(ctx, "2-line"),
+            6 => { self.log += &format!("objects before the line: {}\n", count(a)); self.mouse(view + vec2(150., 130.), false); }
+            7 => { let m = a.sel.len(); self.ok(&format!("line of item boxes placed: {m}"), m > 1); self.snap(ctx, "3-placed"); }
+            8 => { a.duplicate(); let m = a.sel.len(); let c = a.course.as_ref().unwrap(); let good = a.sel.iter().all(|p| get_u16(&c.doc.kmp.rows(b"GOBJ")[p.row], 0) == 101); self.ok("duplicate selects the copies", m > 1 && good); }
+            9 => { a.delete(ctx); a.step(ctx, true); a.step(ctx, true); a.step(ctx, true); let same = a.course.as_ref().unwrap().bytes() == self.was; self.ok("three undos bring back the same file", same); }
+            10 => {
+                // an object from another track brings its files with it
+                let id = mkw_formats::objects::ALL.iter().find(|(_, o)| !o.files.is_empty() && o.files.iter().all(|f| a.parts.contains_key(f) && a.course.as_ref().unwrap().doc.files.get(f).is_none() && !crate::course::in_common(f))).map(|x| *x.0);
+                let id = id.unwrap_or(0);
+                let p = a.sel_pos().unwrap_or(get_vec(&a.course.as_ref().unwrap().doc.kmp.rows(b"KTPT")[0], 0).into());
+                a.place(ctx, id, p, p);
+                let c = a.course.as_ref().unwrap();
+                let good = mkw_formats::objects::get(id).is_some_and(|o| o.files.iter().all(|f| c.doc.files.get(f).is_some()));
+                self.ok(&format!("{} brought its files", crate::course::obj_name(id)), good);
+                a.step(ctx, true);
+                a.set_lens(Lens::Race);
+                a.show_row(*b"CKPT", 3);
+            }
+            11 => { self.snap(ctx, "4-race"); }
+            12 => {
+                let c = a.course.as_mut().unwrap();
+                let k = c.doc.kmp.rows(b"CKPT").len();
+                a.duplicate();
+                let c = a.course.as_ref().unwrap();
+                self.ok("checkpoint added, no new problem", c.doc.kmp.rows(b"CKPT").len() == k + 1 && !c.problems().iter().any(|p| p.bad));
+                a.delete(ctx);
+                let c = a.course.as_mut().unwrap();
+                self.ok("checkpoint removed, no new problem", c.doc.kmp.rows(b"CKPT").len() == k && !c.problems().iter().any(|p| p.bad));
+                a.step(ctx, true); a.step(ctx, true);
+                a.set_lens(Lens::Surface);
+                a.brush = 6;
+            }
+            13 => self.mouse(view + vec2(0., 140.), true),
+            14 => self.mouse(view + vec2(0., 140.), false),
+            15 => { let good = a.course.as_ref().unwrap().undo.last().is_some_and(|u| u.0.contains("paint")); self.ok("painted a surface", good); self.snap(ctx, "5-surface"); }
+            16 => { a.step(ctx, true); a.set_lens(Lens::Cameras); }
+            17 => self.snap(ctx, "6-cameras"),
+            18 => { a.set_lens(Lens::Look); self.mouse(view + vec2(0., 150.), true); }
+            19 => self.mouse(view + vec2(0., 150.), false),
+            20 => { let g = a.mat.clone(); self.ok(&format!("clicked a material: {g:?}"), g.is_some()); self.snap(ctx, "7-look"); }
+            21 => if let Some((f, m)) = a.mat.clone() {
+                let l = a.course.as_ref().unwrap().models[&f].materials[m].layers[0].texture.clone();
+                let mut i = image::RgbaImage::new(64, 64);
+                i.enumerate_pixels_mut().for_each(|(x, y, p)| p.0 = if (x / 16 + y / 16) % 2 == 0 { [255, 60, 160, 255] } else { [255, 240, 90, 255] });
+                a.set_picture(ctx, &f, &l, &i.into());
+                let c = a.course.as_ref().unwrap();
+                let px = c.models[&f].images[&l].rgba[..3].to_vec();
+                self.ok(&format!("picture replaced ({px:?})"), px[0] > 200 && px[1] < 110);
+            },
+            22 => self.snap(ctx, "8-picture"),
+            23 => { a.step(ctx, true); a.set_lens(Lens::Files); a.file = Some("course_model.brres".into()); }
+            24 => self.snap(ctx, "9-files"),
+            25 => {
+                let same = a.course.as_ref().unwrap().bytes() == self.was;
+                self.ok("everything undone gives the same file, marked as saved", same && a.course.as_ref().unwrap().saved);
+                // save a changed copy and read it back
+                let c = a.course.as_mut().unwrap();
+                c.mark("test"); c.shift(crate::course::Pick { tag: *b"GOBJ", row: 0, pt: 0 }, glam::vec3(10., 0., 0.));
+                let to = self.dir.join("saved.szs");
+                let r = crate::vfs::write_safely(&to, &c.bytes()).and_then(|()| Course::open(&to));
+                self.ok("saved and read back", r.is_ok_and(|b| b.doc.kmp == c.doc.kmp && b.doc.kcl == c.doc.kcl && Arc::ptr_eq(&c.doc.files, &c.doc.files)));
+                a.step(ctx, true);
+                a.set_lens(Lens::Track);
+            }
+            26 => if let Some(r) = a.play_at { self.mouse(r, true); }
+            27 => { if let Some(r) = a.play_at { self.mouse(r, false); } self.wait = 12; }
+            28 => { self.snap(ctx, "10-play"); }
+            29 if a.lib.scanning() => { self.n -= 1; return; }
+            29 => { let n = a.set.sources.len() + 1; self.log += &format!("packs read by {:.1}s\n", self.start.elapsed().as_secs_f32());
+                for k in 0..n { let v: Vec<_> = a.lib.all.iter().filter(|t| t.pack == k).collect(); let named = v.iter().filter(|t| !t.name.chars().all(|c| c.is_ascii_hexdigit())).count(); self.log += &format!("pack {k}: {} tracks, {named} named, e.g. {:?}\n", v.len(), v.iter().step_by(v.len() / 3 + 1).map(|t| format!("{} / {}", t.name, t.by)).collect::<Vec<_>>()); }
+                a.page = Page::Library; self.mouse(pos2(700., 700.), true); self.mouse(pos2(700., 700.), false); a.lib.sel = a.lib.all.iter().find(|t| t.pack == 5).map(|t| t.path.clone()); self.wait = 60; }
+            30 => self.snap(ctx, "11-library"),
+            31 => {
+                let t: Vec<_> = a.lib.all.iter().filter(|t| t.pack == 3).take(10).cloned().collect();
+                a.new_dist("Self-test");
+                a.add_tracks(ctx, &t, None);
+                a.cups.sel = Some(1);
+                self.wait = 40;
+            }
+            32 => {
+                a.add_tracks(ctx, &[], Some(4));
+                let n = a.cups.open.as_ref().map(|o| (o.1.name.clone(), o.1.count()));
+                self.ok(&format!("cup of ten made: {n:?}"), n == Some(("Self-test".into(), 10)));
+                a.cups.sel = Some(1); a.cups.cup = 0;
+                self.wait = 40;
+            }
+            33 => self.snap(ctx, "12-cups"),
+            34 => { a.step_dist(true); let n = a.cups.open.as_ref().unwrap().1.count(); self.ok("undo empties the cup again", n == 0); a.step_dist(false);
+                let p = a.cups.open.as_ref().unwrap().0.clone();
+                let back = crate::dist::Dist::load(&p).map(|d| d.count());
+                self.ok(&format!("saved by itself: {back:?}"), back == Ok(10));
+                a.cups.open = None; _ = std::fs::remove_file(p); a.dists_changed(); a.page = Page::Track; }
+            35 => { a.page = Page::Sound; let n = a.tunes().len(); let own = a.sounds.all.iter().find(|t| t.name == "Coconut Mall").map(|t| t.path.clone()); self.ok(&format!("{n} songs found"), n > 100 && own.is_some()); if let Some(p) = own { a.hear(ctx, &p, true); } self.wait = 60; }
+            36 => { let ok = a.sounds.now.is_some() && a.sounds.bad.is_none(); let at = a.sounds.speaker.at(); self.ok(&format!("song plays (muted), at sample {at}"), ok && at > 0); self.snap(ctx, "13-sound"); }
+            37 => { a.sounds.speaker.stop(); a.new_dist("Self-test"); a.page = Page::Text; self.wait = 60; }
+            38 => { let n = a.texts.all.len(); self.ok(&format!("{n} texts read"), n > 1000); a.texts.sel = a.texts.all.iter().position(|l| l.text == "Luigi Circuit"); self.wait = 10; }
+            39 => { self.snap(ctx, "14-text"); }
+            40 => { a.page = Page::Files; a.open_file("Race/Kart/la_bike-fk.szs"); self.ok("Funky Kong opens", a.files.bad.is_none()); self.wait = 60; }
+            41 => { self.snap(ctx, "15-files"); }
+            42 => { a.files_kind(2); a.open_file("Scene/UI/MenuSingle.szs"); self.wait = 40; }
+            43 => { self.snap(ctx, "16-menus"); }
+            44 => { a.page = Page::Rules; self.wait = 20; }
+            45 => { self.snap(ctx, "17-rules"); }
+            46 => { if let Some((p, _)) = a.cups.open.take() { _ = std::fs::remove_file(p); } a.dists_changed(); }
+            47 => {
+                a.page = Page::Track;
+                if std::env::var_os("MKW_STUDIO_DOLPHIN_USER").is_some() { a.set.play.cpus = 5; a.set.play.character = 22; a.set.play.vehicle = 23; a.lens = Lens::Objects; let n = a.course.as_ref().unwrap().lap.len() / 2; a.ride(n); a.play(ctx, true); let up = a.game.running(); self.ok(&format!("started Dolphin ({:?})", a.toast), up); a.game.keep(&self.dir); }
+            }
+            48 => { self.ok("finished", true); self.end(ctx); }
+            _ => {}
+        }
+    }
+    fn snap(&mut self, ctx: &egui::Context, n: &str) { self.wait = 8;
+        let file = self.dir.join(format!("{n}.png"));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |i| _ = image::save_buffer(&file, i.as_raw(), i.resolution()[0] as u32, i.resolution()[1] as u32, image::ColorType::Rgba8)))); }
+    fn end(&mut self, ctx: &egui::Context) { _ = std::fs::write(self.dir.join("log.txt"), &self.log); self.wait = u32::MAX; ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+}

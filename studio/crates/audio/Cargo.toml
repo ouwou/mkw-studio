@@ -1,0 +1,8 @@
+[package]
+name = "mkw-audio"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mkw-formats.workspace = true
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-all"] }

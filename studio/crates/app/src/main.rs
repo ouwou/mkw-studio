@@ -1,0 +1,440 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod course;
+mod files;
+mod jobs;
+mod cups;
+mod dist;
+mod library;
+mod packs;
+mod panels;
+mod play;
+mod rules;
+mod settings;
+mod songs;
+mod texts;
+mod theme;
+mod tour;
+mod vfs;
+mod view;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use course::{Course, Pick, Tag};
+use egui::{Align2, Key, Margin, Pos2, Rect, RichText, Sense, Ui, vec2};
+use glam::Vec3;
+use jobs::Job;
+use mkw_formats::kmp::{Problem, get_f32, get_vec};
+use mkw_models::render::Renderer;
+use theme::{icon as ic, *};
+use view::{Drag, GRIDS, Pane, Proj};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Lens { Objects, Race, Surface, Cameras, Look, Files, Track }
+impl Lens {
+    pub const ALL: [Self; 7] = [Self::Objects, Self::Race, Self::Surface, Self::Cameras, Self::Look, Self::Files, Self::Track];
+    pub fn info(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Objects => ("Objects", ic::SHAPES, "Item boxes, hazards, crowds, scenery"),
+            Self::Race => ("Race", ic::FLAG_CHECKERED, "Start, checkpoints, respawns, CPU and item paths, cannons"),
+            Self::Surface => ("Surface", ic::PAINT_ROLLER, "Paint what karts feel: road, wall, boost, out of bounds"),
+            Self::Cameras => ("Cameras", ic::VIDEO_CAMERA, "Intro and replay cameras, areas and routes"),
+            Self::Look => ("Look", ic::PALETTE, "Pictures on the models"),
+            Self::Files => ("Files", ic::FILES, "Everything packed inside this track"),
+            Self::Track => ("Track", ic::SLIDERS_HORIZONTAL, "Laps, speed, lens flare and a health check"),
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page { Track, Library, Cups, Files, Rules, Sound, Text }
+type Task<T> = Option<Job<Result<T, String>>>;
+pub struct App {
+    pub set: settings::Settings,
+    pub course: Option<Course>,
+    pub lib: library::Library,
+    pub page: Page,
+    pub lens: Lens,
+    pub rs: eframe::egui_wgpu::RenderState,
+    pub gpu: Renderer,
+    pub ids: BTreeMap<String, usize>,
+    pub swatch: HashMap<(String, String), egui::TextureHandle>,
+    pub panes: Vec<Pane>,
+    pub count: usize,
+    pub stacked: bool,
+    pub split: egui::Vec2,
+    pub maxed: Option<usize>,
+    pub shown: Vec<(usize, Rect)>,
+    pub active: usize,
+    pub hovered: Option<usize>,
+    pub mouse: Option<Pos2>,
+    pub fly: bool,
+    pub sel: Vec<Pick>,
+    pub drag: Option<Drag>,
+    pub placing: Option<u16>,
+    pub spacing: f32,
+    pub snap: bool,
+    pub grid: usize,
+    pub hidden: BTreeSet<Tag>,
+    pub brush: u16,
+    pub brush_variant: u16,
+    pub brush_trick: bool,
+    pub brush_size: f32,
+    pub hide_surface: u32,
+    pub mat: Option<(String, usize)>,
+    pub file: Option<String>,
+    pub lap_at: usize,
+    pub find: String,
+    pub adding: bool,
+    pub editing: Option<(String, f64)>,
+    pub problems: Vec<Problem>,
+    checked: Option<(usize, usize)>,
+    pub parts: HashMap<String, PathBuf>,
+    parts_job: Task<HashMap<String, PathBuf>>,
+    open_job: Task<Course>,
+    leave: Option<PathBuf>,
+    quit: bool,
+    pub toast: Option<(String, f64)>,
+    help: bool,
+    pub settings_open: bool,
+    pub time: f32,
+    pub tour: Option<tour::Tour>,
+    pub game: play::Game,
+    pub cups: cups::Cups,
+    pub sounds: songs::Sounds,
+    pub files: files::Files,
+    pub rules: rules::Rules,
+    pub rules_dirty: bool,
+    pub texts: texts::Texts,
+    pub play_at: Option<Pos2>,
+}
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        fonts(&cc.egui_ctx);
+        apply(&cc.egui_ctx);
+        let set = settings::Settings::load();
+        set_light(&cc.egui_ctx, set.light);
+        cc.egui_ctx.set_zoom_factor(set.ui_scale);
+        let rs = cc.wgpu_render_state.clone().expect("a graphics card");
+        let mut s = Self {
+            lib: library::Library::new(&cc.egui_ctx), course: None, page: Page::Track, lens: Lens::Objects, gpu: Renderer::new(&rs.device, &rs.queue), rs,
+            ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
+            maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
+            brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
+            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), rules_dirty: false, texts: Default::default(), play_at: None, set,
+        };
+        s.start_up(&cc.egui_ctx);
+        s
+    }
+    pub fn start_up(&mut self, ctx: &egui::Context) {
+        self.lib.refresh(ctx, &self.set.library.clone(), &self.set.sources);
+        if !self.set.game_ok() { return; }
+        // some packs store tracks as changes to the game's own files
+        mkw_formats::archive::set_originals(self.set.original_folders());
+        let g = self.set.files();
+        course::set_common(&g);
+        self.parts_job = Some(Job::start(ctx, "Reading the game's objects", move || Ok(course::scan_parts(&g))));
+        let arg = std::env::args_os().nth(1).map(PathBuf::from);
+        let first = arg.or_else(|| self.set.recent.iter().find(|p| p.is_file()).cloned()).or_else(|| self.lib.all.iter().find(|t| t.name.starts_with("Aquadrom Stage")).map(|t| t.path.clone()));
+        if let Some(p) = first { self.open(ctx, &p); }
+    }
+    pub fn say(&mut self, ctx: &egui::Context, s: impl Into<String>) {
+        let s = s.into();
+        self.toast = Some((s.clone(), ctx.input(|i| i.time) + 3. + s.len() as f64 / 40.));
+    }
+    pub fn open(&mut self, ctx: &egui::Context, p: &Path) {
+        if self.course.as_ref().is_some_and(|c| !c.saved) && self.leave.is_none() { self.leave = Some(p.into()); return; }
+        self.leave = None;
+        let p = p.to_owned();
+        self.open_job = Some(Job::start(ctx, format!("Opening {}", library::label(&p)), move || Course::open(&p)));
+    }
+    pub fn upload(&mut self) {
+        self.gpu.clear();
+        self.swatch.clear();
+        self.ids = self.course.iter().flat_map(|c| &c.models).map(|(n, m)| (n.clone(), self.gpu.add(m.clone()))).collect();
+    }
+    fn opened(&mut self, ctx: &egui::Context, c: Course) {
+        let start = c.doc.kmp.rows(b"KTPT").first().map(|r| (Vec3::from(get_vec(r, 0)), get_f32(r, 16).to_radians()));
+        self.set.recent.retain(|p| p != &c.path);
+        self.set.recent.insert(0, c.path.clone());
+        self.set.recent.truncate(12);
+        _ = self.set.save();
+        if !c.broken.is_empty() { self.say(ctx, format!("Some models can't be shown: {}", c.broken.join("; "))); }
+        self.course = Some(c);
+        (self.sel, self.placing, self.mat, self.file, self.lap_at, self.checked, self.page) = (vec![], None, None, None, 0, None, Page::Track);
+        self.upload();
+        if let Some((p, y)) = start {
+            let f = glam::vec3(y.sin(), 0., y.cos());
+            for v in &mut self.panes { if v.proj == Proj::Persp { v.look(p - f * 700. + Vec3::Y * 620., p + f * 3000. + Vec3::Y * 200.); } v.center = p; }
+        }
+    }
+    pub fn save(&mut self, ctx: &egui::Context, ask: bool) {
+        let game = self.set.files();
+        let Some(c) = &mut self.course else { return };
+        // the game's own files and other people's packs are never overwritten
+        let theirs = |p: &Path| p.starts_with(&game) || self.set.sources.iter().any(|s| p.starts_with(s));
+        let to = if ask || theirs(&c.path) || c.path.extension().is_none_or(|x| x != "szs") {
+            let Some(p) = rfd::FileDialog::new().add_filter("Mario Kart Wii track", &["szs"]).set_directory(self.set.library.join("tracks")).set_file_name(format!("{}.szs", c.name)).save_file() else { return };
+            p
+        } else { c.path.clone() };
+        if theirs(&to) { return self.say(ctx, "The game's folder and added packs are never changed. Save it in your library."); }
+        // the first save keeps the file as it was
+        let old = to.with_extension("szs.original");
+        if to.is_file() && !old.exists() && let Err(e) = std::fs::copy(&to, &old) { return self.say(ctx, format!("Couldn't keep a copy of the original, so nothing was saved: {e}")); }
+        let msg = match vfs::write_safely(&to, &c.bytes()) { Ok(()) => { c.now_saved(); c.name = library::label(&to); c.path = to; format!("Saved {}", c.name) } Err(e) => e };
+        self.say(ctx, msg);
+        self.lib.refresh(ctx, &self.set.library.clone(), &self.set.sources);
+    }
+    pub fn step(&mut self, ctx: &egui::Context, back: bool) {
+        let Some(c) = &mut self.course else { return };
+        let before = c.doc.files.clone();
+        let Some(n) = c.step(back) else { return };
+        if !std::sync::Arc::ptr_eq(&before, &c.doc.files) { self.upload(); }
+        let c = self.course.as_ref().unwrap();
+        self.sel.retain(|p| p.row < c.doc.kmp.rows(&p.tag).len() && (p.tag != *b"POTI" || c.pos(*p).is_some()));
+        self.editing = None;
+        self.say(ctx, format!("{} {n}", if back { "Undid:" } else { "Redid:" }));
+    }
+    pub fn set_lens(&mut self, l: Lens) {
+        (self.lens, self.placing, self.drag, self.adding) = (l, None, None, false);
+        self.sel.clear();
+        self.find.clear();
+    }
+    pub fn delete(&mut self, ctx: &egui::Context) {
+        self.sel.retain(|p| !matches!(&p.tag, b"ENPH" | b"ITPH" | b"CKPH" | b"STGI"));
+        if self.sel.is_empty() { return; }
+        let w = self.sel_name();
+        let s = std::mem::take(&mut self.sel);
+        let c = self.course.as_mut().unwrap();
+        c.mark(format!("delete {w}"));
+        c.remove(&s);
+        self.say(ctx, format!("Deleted {w}. Ctrl+Z brings it back"));
+    }
+    pub fn duplicate(&mut self) {
+        if self.sel.is_empty() { return; }
+        let w = self.sel_name();
+        let mut s = self.sel.clone();
+        s.sort_by_key(|p| std::cmp::Reverse((p.tag, p.row, p.pt)));
+        s.dedup_by_key(|p| (p.tag, p.row, if &p.tag == b"POTI" { p.pt } else { 0 }));
+        let c = self.course.as_mut().unwrap();
+        c.mark(format!("duplicate {w}"));
+        s.retain(|p| c.pos(*p).is_some());
+        let made: Vec<Pick> = s.iter().filter_map(|p| c.insert_after(*p, |_| {})).collect();
+        made.iter().for_each(|p| c.shift(if &p.tag == b"CKPT" { Pick { pt: 2, ..*p } } else { *p }, glam::vec3(300., 0., 300.)));
+        // earlier rows were inserted later, which pushed these down
+        let n = made.len();
+        self.sel = made.into_iter().enumerate().map(|(i, p)| if course::group_of(p.tag).is_some() { Pick { row: p.row + (n - 1 - i), ..p } } else { p }).collect();
+    }
+    fn keys(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::S)) { self.save(ctx, false); }
+        self.play_keys(ctx);
+        if self.page == Page::Cups && !ctx.text_edit_focused() {
+            let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, k));
+            if hit(Key::Z) { self.step_dist(true); }
+            if hit(Key::Y) { self.step_dist(false); }
+        }
+        if self.course.is_none() || self.page != Page::Track { return; }
+        if self.fly { if ctx.input(|i| i.key_pressed(Key::Z) || i.key_pressed(Key::Escape)) { self.set_fly(ctx, false); } return; }
+        if ctx.text_edit_focused() { return; }
+        let cmd = egui::Modifiers::COMMAND;
+        let hit = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
+        if hit(cmd | egui::Modifiers::SHIFT, Key::Z) || hit(cmd, Key::Y) { self.step(ctx, false); }
+        if hit(cmd, Key::Z) { self.step(ctx, true); }
+        if hit(cmd, Key::D) { self.duplicate(); }
+        if hit(cmd, Key::A) { let c = self.course.as_ref().unwrap(); self.sel = view::tags(self.lens).iter().filter(|t| self.show(t)).flat_map(|t| c.picks(*t)).filter(|p| &p.tag != b"CKPT" || p.pt == 2).collect(); }
+        for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4].into_iter().enumerate() { if hit(egui::Modifiers::ALT, k) { (self.count, self.maxed, self.active) = (n + 1, None, 0); } }
+        if ctx.input(|i| i.modifiers.any()) { return; }
+        let key = |k| ctx.input(|i| i.key_pressed(k));
+        for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7].into_iter().enumerate() { if key(k) { self.set_lens(Lens::ALL[n]); } }
+        if key(Key::Z) { self.set_fly(ctx, true); }
+        if key(Key::G) { self.snap = !self.snap; }
+        if key(Key::OpenBracket) { self.grid = self.grid.saturating_sub(1); }
+        if key(Key::CloseBracket) { self.grid = (self.grid + 1).min(GRIDS.len() - 1); }
+        if key(Key::Space) { self.maxed = if self.maxed.is_some() { None } else { self.hovered }; }
+        if key(Key::F) && let Some(p) = self.sel_pos() { self.focus(p, 2500.); }
+        if key(Key::Delete) { self.delete(ctx); }
+        if key(Key::Escape) { if self.placing.take().is_none() { if self.adding { self.adding = false } else { self.sel.clear() } } self.drag = None; }
+    }
+    fn top(&mut self, ui: &mut Ui) {
+        let q = p();
+        let ctx = ui.ctx().clone();
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            let name = self.course.as_ref().map_or("No track open".into(), |c| format!("{}{}", c.name, if c.saved { "" } else { "  •" }));
+            for (page, name) in [(Page::Library, format!("{}  Library", ic::BOOKS)), (Page::Cups, format!("{}  Distributions", ic::TROPHY)), (Page::Files, format!("{}  Game files", ic::CUBE)), (Page::Rules, format!("{}  Rules", ic::SLIDERS_HORIZONTAL)), (Page::Sound, format!("{}  Sound", ic::MUSIC_NOTES)), (Page::Text, format!("{}  Text", ic::TEXT_T)), (Page::Track, name)] {
+                let on = self.page == page;
+                let g = ui.painter().layout_no_wrap(name, if on { bold(14.) } else { body(14.) }, if on { q.text } else { q.dim });
+                let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 20., 34.), Sense::click());
+                if on || resp.hovered() { ui.painter().rect_filled(r, 9., q.raised); }
+                ui.painter().galley(r.center() - g.size() / 2., g, q.text);
+                if resp.clicked() { self.page = page; }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.;
+                if tool(ui, ic::GEAR_SIX, self.settings_open, "Settings").clicked() { self.settings_open = !self.settings_open; }
+                if tool(ui, ic::QUESTION, self.help, "Keys and mouse").clicked() { self.help = !self.help; }
+                if self.page == Page::Cups {
+                    if let Some(s) = self.building() { ui.spinner(); ui.label(s); return; }
+                    self.play_button(ui);
+                    if ui.add_enabled_ui(self.can_step_dist(false), |ui| tool(ui, ic::ARROW_CLOCKWISE, false, "Redo (Ctrl+Y)")).inner.clicked() { self.step_dist(false); }
+                    if ui.add_enabled_ui(self.can_step_dist(true), |ui| tool(ui, ic::ARROW_COUNTER_CLOCKWISE, false, "Undo (Ctrl+Z)")).inner.clicked() { self.step_dist(true); }
+                    return;
+                }
+                if self.course.is_none() || self.page != Page::Track { return; }
+                self.play_button(ui);
+                let b = ui.button(ic::CARET_DOWN).on_hover_text("More ways to save");
+                egui::Popup::menu(&b).show(|ui| {
+                    if item(ui, ic::FLOPPY_DISK, q.text, "Save as...", "", false).clicked() { self.save(&ctx, true); ui.close(); }
+                });
+                let dirty = self.course.as_ref().is_some_and(|c| !c.saved);
+                if ui.add_enabled(dirty, egui::Button::new(RichText::new(format!("{}  Save", ic::FLOPPY_DISK)).font(bold(14.)))).on_hover_text("Ctrl+S. The first save keeps a copy of the original next to it").clicked() { self.save(&ctx, false); }
+                let c = self.course.as_ref().unwrap();
+                let (u, r) = (c.undo.last().map(|x| x.0.clone()), c.redo.last().map(|x| x.0.clone()));
+                if ui.add_enabled_ui(r.is_some(), |ui| tool(ui, ic::ARROW_CLOCKWISE, false, &format!("Redo {} (Ctrl+Y)", r.unwrap_or_default()))).inner.clicked() { self.step(&ctx, false); }
+                if ui.add_enabled_ui(u.is_some(), |ui| tool(ui, ic::ARROW_COUNTER_CLOCKWISE, false, &format!("Undo {} (Ctrl+Z)", u.unwrap_or_default()))).inner.clicked() { self.step(&ctx, true); }
+                self.problem_button(ui);
+            });
+        });
+    }
+    fn problem_button(&mut self, ui: &mut Ui) {
+        let q = p();
+        let bad = self.problems.iter().any(|x| x.bad);
+        let n = self.problems.len();
+        let (i, col, s) = if n == 0 { (ic::CHECK_CIRCLE, q.go, "All good".into()) } else if bad { (ic::WARNING, q.bad, format!("{n} to fix")) } else { (ic::INFO, q.dim, format!("{n} note{}", if n == 1 { "" } else { "s" })) };
+        let b = ui.button(RichText::new(format!("{i}  {s}")).color(col).font(bold(14.))).on_hover_text("Health check of this track");
+        let f = popup_frame(ui);
+        egui::Popup::menu(&b).frame(f).width(400.).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            title(ui, if bad { "This breaks the race" } else { "Nothing breaks the race" });
+            egui::ScrollArea::vertical().max_height(460.).show(ui, |ui| self.problem_list(ui));
+        });
+    }
+    pub fn problem_list(&mut self, ui: &mut Ui) {
+        let q = p();
+        let mut go = None;
+        if self.problems.is_empty() { note(ui, "Laps count, every respawn, path and object is linked to something that exists, and the files objects need are there."); }
+        for x in &self.problems {
+            ui.add_space(8.);
+            ui.label(RichText::new(format!("{}  {}", if x.bad { ic::X_CIRCLE } else { ic::INFO }, x.title)).color(if x.bad { q.bad } else { q.text }).font(bold(14.)));
+            note(ui, &x.why);
+            if let Some(a) = x.at && ui.button(format!("{}  Show me", ic::CROSSHAIR)).clicked() { go = Some(a); }
+        }
+        if let Some((tag, row)) = go { self.show_row(tag, row); ui.close(); }
+    }
+    pub fn show_row(&mut self, tag: Tag, row: usize) {
+        self.page = Page::Track;
+        let l = match &tag { b"GOBJ" => Lens::Objects, b"CAME" | b"AREA" | b"POTI" => Lens::Cameras, b"STGI" => Lens::Track, _ => Lens::Race };
+        if l != self.lens { self.set_lens(l); }
+        self.hidden.remove(&tag);
+        self.sel = vec![Pick { tag, row, pt: if &tag == b"CKPT" { 2 } else { 0 } }];
+        if let Some(p) = self.sel_pos() { self.focus(p, 2500.); }
+    }
+    fn rail(&mut self, ui: &mut Ui) {
+        let q = p();
+        ui.spacing_mut().item_spacing.y = 4.;
+        for (k, l) in Lens::ALL.into_iter().enumerate() {
+            let (name, icon, tip) = l.info();
+            let (r, resp) = ui.allocate_exact_size(size(64., 56.), Sense::click());
+            let on = self.lens == l;
+            if on || resp.hovered() { ui.painter().rect_filled(r, 11., if on { q.accent } else { q.raised }); }
+            let col = if on { q.on_accent } else { q.text };
+            ui.painter().text(r.center() - vec2(0., 9.), Align2::CENTER_CENTER, icon, if on { fill(23.) } else { body(23.) }, col);
+            ui.painter().text(r.center() + vec2(0., 15.), Align2::CENTER_CENTER, name, if on { bold(12.5) } else { body(12.5) }, if on { q.on_accent } else { q.dim });
+            if resp.on_hover_text(format!("{tip}  ({})", k + 1)).clicked() { self.set_lens(l); }
+        }
+    }
+    fn overlays(&mut self, ctx: &egui::Context) {
+        let q = p();
+        let now = ctx.input(|i| i.time);
+        if let Some((s, until)) = &self.toast {
+            egui::Area::new(egui::Id::unique("toast")).anchor(Align2::CENTER_BOTTOM, vec2(0., -150.)).order(egui::Order::Tooltip).interactable(false).show(ctx, |ui| {
+                ui.set_opacity(((until - now) as f32 * 3.).clamp(0., 1.));
+                egui::Frame::new().fill(q.text).corner_radius(10).inner_margin(Margin::symmetric(16, 9)).show(ui, |ui| ui.add(egui::Label::new(RichText::new(s).font(bold(14.)).color(q.panel)).extend()));
+            });
+            if now > *until { self.toast = None; } else { ctx.request_repaint(); }
+        }
+        let win = |t: &str| egui::Window::new(RichText::new(t).font(bold(15.))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0., 0.)).frame(egui::Frame::window(&ctx.global_style()).inner_margin(Margin::same(18)));
+        if self.help {
+            let mut open = true;
+            win("Keys and mouse").open(&mut open).show(ctx, |ui| egui::Grid::new("keys").num_columns(2).spacing(vec2(24., 8.)).show(ui, |ui| for (k, t) in [
+                ("Z", "Fly through the 3D view. Z or Esc to stop"), ("W A S D", "While flying: move.  E / Q: up and down.  Shift: faster"), ("Wheel", "Flying: change speed.  Otherwise: zoom at the pointer"),
+                ("Right drag", "3D: look around.  Flat views: slide"), ("Middle drag", "Slide any view"), ("Space", "Blow up the view under the pointer, and back"), ("Alt 1-4", "Number of views"), ("1-7", "Switch job"),
+                ("[  ]  G", "Grid smaller, larger.  Snap on or off"), ("F", "Jump to the selection"), ("Ctrl A", "Select everything shown"), ("Ctrl D, Del", "Duplicate, delete"), ("Ctrl Z, Ctrl Y", "Undo, redo"), ("Ctrl S", "Save"), ("F5, F6", "Play from the start line, or where the camera is"),
+            ] { key(ui, k); ui.label(t); ui.end_row(); }));
+            self.help = open;
+        }
+        if self.settings_open {
+            let mut open = true;
+            win("Settings").open(&mut open).show(ctx, |ui| { ui.set_width(460.); self.settings_ui(ui); });
+            self.settings_open = open;
+            if !open { _ = self.set.save(); }
+        }
+        if self.leave.is_some() || self.quit {
+            win("Save your changes first?").show(ctx, |ui| {
+                note(ui, format!("{} has changes that aren't saved.", self.course.as_ref().map_or("", |c| &c.name)));
+                ui.add_space(8.);
+                ui.horizontal(|ui| {
+                    let save = ui.button("Save").clicked();
+                    let drop = ui.button("Don't save").clicked();
+                    let stay = ui.button("Cancel").clicked();
+                    if save { self.save(ctx, false); }
+                    let ok = drop || (save && self.course.as_ref().is_some_and(|c| c.saved));
+                    if ok {
+                        if let Some(c) = &mut self.course { c.now_saved(); }
+                        if self.quit { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+                        if let Some(p) = self.leave.take() { self.open(ctx, &p); }
+                    }
+                    if stay || ok { (self.leave, self.quit) = (None, false); }
+                });
+            });
+        }
+    }
+}
+impl eframe::App for App {
+    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(t) = &mut self.tour { raw.events.append(&mut t.fake); }
+    }
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let q = p();
+        if let Some(mut t) = self.tour.take() { t.step(self, &ctx); self.tour = Some(t); }
+        if ctx.input(|i| i.viewport().close_requested()) && self.course.as_ref().is_some_and(|c| !c.saved) && self.tour.is_none() { ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); self.quit = true; }
+        self.lib.poll(&ctx);
+        self.poll_build(&ctx);
+        self.poll_sound(&ctx);
+        self.poll_texts(&ctx);
+        if let Some(r) = jobs::finished(&mut self.open_job) { match r { Ok(c) => self.opened(&ctx, c), Err(e) => self.say(&ctx, e) } }
+        if let Some(Ok(m)) = jobs::finished(&mut self.parts_job) { self.parts = m; }
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
+        if let [one] = &dropped[..] { self.open(&ctx, one); } else if !dropped.is_empty() { self.import(&ctx, &dropped); }
+        self.mouse = ctx.pointer_hover_pos();
+        self.keys(&ctx);
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        self.time += dt;
+        self.tick(&ctx, dt);
+        if let Some(c) = &self.course && self.drag.is_none() {
+            let now = (c.undo.len(), c.redo.len());
+            if self.checked != Some(now) || self.editing.is_some() { self.problems = c.problems(); self.checked = Some(now); }
+        }
+        let side = |m| egui::Frame::new().fill(p().panel).inner_margin(m);
+        egui::Panel::top("top").exact_size(52.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(10, 0))).show(ui, |ui| self.top(ui));
+        if self.page == Page::Library { self.library_page(ui); } else if self.page == Page::Cups { self.cups_page(ui); } else if self.page == Page::Files { self.files_page(ui); } else if self.page == Page::Rules { self.rules_page(ui); } else if self.page == Page::Sound { self.sound_page(ui); } else if self.page == Page::Text { self.text_page(ui); } else if self.course.is_none() {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| if let Some(j) = &self.open_job { ui.centered_and_justified(|ui| ui.label(dim(&j.name))); } else { self.welcome(ui) });
+        } else {
+            egui::Panel::bottom("lap").exact_size(104.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(12, 8))).show(ui, |ui| self.lap_strip(ui));
+            egui::Panel::left("rail").exact_size(80.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(8, 6))).show(ui, |ui| self.rail(ui));
+            egui::Panel::left("list").default_size(282.).size_range(220.0..=420.0).show_separator_line(false).frame(side(Margin { left: 6, right: 10, top: 6, bottom: 0 })).show(ui, |ui| self.left(ui));
+            egui::Panel::right("facts").default_size(330.).size_range(270.0..=480.0).show_separator_line(false).frame(side(Margin { left: 14, right: 12, top: 6, bottom: 0 })).show(ui, |ui| self.right(ui));
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| self.views(ui));
+            // water and boost panels move
+            if ctx.input(|i| i.focused) || self.tour.is_some() { ctx.request_repaint(); }
+        }
+        self.overlays(&ctx);
+    }
+}
+fn main() -> eframe::Result {
+    if dist::from_command_line() { return Ok(()); }
+    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title("Mario Kart Wii Studio").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("the icon")).with_inner_size([1680., 980.]).with_min_inner_size([1100., 680.]).with_drag_and_drop(true), renderer: eframe::Renderer::Wgpu, ..Default::default() };
+    eframe::run_native("mkw-studio", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+/// A model's name in words.
+pub fn view_name(n: &str) -> String { match n { "driver_model" | "model" | "body" => "Body".into(), "shadow" => "Shadow".into(), _ => { let s = n.replace('_', " "); let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) } } }

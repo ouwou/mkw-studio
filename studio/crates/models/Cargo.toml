@@ -1,0 +1,12 @@
+[package]
+name = "mkw-models"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mkw-formats.workspace = true
+glam.workspace = true
+rayon.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+wgpu.workspace = true

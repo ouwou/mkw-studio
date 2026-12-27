@@ -1,0 +1,11 @@
+[package]
+name = "mkw-formats"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+bzip2 = "0.6"
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std"] }

@@ -1,0 +1,28 @@
+[package]
+name = "mkw-studio"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "mkw-studio"
+path = "src/main.rs"
+
+[dependencies]
+mkw-formats.workspace = true
+mkw-models.workspace = true
+mkw-audio.workspace = true
+glam.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+wgpu.workspace = true
+egui = "0.38.1"
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts"] }
+egui-phosphor = { version = "0.15", default-features = false, features = ["regular", "fill"] }
+rfd = "0.18"
+ab_glyph = "0.2"
+
+[build-dependencies]
+winresource = "0.1"
