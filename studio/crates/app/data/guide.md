@@ -110,6 +110,21 @@ A road is comfortable when it is about 1,500 to 3,000 units wide and a kart is a
 - Pictures up to 1024 x 1024. Bigger ones are made smaller.
 - One closed loop of road. If there are several ways, the shortest one that comes back to the start becomes the lap; you can change it under **Race**.
 
+## Let an assistant do it (MCP) | claude ai agent mcp server cursor automatic test chat
+Claude and other assistants that speak MCP can use everything the studio does. They can make a track from nothing, look at it, change it, build a distribution, and race it in a hidden Dolphin to see where karts fall or get stuck.
+### Setting it up
+Open **Settings**, **Assistants (MCP)**. **Copy for Claude Code** gives one line to paste into the terminal. **Copy for other programs** gives the piece that Claude Desktop, Cursor and others want in their settings file. Start the assistant again afterwards.
+The game's folder has to be set, here or by the assistant. The window doesn't have to be open. If it is, what the assistant saves shows up by itself.
+### What to ask for
+- "Make a snowy track with a big jump and two shortcuts, then test it until nobody falls."
+- "Put a lighthouse beside the start and make the water move faster."
+- "Make a distribution of my ten newest tracks, with my own title picture."
+- "Why do the computer drivers get stuck on this track?"
+
+### What it can't do
+It never changes the game's own files or other people's packs. Test races run without sound on a screen nobody sees, so they don't get in your way, though Dolphin does need part of the PC's power.
+! An assistant can save files wherever it is told to. Let it work on copies of anything you can't replace.
+
 ## Changing the shape of a track | shape move edge soft block ramp vertices mesh edit reshape
 Open a track and choose **Shape** (key 3). Click a piece to choose it, or drag a box around several. Then drag the arrows to move it, or type exact numbers at the side.
 - **What a click takes**: the whole piece, everything with the same material, a single face, or only the solid ground under it.

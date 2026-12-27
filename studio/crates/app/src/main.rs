@@ -18,6 +18,7 @@ mod drive;
 mod effects;
 mod library;
 mod maker;
+mod mcp;
 mod moves;
 mod packs;
 mod panels;
@@ -108,6 +109,8 @@ pub struct App {
     parts_job: Task<HashMap<String, PathBuf>>,
     open_job: Task<Course>,
     leave: Option<PathBuf>,
+    /// When to look for changes from outside again, and the open file's date.
+    outside: (f64, Option<(PathBuf, Option<std::time::SystemTime>)>),
     quit: bool,
     pub toast: Option<(String, f64)>,
     help: bool,
@@ -141,7 +144,7 @@ impl App {
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
             maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
             brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
-            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), play_at: None, set,
+            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), play_at: None, set,
         };
         s.start_up(&cc.egui_ctx);
         s
@@ -173,6 +176,16 @@ impl App {
         self.swatch.clear();
         self.forget_moves();
         self.ids = self.course.iter().flat_map(|c| &c.models).map(|(n, m)| (n.clone(), self.gpu.add(m.clone()))).collect();
+    }
+    /// Notices when an assistant (or anything else) saves the open track or distribution.
+    fn look_outside(&mut self, ctx: &egui::Context) {
+        ctx.request_repaint_after(std::time::Duration::from_secs(2)); let now = ctx.input(|i| i.time); if now < self.outside.0 { return; } self.outside.0 = now + 2.;
+        if self.dist_from_outside() { self.dists_changed(); self.say(ctx, "The distribution was changed from outside"); }
+        let Some(c) = &self.course else { return }; let at = c.path.metadata().and_then(|m| m.modified()).ok(); let last = std::mem::replace(&mut self.outside.1, Some((c.path.clone(), at)));
+        let Some((p, was)) = last else { return }; if p != c.path || was == at || at.is_none() { return; }
+        if std::fs::read(&c.path).is_ok_and(|b| b == c.bytes()) { return; }
+        if !c.saved { return self.say(ctx, "This track was changed by another program. Saving here would replace that"); }
+        match Course::open(&p) { Ok(n) => { self.course = Some(n); self.forget_shape(); (self.sel, self.placing, self.mat, self.file, self.checked) = (vec![], None, None, None, None); self.upload(); self.say(ctx, "The track was changed from outside, and is shown anew"); } Err(_) => self.outside.1 = Some((p, was)) }
     }
     fn opened(&mut self, ctx: &egui::Context, c: Course) {
         let start = c.doc.kmp.rows(b"KTPT").first().map(|r| (Vec3::from(get_vec(r, 0)), get_f32(r, 16).to_radians()));
@@ -425,7 +438,7 @@ impl eframe::App for App {
         // changed particles wait a moment before they are packed; not when the page or the program closes
         if self.shared.unsaved.is_some() && (self.page != Page::Files || ctx.input(|i| i.viewport().close_requested())) { self.keep_shared(&ctx); }
         if ctx.input(|i| i.viewport().close_requested()) && self.course.as_ref().is_some_and(|c| !c.saved) && self.tour.is_none() { ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); self.quit = true; }
-        self.lib.poll(&ctx);
+        self.lib.poll(&ctx); self.look_outside(&ctx);
         self.poll_build(&ctx);
         self.poll_make(&ctx);
         self.poll_films(&ctx); self.poll_menus(&ctx); self.poll_actors(&ctx);
@@ -464,7 +477,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     // what went wrong is written down, so that it can be found and fixed
     std::panic::set_hook(Box::new(|i| { eprintln!("{i}"); let to = std::env::var_os("MKW_STUDIO_TOUR").map(|d| PathBuf::from(d).join("crash.txt")).unwrap_or_else(settings::crash_file); _ = std::fs::write(to, format!("{i}\n\n{}", std::backtrace::Backtrace::force_capture())); }));
-    if dist::from_command_line() { return Ok(()); }
+    if mcp::from_command_line(&std::env::args_os().skip(1).map(PathBuf::from).collect::<Vec<_>>()) || dist::from_command_line() { return Ok(()); }
     let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title("Mario Kart Wii Studio").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("the icon")).with_inner_size([1680., 980.]).with_min_inner_size([1100., 680.]).with_drag_and_drop(true), renderer: eframe::Renderer::Wgpu, ..Default::default() };
     eframe::run_native("mkw-studio", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }

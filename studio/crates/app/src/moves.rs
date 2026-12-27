@@ -21,10 +21,10 @@ pub struct Moves {
     pics: Option<(String, Vec<(String, u32)>)>,
 }
 const CURVES: [(&str, &str); 5] = [("Width", "How many times it fits across"), ("Height", "How many times it fits up and down"), ("Turn", "Degrees"), ("Sideways", "Picture widths to the right"), ("Up", "Picture heights upwards")];
-const TARGETS: [&str; 11] = ["Own colour", "Second own colour", "Shade colour", "Second shade colour", "Mixing colour 1", "Mixing colour 2", "Mixing colour 3", "Fixed colour 1", "Fixed colour 2", "Fixed colour 3", "Fixed colour 4"];
+pub const TARGETS: [&str; 11] = ["Own colour", "Second own colour", "Shade colour", "Second shade colour", "Mixing colour 1", "Mixing colour 2", "Mixing colour 3", "Fixed colour 1", "Fixed colour 2", "Fixed colour 3", "Fixed colour 4"];
 
 /// Colours that take part in how the material looks.
-fn used(m: &Material) -> Vec<usize> {
+pub fn used(m: &Material) -> Vec<usize> {
     let mut hit = [false; 11];
     for s in 0..m.stages as usize {
         let (c, a, k) = (m.bp[0xC0 + s * 2], m.bp[0xC1 + s * 2], m.bp[0xF6 + s / 2] >> if s % 2 == 0 { 4 } else { 14 });
@@ -36,7 +36,7 @@ fn used(m: &Material) -> Vec<usize> {
     }
     (0..11).filter(|i| hit[*i]).collect()
 }
-fn base(m: &Material, target: usize) -> [u8; 4] {
+pub fn base(m: &Material, target: usize) -> [u8; 4] {
     let f = |c: [i16; 4]| c.map(|x| x.clamp(0, 255) as u8);
     match target { 0 | 1 => m.chan[target].mat, 2 | 3 => m.chan[target - 2].amb, 4..=6 => f(m.reg[target - 3]), _ => f(m.konst[target - 7]) }
 }

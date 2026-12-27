@@ -32,7 +32,7 @@ const TOP: u32 = CODE + 0x260;
 /// The studio picks the course slot from the track's objects.
 pub const AUTO: u8 = 255;
 /// Objects that only behave on one course, found by comparing the slots of 3,661 finished tracks.
-fn slot_for(k: &Kmp) -> u8 {
+pub fn slot_for(k: &Kmp) -> u8 {
     let has = |l: &[u16]| k.rows(b"GOBJ").iter().any(|r| l.contains(&mkw_formats::kmp::get_u16(r, 0)));
     [(&[316, 367, 368, 396, 399][..], 25), (&[23], 27), (&[206, 234], 31), (&[607], 6), (&[114, 420], 21)].iter().find(|x| has(x.0)).map_or(8, |x| x.1)
 }

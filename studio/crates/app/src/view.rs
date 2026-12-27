@@ -62,7 +62,7 @@ impl Pane {
 
 /// Lines and shapes drawn over the models.
 #[derive(Default)]
-pub struct Over { lines: Vec<(Vec3, Vec3, f32, Color32)>, tris: Vec<Flat> }
+pub struct Over { pub lines: Vec<(Vec3, Vec3, f32, Color32)>, pub tris: Vec<Flat> }
 impl Over {
     pub fn line(&mut self, a: Vec3, b: Vec3, w: f32, c: Color32) { self.lines.push((a, b, w, c)); }
     pub fn path(&mut self, p: &[Vec3], w: f32, c: Color32) { p.windows(2).for_each(|x| self.line(x[0], x[1], w, c)); }
@@ -718,7 +718,7 @@ fn slide_by(v: &Pane, r: Rect, now: Pos2, was: Pos2, c: Vec3) -> Vec3 {
     on(now).zip(on(was)).map_or(Vec3::ZERO, |(a, b)| a - b)
 }
 /// Surfaces a thing can stand on, or that stop the eye.
-fn solid_ground(f: u16) -> bool { !matches!(f & 31, 13 | 14 | 16 | 18 | 24 | 26 | 27 | 28 | 31 | 20) }
+pub fn solid_ground(f: u16) -> bool { !matches!(f & 31, 13 | 14 | 16 | 18 | 24 | 26 | 27 | 28 | 31 | 20) }
 pub fn shadowed(pt: &egui::Painter, at: Pos2, a: Align2, s: &str, size: f32, col: Color32) {
     for d in [vec2(-1.5, 0.), vec2(1.5, 0.), vec2(0., -1.5), vec2(0., 1.5)] { pt.text(at + d, a, s, bold(size), Color32::from_black_alpha(190)); }
     pt.text(at, a, s, bold(size), col);

@@ -147,7 +147,7 @@ impl Course {
         }).collect()
     }
     /// The lap as CPU drivers go round it, one point about every 300 units.
-    fn walk_lap(&self) -> Vec<Vec3> {
+    pub fn walk_lap(&self) -> Vec<Vec3> {
         let g = self.paths(*b"ENPT", *b"ENPH");
         let (mut i, mut seen, mut pts) = (0, vec![], Vec::<Vec3>::new());
         while i < g.len() && !seen.contains(&i) {
@@ -177,6 +177,19 @@ impl Course {
             all.remove(p.row);
             self.renumber(p.tag, p.row, -1);
         }
+    }
+    /// A usable first row for a section that has none, at a place.
+    pub fn first(&mut self, t: Tag, at: [f32; 3]) {
+        let mut r = vec![0; if &t == b"POTI" { 36 } else { mkw_formats::kmp::row_size(&t).unwrap_or(0x48) }];
+        match &t {
+            b"POTI" => { set_u16(&mut r, 0, 2); set_vec(&mut r, 4, at); set_vec(&mut r, 20, [at[0] + 1000., at[1], at[2]]); set_u16(&mut r, 16, 30); set_u16(&mut r, 32, 30); }
+            b"CAME" => { r[0] = 5; r[1] = 255; r[3] = 255; set_vec(&mut r, 12, at); set_f32(&mut r, 36, 50.); set_f32(&mut r, 40, 50.); set_vec(&mut r, 44, [at[0] + 2000., at[1], at[2]]); set_vec(&mut r, 56, [at[0] + 2000., at[1], at[2] + 2000.]); set_f32(&mut r, 68, 180.); }
+            b"AREA" => { set_vec(&mut r, 4, at); set_vec(&mut r, 28, [0.3; 3]); r[2] = 255; r[44] = 255; r[45] = 255; }
+            b"CKPT" => { for (k, v) in [(0, at[0] - 1000.), (4, at[2]), (8, at[0] + 1000.), (12, at[2])] { set_f32(&mut r, k, v); } r[17..20].fill(255); r[17] = 0; }
+            _ => { set_vec(&mut r, 0, at); if matches!(&t, b"ENPT" | b"ITPT") { set_f32(&mut r, 12, 20.); } if matches!(&t, b"KTPT" | b"JGPT") { set_u16(&mut r, 24 + (&t == b"JGPT") as usize * 2, 0xFFFF); } }
+        }
+        self.doc.kmp.rows_mut(&t).push(r);
+        if let Some(g) = group_of(t) && self.doc.kmp.rows(&g).is_empty() { let mut r = vec![255; 16]; r[..3].copy_from_slice(&[0, 1, 0]); r[8] = 0; r[14..].fill(0); self.doc.kmp.rows_mut(&g).push(r); }
     }
     /// Copies a row right after itself and returns the new one.
     pub fn insert_after(&mut self, p: Pick, change: impl FnOnce(&mut Vec<u8>)) -> Option<Pick> {

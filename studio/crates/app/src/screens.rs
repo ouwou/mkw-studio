@@ -196,7 +196,7 @@ impl App {
     pub fn poll_text_want(&mut self) { if let Some((f, id)) = self.texts.want.clone() && !self.texts.all.is_empty() { self.texts.want = None; self.texts.sel = self.texts.all.iter().position(|l| l.file == f && l.id == id).or_else(|| self.texts.all.iter().position(|l| l.id == id)); } }
 }
 /// Reads a picture and packs it as the file `<name>.tpl`, with its size in the game's units.
-fn own_picture(m: &Menu, folder: &str, p: &std::path::Path) -> Result<(String, Vec<u8>, (f32, f32)), String> {
+pub fn own_picture(m: &Menu, folder: &str, p: &std::path::Path) -> Result<(String, Vec<u8>, (f32, f32)), String> {
     let i = image::open(p).map_err(|e| format!("Couldn't read that picture: {e}"))?.to_rgba8(); let i = Image { w: i.width(), h: i.height(), rgba: i.into_raw() };
     let i = if i.w.max(i.h) > 1024 { let k = 1024. / i.w.max(i.h) as f32; i.resized((i.w as f32 * k) as u32, (i.h as f32 * k) as u32) } else { i }; let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     // never over a picture the game has already

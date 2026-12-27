@@ -263,7 +263,16 @@ impl Tour {
             209 => { for _ in 0..4 { a.step(ctx, true); } let same = a.course.as_ref().unwrap().bytes() == self.was; self.ok("undo brings back the same file", same); self.wait = 8; }
             210 => { let f = a.shape.mesh.as_ref().and_then(|m| m.as_ref().ok()).and_then(|m| { let at = a.course.as_ref().unwrap().lap.first().copied().unwrap_or_default() + glam::vec3(0., 0., 0.); (0..m.faces.len() as u32).min_by(|x, y| { let d = |i: u32| m.faces[i as usize].p[0].distance(at); d(*x).total_cmp(&d(*y)) }) }); if let Some(f) = f { a.choose([f].into(), false); a.shape.with.soft = 5000.; a.shape.by.by.y = 2500.; let t = std::time::Instant::now(); a.shape_commit(ctx); self.log += &format!("pulling a hill took {:.2}s\n", t.elapsed().as_secs_f32()); } self.wait = 14; }
             211 => self.snap(ctx, "52-hill"),
-            212 => { a.step(ctx, true); self.ok("finished", true); self.end(ctx); }
+            212 => {
+                a.step(ctx, true); let (s, _) = crate::shape::block(&crate::shape::Block::default()).unwrap(); let f = self.dir.join("object.glb"); std::fs::write(&f, mkw_models::import::write_glb(&s).unwrap()).unwrap();
+                let id = a.course.as_ref().unwrap().doc.kmp.rows(b"GOBJ").iter().map(|r| mkw_formats::kmp::get_u16(r, 0)).find(|i| mkw_formats::objects::get(*i).is_some_and(|o| o.files.iter().any(|f| f.ends_with(".brres")))); let r = id.map(|i| a.dress_object(i, &f));
+                self.ok(&format!("own model for object {id:?}: {r:?}"), matches!(r, Some(Ok(())))); a.set_lens(Lens::Objects); a.sel = id.and_then(|i| a.course.as_ref().unwrap().doc.kmp.rows(b"GOBJ").iter().position(|r| mkw_formats::kmp::get_u16(r, 0) == i)).map(|row| crate::course::Pick { tag: *b"GOBJ", row, pt: 0 }).into_iter().collect(); if let Some(p) = a.sel_pos() { a.focus(p, 2500.); } self.wait = 15;
+            }
+            213 => { self.snap(ctx, "53-object"); let c = a.course.as_mut().unwrap(); c.path = self.dir.join("outside.szs"); std::fs::write(&c.path, c.bytes()).unwrap(); c.now_saved(); self.start = std::time::Instant::now(); }
+            214 => { if self.start.elapsed().as_secs() < 3 { self.n = 214; self.wait = 2; return; } let mut c = crate::course::Course::open(&a.course.as_ref().unwrap().path).unwrap(); c.doc.kmp.rows_mut(b"STGI")[0][0] = 7; std::fs::write(&c.path, c.bytes()).unwrap(); self.start = std::time::Instant::now(); }
+            215 => { if self.start.elapsed().as_secs() < 3 { self.n = 215; self.wait = 2; return; } let l = a.course.as_ref().unwrap().doc.kmp.rows(b"STGI")[0][0]; self.ok("a change from outside shows up", l == 7); a.settings_open = true; self.wait = 8; }
+            216 => { self.snap(ctx, "54-settings"); }
+            217 => { a.settings_open = false; self.ok("finished", true); self.end(ctx); }
             // menus, letters, videos and characters
             300 => { if a.cups.open.is_none() { a.new_dist("Test"); } a.page = Page::Files; a.files_kind(2); a.open_file("Scene/UI/MenuSingle.szs"); self.wait = 20; }
             301 => { let c = a.menu.control.as_ref().map(|c| c.variants.len()); self.ok(&format!("the single player menu opens: {c:?} buttons"), c.is_some_and(|c| c > 3)); self.snap(ctx, "60-menu"); }

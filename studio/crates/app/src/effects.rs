@@ -13,7 +13,7 @@ use crate::play::CHARACTERS;
 use crate::theme::{icon as ic, *};
 use crate::{App, Page};
 
-pub struct Fx { pub name: String, pub group: usize, pub plays: Vec<(Id, f32)>, raw: String }
+pub struct Fx { pub name: String, pub group: usize, pub plays: Vec<(Id, f32)>, pub raw: String }
 #[derive(Default)]
 pub struct Effects {
     pub on: bool, load: Option<Job<Result<(Brsar, Vec<Fx>), String>>>, pub ar: Option<Arc<Brsar>>, pub all: Vec<Fx>,
@@ -70,7 +70,7 @@ fn plain(n: &str) -> Option<(usize, String)> {
         _ => (5, capital(&words(rest))),
     })
 }
-fn read(p: &Path) -> Result<(Brsar, Vec<Fx>), String> {
+pub fn read(p: &Path) -> Result<(Brsar, Vec<Fx>), String> {
     let mut b = Brsar::parse(std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?)?;
     let mut all: Vec<Fx> = std::mem::take(&mut b.effects).into_iter().filter(|e| e.kind != Kind::Song && !e.plays.is_empty()).filter_map(|e| { let (group, name) = plain(&e.name)?; Some(Fx { group, name, plays: e.plays, raw: e.name }) }).collect();
     all.sort_by(|a, b| (a.group, &a.name).cmp(&(b.group, &b.name)));

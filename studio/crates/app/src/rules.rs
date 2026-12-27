@@ -19,7 +19,7 @@ pub const STATS: [(usize, &str, &str, f32, f32); 15] = [
 const SIZE: usize = 0x18C;
 /// The game's own numbers.
 pub struct Base { pub karts: Vec<u8>, pub people: Vec<u8>, pub slots: Vec<Vec<Vec<u8>>> }
-fn slots(b: &[u8]) -> Option<Vec<Vec<Vec<u8>>>> {
+pub fn slots(b: &[u8]) -> Option<Vec<Vec<Vec<u8>>>> {
     let mut at = 1;
     let mut out = vec![];
     for _ in 0..*b.first()? { let (c, r) = (*b.get(at)? as usize, *b.get(at + 1)? as usize); at += 2; let mut t = vec![]; for _ in 0..r { t.push(b.get(at..at + c)?.to_vec()); at += c; } out.push(t); }

@@ -74,7 +74,7 @@ pub fn preset(i: usize) -> Plan {
     };
     Plan { stops, ..Default::default() }
 }
-fn drawings(lib: &Path) -> PathBuf { lib.join("drawings") }
+pub fn drawings(lib: &Path) -> PathBuf { lib.join("drawings") }
 /// The drawing a track in the library came from.
 pub fn drawing_of(lib: &Path, track: &Path) -> PathBuf { drawings(lib).join(track.with_extension("json").file_name().unwrap_or_default()) }
 

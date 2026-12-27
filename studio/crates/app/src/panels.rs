@@ -7,7 +7,7 @@ use mkw_models::brres::Brres;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::course::{Course, Pick, Tag, group_of, in_common, obj_model, obj_name};
+use crate::course::{Course, Pick, Tag, in_common, obj_model, obj_name};
 use crate::theme::{icon as ic, *};
 use crate::view::{fade, surface_color, tag_color};
 use crate::{App, Lens};
@@ -236,16 +236,7 @@ impl App {
         let at: [f32; 3] = (v.pos + v.forward() * 2500.).into();
         let c = self.course.as_mut().unwrap();
         c.mark(format!("add {}", noun(&t)));
-        let mut r = vec![0; if &t == b"POTI" { 36 } else { kmp::row_size(&t).unwrap_or(0x48) }];
-        match &t {
-            b"POTI" => { set_u16(&mut r, 0, 2); set_vec(&mut r, 4, at); set_vec(&mut r, 20, [at[0] + 1000., at[1], at[2]]); set_u16(&mut r, 16, 30); set_u16(&mut r, 32, 30); }
-            b"CAME" => { r[0] = 5; r[1] = 255; r[3] = 255; set_vec(&mut r, 12, at); set_f32(&mut r, 36, 50.); set_f32(&mut r, 40, 50.); set_vec(&mut r, 44, [at[0] + 2000., at[1], at[2]]); set_vec(&mut r, 56, [at[0] + 2000., at[1], at[2] + 2000.]); set_f32(&mut r, 68, 180.); }
-            b"AREA" => { set_vec(&mut r, 4, at); set_vec(&mut r, 28, [0.3; 3]); r[2] = 255; r[44] = 255; r[45] = 255; }
-            b"CKPT" => { for (k, v) in [(0, at[0] - 1000.), (4, at[2]), (8, at[0] + 1000.), (12, at[2])] { set_f32(&mut r, k, v); } r[17..20].fill(255); r[17] = 0; }
-            _ => { set_vec(&mut r, 0, at); if matches!(&t, b"ENPT" | b"ITPT") { set_f32(&mut r, 12, 20.); } if matches!(&t, b"KTPT" | b"JGPT") { set_u16(&mut r, 24 + (&t == b"JGPT") as usize * 2, 0xFFFF); } }
-        }
-        c.doc.kmp.rows_mut(&t).push(r);
-        if let Some(g) = group_of(t) && c.doc.kmp.rows(&g).is_empty() { let mut r = vec![255; 16]; r[..3].copy_from_slice(&[0, 1, 0]); r[8] = 0; r[14..].fill(0); c.doc.kmp.rows_mut(&g).push(r); }
+        c.first(t, at);
         self.sel = vec![Pick { tag: t, row: 0, pt: if &t == b"CKPT" { 2 } else { 0 } }];
     }
     fn surfaces(&mut self, ui: &mut Ui) {
@@ -372,6 +363,7 @@ impl App {
             if obj_model(c, id).is_none() { note(ui, "It has no model of its own here, so the views show a dot."); }
             if let Some(b) = crate::guide::bound(id) { note(ui, b.replace("[[", "").replace("]]", "")); }
             if more(ui, "More about this object") { self.guide_object(id); return; }
+            if objects::get(id).is_some_and(|o| o.files.iter().any(|f| f.ends_with(".brres"))) { self.object_model_ui(ui, ctx, id); if self.sel.is_empty() { return; } }
         } else { note(ui, kmp::about(&first.tag).1); if let Some(t) = crate::guide::section(&first.tag) && more(ui, "How this works") { self.guide(t); return; } }
         ui.horizontal(|ui| {
             if ui.button(format!("{}  Go to", ic::CROSSHAIR)).clicked() && let Some(p) = self.sel_pos() { self.focus(p, 2500.); }
@@ -384,6 +376,23 @@ impl App {
         if self.sel.iter().any(|p| p.tag != self.sel[0].tag) { note(ui, "Select things of one kind to change their settings together."); return; }
         if self.sel.len() > 1 { note(ui, "What you change here changes on all of them."); }
         self.rows_ui(ui, self.sel.clone());
+    }
+    /// An object's looks: in with a model from Blender, or out to it.
+    fn object_model_ui(&mut self, ui: &mut Ui, ctx: &egui::Context, id: u16) {
+        let (mut own, mut out) = (false, false);
+        ui.horizontal(|ui| {
+            own = ui.button(format!("{}  Own model", ic::CUBE)).on_hover_text("Gives every object of this kind in the track your own 3D model (.glb, .gltf or .obj). Karts still bump into the original's shape").clicked();
+            out = ui.button(ic::EXPORT).on_hover_text("Save its model as .glb, for Blender").clicked();
+        });
+        if own && let Some(p) = rfd::FileDialog::new().add_filter("3D models", &["glb", "gltf", "obj"]).pick_file() { let r = self.dress_object(id, &p); self.say(ctx, r.map_or_else(|e| e, |()| "Every one of its kind has the new model now".into())); }
+        if out && let Some(p) = rfd::FileDialog::new().add_filter("glTF", &["glb"]).set_file_name(format!("{}.glb", obj_name(id))).save_file() {
+            let r = self.object_file(id).and_then(|o| crate::reshape::to_glb(&o.1)).and_then(|b| crate::vfs::write_safely(&p, &b)); self.say(ctx, r.map_or_else(|e| e, |()| format!("Saved {}", p.display())));
+        }
+    }
+    fn object_file(&self, id: u16) -> Result<(String, Vec<u8>), String> { crate::actors::object_file(self.course.as_ref().ok_or("No track is open")?, &self.parts, &self.set.files().join("Race/Common.szs"), id) }
+    pub fn dress_object(&mut self, id: u16, model: &std::path::Path) -> Result<(), String> {
+        let (f, new, ..) = crate::actors::object_model(self.object_file(id)?, model, None)?; let c = self.course.as_mut().unwrap();
+        c.mark("own model for an object"); std::sync::Arc::make_mut(&mut c.doc.files).set(&f, new); c.reload_models(); self.upload(); Ok(())
     }
     /// Every setting of the chosen rows, built from the format tables.
     fn rows_ui(&mut self, ui: &mut Ui, sel: Vec<Pick>) {
@@ -555,5 +564,15 @@ impl App {
         if s.drag_stopped() || s.lost_focus() { ui.ctx().set_zoom_factor(self.set.ui_scale); }
         slide(ui, "Look speed", &mut self.set.look_speed, 0.2..=3.0, "");
         switch(ui, "Flip up and down when flying", &mut self.set.invert_look);
+        ui.separator();
+        head(ui, "Assistants (MCP)");
+        note(ui, "Claude and other assistants can use everything the studio does: make tracks, change the game, and drive it in a hidden Dolphin to see whether it works. What they save shows up here by itself.");
+        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+        ui.horizontal_wrapped(|ui| {
+            for (name, tip, text) in [("Copy for Claude Code", "One line for the terminal", format!("claude mcp add mkw-studio -- \"{exe}\" --mcp")), ("Copy for other programs", "The piece for the settings file of Claude Desktop, Cursor and others", serde_json::to_string_pretty(&serde_json::json!({"mcpServers": {"mkw-studio": {"command": exe, "args": ["--mcp"]}}})).unwrap_or_default())] {
+                if ui.button(format!("{}  {name}", ic::COPY)).on_hover_text(format!("{tip}:\n\n{text}")).clicked() { ui.ctx().copy_text(text); let c = ui.ctx().clone(); self.say(&c, "Copied"); }
+            }
+            if ui.button("How it works").clicked() { self.settings_open = false; self.guide("Let an assistant do it (MCP)"); }
+        });
     }
 }

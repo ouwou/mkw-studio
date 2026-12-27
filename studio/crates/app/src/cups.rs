@@ -52,6 +52,12 @@ impl App {
             Err(e) => self.cups.left_out = vec![e],
         }
     }
+    /// An assistant or another window saved the open distribution: takes that over, unless something here isn't saved yet.
+    pub fn dist_from_outside(&mut self) -> bool {
+        let Some((p, d)) = &self.cups.open else { return false }; if *d != self.cups.last { return false; }
+        let Ok(new) = Dist::load(p) else { return false }; if new == *d { return false; }
+        self.cups.undo.push(std::mem::replace(&mut self.cups.last, new.clone())); self.cups.open.as_mut().unwrap().1 = new; true
+    }
     pub fn new_dist(&mut self, name: &str) {
         let mut n = name.to_owned();
         let mut i = 2;
@@ -328,7 +334,7 @@ impl App {
 }
 /// A name without its version, for spotting the same track twice.
 pub fn plain_name(n: &str) -> String { without_version(n).concat().chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
-fn without_version(n: &str) -> Vec<&str> {
+pub fn without_version(n: &str) -> Vec<&str> {
     let words: Vec<&str> = n.split_whitespace().collect();
     let version = |w: &str| { let w = w.to_lowercase(); let r = w.trim_start_matches("beta").trim_start_matches("alpha").trim_start_matches("rc").trim_start_matches('v'); r.len() < w.len() && r.starts_with(|c: char| c.is_ascii_digit()) };
     let keep = words.iter().skip(1).position(|w| version(w)).map_or(words.len(), |i| i + 1);

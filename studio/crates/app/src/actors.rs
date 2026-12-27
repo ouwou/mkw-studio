@@ -169,6 +169,13 @@ pub fn put_all(p: &Path, d: &mut crate::dist::Dist, l: &[(String, Vec<u8>)]) -> 
     for (at, b) in l { let to = d.own.join(at); std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?; crate::vfs::write_safely(&to, b)?; }
     d.save(p)
 }
+/// Puts a model in place of the ones in an object's file. Pictures and movements the game asks for by name stay.
+pub fn dress_object(old: &[u8], s: &Scene) -> Res<Vec<u8>> {
+    let mut b = Brres::parse(old)?; let l: Vec<String> = b.list("3DModels(NW4R)").map(|f| f.name.clone()).collect(); let size = |n: &String| Scene::from_brres(&b, Some(n)).map_or(0, |s| s.tris());
+    let main = l.iter().max_by_key(|n| size(n)).ok_or("There's no model in this file.")?.clone();
+    // copies for the distance look the same
+    for n in l.iter().filter(|n| **n == main || (n.starts_with(&main) || main.starts_with(n.as_str())) && !n.contains("shadow")) { s.put(&mut b, n, 256)?; } Ok(b.bytes)
+}
 /// `--save-model <name> <out.glb>` and `--wear <name> <model> <folder for the changed files>`.
 pub fn from_command_line(a: &[PathBuf]) -> Option<Res<String>> {
     let set = crate::settings::Settings::load(); let game = set.files(); let source = { let g = game.clone(); move |at: &str| g.join(at) };
@@ -181,4 +188,14 @@ mod tests {
     use super::*;
     #[test]
     fn names_of_vehicles_match_their_files() { for (i, n) in [(0, "sdf_kart"), (2, "ldf_kart"), (3, "sa_kart"), (18, "sdf_bike"), (23, "la_bike"), (22, "ma_bike")] { assert_eq!(car(i), n); } assert_eq!(Who::find("Mach Bike"), Some(Who::Vehicle(22))); }
+}
+
+/// The model file of an object: the track's own copy, or the game's.
+pub fn object_file(c: &crate::course::Course, parts: &std::collections::HashMap<String, PathBuf>, common: &Path, id: u16) -> Res<(String, Vec<u8>)> {
+    let o = mkw_formats::objects::get(id).ok_or("The studio doesn't know this object.")?; let f = o.files.iter().find(|f| f.ends_with(".brres")).ok_or_else(|| format!("{} has no model.", o.label))?;
+    let b = match c.doc.files.get(f) { Some(b) => b.to_vec(), None => read(parts.get(f).map_or(common, |p| p))?.get(f).ok_or("The game's own model wasn't found.")?.to_vec() }; Ok((f.clone(), b))
+}
+/// Puts someone's own 3D model in the place of an object's: the file, how large it is and how many faces it has.
+pub fn object_model(old: (String, Vec<u8>), model: &Path, scale: Option<f32>) -> Res<(String, Vec<u8>, Vec3, usize)> {
+    let mut s = crate::maker::open_model(model)?; let k = scale.unwrap_or_else(|| crate::reshape::suits(&s)); s.transform(Mat4::from_scale(Vec3::splat(k))); let (lo, hi) = s.bounds(); Ok((old.0, dress_object(&old.1, &s)?, hi - lo, s.tris()))
 }

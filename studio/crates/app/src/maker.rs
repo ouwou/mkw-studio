@@ -194,7 +194,7 @@ pub fn item_rows(l: &Lap, rows: &[usize]) -> Vec<Vec<u8>> {
         (0..n).map(move |j| { let t = if n == 1 { (a - b) / 2. } else { a - (a + b) * j as f32 / (n - 1) as f32 }; object(101, p + s * t + Vec3::Y * 180., Vec3::ZERO) })
     }).collect()
 }
-fn item_spots(l: &Lap) -> Vec<usize> {
+pub fn item_spots(l: &Lap) -> Vec<usize> {
     let n = l.path.len(); let want = (l.length / 45_000.).round().clamp(2., 6.) as usize;
     (0..want).filter_map(|i| { let at = ((i as f32 + 0.45) / want as f32 * n as f32) as usize; (0..20).flat_map(|d| [at + d, (at + n - d) % n]).map(|i| i % n).find(|i| !l.air[*i] && !l.air[(i + n - 5) % n] && l.road[*i][0] + l.road[*i][1] > 500.) }).collect()
 }

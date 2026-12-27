@@ -1,13 +1,12 @@
 //! A game that nobody sees: Dolphin on a hidden desktop with a pretend controller, pictures of the screen, and a look into the race.
 use std::collections::HashMap;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}};
 use std::time::{Duration, Instant, SystemTime};
 
 use windows::{Win32::{Foundation::{CloseHandle, HANDLE}, System::{Diagnostics::Debug::ReadProcessMemory, JobObjects::*, Memory::{MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQueryEx}, StationsAndDesktops::*, Threading::*}}, core::{HSTRING, PCWSTR, PWSTR}};
 type Res<T> = Result<T, String>;
-const PORT: u16 = 26790;
 /// Buttons of a GameCube controller as the pretend one sends them.
 pub const BUTTONS: [(&str, usize, u8); 13] = [("A", 1, 0x40), ("B", 1, 0x20), ("X", 1, 0x80), ("Y", 1, 0x10), ("L", 1, 0x04), ("R", 1, 0x08), ("Z", 1, 0x02), ("Start", 0, 0x08), ("Picture", 0, 0x01), ("Up", 0, 0x10), ("Right", 0, 0x20), ("Down", 0, 0x40), ("Left", 0, 0x80)];
 #[derive(Default)]
@@ -15,41 +14,46 @@ struct Pad { on: [u8; 2], stick: [f32; 2] }
 fn crc(b: &[u8]) -> u32 { !b.iter().fold(!0u32, |mut c, x| { c ^= *x as u32; for _ in 0..8 { c = c >> 1 ^ if c & 1 > 0 { 0xEDB8_8320 } else { 0 }; } c }) }
 fn packet(kind: u32, body: &[u8]) -> Vec<u8> { let mut p = b"DSUS".to_vec(); p.extend(1001u16.to_le_bytes()); p.extend((body.len() as u16 + 4).to_le_bytes()); p.extend([0; 4]); p.extend(77u32.to_le_bytes()); p.extend(kind.to_le_bytes()); p.extend(body); let c = crc(&p); p[8..12].copy_from_slice(&c.to_le_bytes()); p }
 fn info(s: u8) -> Vec<u8> { vec![s, if s == 0 { 2 } else { 0 }, 2, 1, 1, 2, 3, 4, 5, 6, 5] }
-/// The pretend controller, spoken to by Dolphin over the PC's own network address.
-fn serve(u: UdpSocket, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>) {
-    _ = u.set_read_timeout(Some(Duration::from_millis(8))); let mut who: HashMap<SocketAddr, Instant> = HashMap::new(); let (mut n, mut b, mut last) = (0u32, [0u8; 1024], Instant::now());
+/// This PC's own addresses besides 127.0.0.1.
+fn own_addresses() -> Vec<IpAddr> { let n = std::env::var("COMPUTERNAME").unwrap_or_default(); let mut l: Vec<IpAddr> = (n.as_str(), 0).to_socket_addrs().into_iter().flatten().map(|a| a.ip()).filter(|a| matches!(a, IpAddr::V4(v) if !v.is_link_local() && !v.is_loopback())).collect(); l.dedup(); l }
+/// The pretend controller. Dolphin finds it at 127.0.0.1; some VPNs keep a program from reaching that, so after a few silent seconds
+/// it also answers on the PC's own addresses, but only to this PC.
+fn serve(first: UdpSocket, others: Vec<SocketAddr>, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>) {
+    _ = first.set_nonblocking(true); let begin = Instant::now(); let mut l = vec![first]; let mut more = Some(others); let mut who: HashMap<(usize, SocketAddr), Instant> = HashMap::new(); let (mut n, mut b) = (0u32, [0u8; 1024]);
     while !stop.load(Relaxed) {
-        if let Ok((len, a)) = u.recv_from(&mut b) && len >= 20 && a.ip().is_loopback() {
+        if !met.load(Relaxed) && begin.elapsed().as_secs() >= 3 && let Some(m) = more.take() { l.extend(m.into_iter().filter_map(|a| UdpSocket::bind(a).ok()).filter(|u| u.set_nonblocking(true).is_ok())); }
+        for (k, u) in l.iter().enumerate() { let here = u.local_addr().map(|a| a.ip()).ok(); for _ in 0..32 {
+            let Ok((len, a)) = u.recv_from(&mut b) else { break }; if len < 20 || !(a.ip().is_loopback() || Some(a.ip()) == here) { continue; }
             match u32::from_le_bytes(b[16..20].try_into().unwrap()) {
                 0x10_0000 => { _ = u.send_to(&packet(0x10_0000, &[0xE9, 3, 0, 0]), a); }
                 0x10_0001 if len >= 24 => { for s in b[24..len].iter().take(u32::from_le_bytes(b[20..24].try_into().unwrap()) as usize) { let mut x = info(*s); x.push(0); _ = u.send_to(&packet(0x10_0001, &x), a); } }
-                0x10_0002 => { who.insert(a, Instant::now()); } _ => {} }
-        }
-        if last.elapsed().as_millis() < 8 { continue; } last = Instant::now();
+                0x10_0002 => { met.store(true, Relaxed); who.insert((k, a), Instant::now()); } _ => {} }
+        } }
         let (on, st) = { let p = pad.lock().unwrap(); (p.on, p.stick) }; let ax = |v: f32| (128. + 127. * v).clamp(0., 255.) as u8;
         let mut x = info(0); x.push(1); x.extend(n.to_le_bytes()); x.extend([on[0], on[1], 0, 0, ax(st[0]), ax(st[1]), 128, 128]);
         for m in [0x80, 0x40, 0x20, 0x10] { x.push(if on[0] & m > 0 { 255 } else { 0 }); } for m in [0x80, 0x40, 0x20, 0x10, 8, 4, 2, 1] { x.push(if on[1] & m > 0 { 255 } else { 0 }); }
         x.extend([0; 12]); x.extend((SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64)).to_le_bytes()); x.extend([0; 24]); n = n.wrapping_add(1); let p = packet(0x10_0002, &x);
-        for (a, t) in &who { if t.elapsed().as_secs() < 8 { _ = u.send_to(&p, a); } }
+        for ((k, a), t) in &who { if t.elapsed().as_secs() < 8 { _ = l[*k].send_to(&p, a); } }
+        std::thread::sleep(Duration::from_millis(8));
     }
 }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct Racer { pub place: u8, pub progress: f32, pub lap: u16, pub at: [f32; 3], pub speed: f32 }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct State { pub race: bool, /** Seconds since the start signal, below zero in the countdown. */ pub time: f32, pub racers: Vec<Racer> }
-pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, was: HashMap<usize, ([f32; 3], f32)> }
+pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, was: HashMap<usize, ([f32; 3], f32)>, snapped: Option<Instant> }
 // only ever used from one thread at a time
 unsafe impl Send for Drive {}
 impl Drive {
     /// Starts Dolphin where nobody sees it. `user` is a folder of its own for settings and saves.
     pub fn start(dolphin: &Path, file: &Path, user: &Path) -> Res<Self> {
         let conf = user.join("Config"); std::fs::create_dir_all(&conf).map_err(|e| e.to_string())?;
-        let u = UdpSocket::bind(("127.0.0.1", 0)).map_err(|e| format!("The pretend controller couldn't start: {e}"))?; let port = u.local_addr().map_or(PORT, |a| a.port());
-        for (n, t) in [("DSUClient.ini", format!("[Server]\nEnabled = True\nEntries = pad:127.0.0.1:{port};\n")), ("Hotkeys.ini", "[Hotkeys]\nDevice = DSUClient/0/pad\nGeneral/Take Screenshot = `Share`\n".into()),
+        let u = UdpSocket::bind(("127.0.0.1", 0)).map_err(|e| format!("The pretend controller couldn't start: {e}"))?; let port = u.local_addr().map_err(|e| e.to_string())?.port(); let others: Vec<SocketAddr> = own_addresses().into_iter().map(|a| (a, port).into()).collect(); let places: String = others.iter().map(|a| format!("pad:{a};")).collect();
+        for (n, t) in [("DSUClient.ini", format!("[Server]\nEnabled = True\nEntries = pad:127.0.0.1:{port};{places}\n")), ("Hotkeys.ini", "[Hotkeys]\nDevice = DSUClient/0/pad\nGeneral/Take Screenshot = `Share`\n".into()),
             ("GCPadNew.ini", "[GCPad1]\nDevice = DSUClient/0/pad\nButtons/A = `Cross`\nButtons/B = `Circle`\nButtons/X = `Square`\nButtons/Y = `Triangle`\nButtons/Z = `R2`\nButtons/Start = `Options`\nMain Stick/Up = `Left Y+`\nMain Stick/Down = `Left Y-`\nMain Stick/Left = `Left X-`\nMain Stick/Right = `Left X+`\nTriggers/L = `L1`\nTriggers/R = `R1`\nD-Pad/Up = `Pad N`\nD-Pad/Down = `Pad S`\nD-Pad/Left = `Pad W`\nD-Pad/Right = `Pad E`\n".into()),
             ("Dolphin.ini", "[Analytics]\nPermissionAsked = True\nEnabled = False\n[AutoUpdate]\nUpdateTrack = \n[DSP]\nVolume = 0\n[Core]\nSIDevice0 = 6\nSIDevice1 = 0\nWiimoteSource0 = 0\n[Input]\nBackgroundInput = True\n[Interface]\nConfirmStop = False\nUsePanicHandlers = False\nHotkeysRequireFocus = False\n[General]\nHotkeysRequireFocus = False\n".into()),
             ("WiimoteNew.ini", "[Wiimote1]\nSource = 0\n[Wiimote2]\nSource = 0\n[Wiimote3]\nSource = 0\n[Wiimote4]\nSource = 0\n[BalanceBoard]\nSource = 0\n".into()), ("GFX.ini", "[Settings]\nInternalResolution = 2\n".into())] { let p = conf.join(n); if n != "GFX.ini" || !p.is_file() { std::fs::write(p, t).map_err(|e| e.to_string())?; } }
-        let (pad, stop) = (Arc::new(Mutex::new(Pad::default())), Arc::new(AtomicBool::new(false))); { let (p, s) = (pad.clone(), stop.clone()); std::thread::spawn(move || serve(u, p, s)); }
+        let (pad, stop) = (Arc::new(Mutex::new(Pad::default())), Arc::new(AtomicBool::new(false))); let met = Arc::new(AtomicBool::new(false)); { let (p, s, m) = (pad.clone(), stop.clone(), met.clone()); std::thread::spawn(move || serve(u, others, p, s, m)); }
         let w = |e: windows::core::Error| { format!("Dolphin couldn't start: {}", e.message()) }; let name = HSTRING::from(format!("mkwstudio{}", std::process::id()));
         unsafe {
             let desk = CreateDesktopW(&name, None, None, DESKTOP_CONTROL_FLAGS(0), 0x1FF, None).map_err(w)?;
@@ -60,20 +64,27 @@ impl Drive {
             CreateProcessW(PCWSTR::null(), Some(PWSTR(line.as_mut_ptr())), None, None, false, CREATE_SUSPENDED, None, PCWSTR::null(), &si, &mut pi).map_err(w)?;
             // it goes when the studio goes
             _ = AssignProcessToJobObject(job, pi.hProcess); ResumeThread(pi.hThread); _ = CloseHandle(pi.hThread);
-            Ok(Self { proc: pi.hProcess, job, desk, pad, stop, user: user.into(), m1: 0, m2: 0, started: Instant::now(), was: HashMap::new() })
+            Ok(Self { proc: pi.hProcess, job, desk, pad, stop, met, user: user.into(), m1: 0, m2: 0, started: Instant::now(), was: HashMap::new(), snapped: None })
         }
     }
     pub fn running(&self) -> bool { unsafe { WaitForSingleObject(self.proc, 0).0 == 258 } }
+    /// Whether the game listens to the pretend controller.
+    pub fn connected(&self) -> bool { self.met.load(Relaxed) }
     pub fn hold(&self, name: &str, on: bool) -> Res<()> { let (_, k, m) = BUTTONS.iter().find(|b| b.0.eq_ignore_ascii_case(name)).ok_or_else(|| format!("There's no button {name}. Use one of: {}", BUTTONS.map(|b| b.0).join(", ")))?; let mut p = self.pad.lock().unwrap(); if on { p.on[*k] |= m; } else { p.on[*k] &= !m; } Ok(()) }
     pub fn press(&self, name: &str, seconds: f32) -> Res<()> { self.hold(name, true)?; std::thread::sleep(Duration::from_secs_f32(seconds.clamp(0.05, 20.))); self.hold(name, false) }
     pub fn stick(&self, x: f32, y: f32) { self.pad.lock().unwrap().stick = [x.clamp(-1., 1.), y.clamp(-1., 1.)]; }
-    /// A picture of the game's screen, taken by Dolphin itself.
-    pub fn picture(&self) -> Res<image::RgbImage> {
-        fn all(d: &Path, o: &mut Vec<PathBuf>) { for e in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if p.is_dir() { all(&p, o); } else if p.extension().is_some_and(|x| x == "png") { o.push(p); } } }
-        let dir = self.user.join("ScreenShots"); let mut l = vec![]; all(&dir, &mut l); for p in &l { _ = std::fs::remove_file(p); } self.press("Picture", 0.15)?;
-        for _ in 0..50 { std::thread::sleep(Duration::from_millis(100)); let mut l = vec![]; all(&dir, &mut l); if let Some(p) = l.first() { std::thread::sleep(Duration::from_millis(150)); if let Ok(i) = image::open(p) { _ = std::fs::remove_file(p); return Ok(i.to_rgb8()); } } }
-        Err(if self.running() { "Dolphin gave no picture. It may still be starting; try again in a few seconds." } else { "Dolphin has stopped." }.into())
+    fn shots(&self) -> Vec<PathBuf> { fn all(d: &Path, o: &mut Vec<PathBuf>) { for e in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if p.is_dir() { all(&p, o); } else if p.extension().is_some_and(|x| x == "png") { o.push(p); } } } let mut l = vec![]; all(&self.user.join("ScreenShots"), &mut l); l }
+    /// Presses the button for a picture. It's ready a moment later, see `developed`.
+    pub fn snap(&mut self) { if self.snapped.is_some() { return; } for p in self.shots() { _ = std::fs::remove_file(p); } _ = self.hold("Picture", true); self.snapped = Some(Instant::now()); }
+    /// The picture asked for, once Dolphin has written all of it.
+    pub fn developed(&mut self) -> Option<Res<image::RgbImage>> {
+        let t = self.snapped?.elapsed().as_millis(); if t > 150 { _ = self.hold("Picture", false); } if t < 200 { return None; }
+        if let Some(p) = self.shots().first() && let Ok(i) = image::open(p) { _ = std::fs::remove_file(p); self.snapped = None; return Some(Ok(i.to_rgb8())); }
+        if t < 5000 { return None; } self.snapped = None;
+        Some(Err(if !self.running() { "Dolphin has stopped." } else if !self.connected() { "Dolphin doesn't reach the studio's pretend controller, so it can't be steered or photographed. A firewall or VPN may be in the way." } else { "Dolphin gave no picture. It may still be starting; try again in a few seconds." }.into()))
     }
+    /// A picture of the game's screen, taken by Dolphin itself.
+    pub fn picture(&mut self) -> Res<image::RgbImage> { self.snap(); loop { std::thread::sleep(Duration::from_millis(60)); if let Some(r) = self.developed() { return r; } } }
     fn raw(&self, at: u64, n: usize) -> Option<Vec<u8>> { let mut b = vec![0u8; n]; unsafe { ReadProcessMemory(self.proc, at as *const _, b.as_mut_ptr().cast(), n, None).ok()?; } Some(b) }
     fn find(&mut self) { unsafe { let mut at = 0u64; let mut m = MEMORY_BASIC_INFORMATION::default(); while VirtualQueryEx(self.proc, Some(at as *const _), &mut m, size_of_val(&m)) > 0 {
         let base = m.BaseAddress as u64; if m.State == MEM_COMMIT && m.Type == MEM_MAPPED { if m.RegionSize == 0x200_0000 && self.m1 == 0 && self.raw(base, 3).is_some_and(|b| b == b"RMC") { self.m1 = base; } else if m.RegionSize == 0x400_0000 && self.m2 == 0 { self.m2 = base; } } at = base + m.RegionSize as u64; if at == 0 { break; } } } }

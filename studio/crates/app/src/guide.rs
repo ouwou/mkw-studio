@@ -58,7 +58,10 @@ const ITEM_HELP: [&str; 19] = [
 const CATS: [&str; 11] = ["Start here", "Making tracks", "How racing works", "The game's files", "Parts of a track", "Courses", "Objects", "Road surfaces", "Items", "Vehicles", "Characters"];
 const ICONS: [&str; 11] = [ic::BOOK_OPEN, ic::PENCIL_SIMPLE, ic::FLAG_CHECKERED, ic::FILE, ic::MAP_PIN, ic::GLOBE, ic::CUBE, ic::ROAD_HORIZON, ic::GIFT, ic::MOTORCYCLE, ic::USER];
 
-struct Article { title: String, cat: usize, group: &'static str, low: String, body: String, object: Option<u16> }
+pub struct Article { pub title: String, cat: usize, group: &'static str, low: String, pub body: String, object: Option<u16> }
+impl Article { pub fn kind(&self) -> &'static str { CATS[self.cat] } pub fn has(&self, w: &str) -> bool { self.low.contains(w) } }
+/// Every page of the guide, in the order it's shown.
+pub fn articles() -> Vec<Article> { let mut all = written(); all.extend(made()); for a in &mut all { a.low = format!("{}\n{}\n{}", a.title, a.low, a.body.replace("[[", "").replace("]]", "").replace("**", "")).to_lowercase(); } all }
 #[derive(Default)]
 pub struct Guide {
     all: Vec<Article>, find: String, at: usize, past: Vec<usize>, looked: bool, top: bool,
@@ -84,7 +87,7 @@ pub fn bound(id: u16) -> Option<String> {
 }
 fn percent(n: u32) -> String { let p = n as f32 / STUDY.tracks as f32 * 100.; if p >= 1. { format!("{p:.0}%") } else if n > 0 { "less than 1%".into() } else { "none".into() } }
 
-fn written() -> Vec<Article> {
+pub fn written() -> Vec<Article> {
     let (mut out, mut cat) = (Vec::<Article>::new(), 0);
     let mut bounds = String::new();
     for b in BOUND { bounds += &format!("- [[{}]]: {}; {}\n", obj_title(b.0), b.1.iter().map(|s| format!("[[{}]]", SLOTS[*s as usize].0)).collect::<Vec<_>>().join(", "), b.2); }
@@ -229,10 +232,7 @@ impl App {
     pub fn guide_object(&mut self, id: u16) { self.guide(&obj_title(id)); }
     pub fn load_guide(&mut self) {
         if !self.guide.all.is_empty() { return; }
-        let mut all = written();
-        all.extend(made());
-        for a in &mut all { a.low = format!("{}\n{}\n{}", a.title, a.low, a.body.replace("[[", "").replace("]]", "").replace("**", "")).to_lowercase(); }
-        self.guide.all = all;
+        self.guide.all = articles();
     }
     pub fn guide_page(&mut self, ui: &mut Ui) {
         let q = p();

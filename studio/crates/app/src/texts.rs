@@ -14,13 +14,10 @@ pub struct Line { pub file: String, pub id: u32, pub text: String, pub low: Stri
 pub struct Texts { pub all: Vec<Line>, load: Option<Job<Result<Vec<Line>, String>>>, find: String, group: usize, pub sel: Option<usize>, was: (usize, String), hits: Vec<usize>, edit: Option<(usize, String)>, pub want: Option<(String, u32)> }
 const GROUPS: [(&str, &str, &str); 5] = [("All", "", ""), ("Names and common", "Common", "Characters, courses, vehicles and words used on every screen"), ("Menus", "Menu", "Everything the menus say"), ("Races", "Race", "What appears during a race"), ("Changed", "", "What you changed in this distribution")];
 
-impl App {
-    pub fn load_texts(&mut self, ctx: &egui::Context) {
-        if !self.texts.all.is_empty() || self.texts.load.is_some() { return; }
-        let ui = self.set.files().join("Scene/UI");
-        self.texts.load = Some(Job::start(ctx, "Reading the texts", move || {
+/// Every text of the menus and races.
+pub fn read(ui: &std::path::Path) -> Result<Vec<Line>, String> {
             let mut seen = BTreeMap::new();
-            for e in std::fs::read_dir(&ui).map_err(|e| format!("{}: {e}", ui.display()))?.flatten() {
+            for e in std::fs::read_dir(ui).map_err(|e| format!("{}: {e}", ui.display()))?.flatten() {
                 if !e.file_name().to_string_lossy().ends_with("_U.szs") { continue; }
                 let a = Archive::parse(&std::fs::read(e.path()).map_err(|e| e.to_string())?)?;
                 for x in &a.entries {
@@ -29,7 +26,13 @@ impl App {
                 }
             }
             Ok(seen.into_iter().map(|((file, id), text)| Line { low: plain(&text).to_lowercase(), file, id, text }).collect())
-        }));
+}
+
+impl App {
+    pub fn load_texts(&mut self, ctx: &egui::Context) {
+        if !self.texts.all.is_empty() || self.texts.load.is_some() { return; }
+        let ui = self.set.files().join("Scene/UI");
+        self.texts.load = Some(Job::start(ctx, "Reading the texts", move || read(&ui)));
     }
     pub fn poll_texts(&mut self, ctx: &egui::Context) { if let Some(r) = finished(&mut self.texts.load) { match r { Ok(l) => { self.texts.all = l; self.texts.was.0 = 99; } Err(e) => self.say(ctx, e) } } }
     pub fn text_page(&mut self, ui: &mut Ui) {

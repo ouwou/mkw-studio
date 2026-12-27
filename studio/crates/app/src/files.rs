@@ -31,7 +31,7 @@ pub struct Files {
 }
 impl Files { pub fn at(&self) -> Option<String> { self.open.as_ref().map(|o| o.at.clone()) } }
 /// What a file on the disc is, in words, and which group it belongs to.
-fn describe(at: &str) -> Option<(usize, String)> {
+pub fn describe(at: &str) -> Option<(usize, String)> {
     let (dir, file) = at.rsplit_once('/')?;
     if file.ends_with(".thp") { return Some((7, crate::film::name(at))); }
     let stem = file.strip_suffix(".szs")?;
@@ -75,15 +75,7 @@ fn recolour(i: &mut Image, [hue, sat, light]: [f32; 3]) {
 }
 impl App {
     /// The changed copy in the distribution, else a mod's, else the game's own.
-    pub fn file_source(&self, at: &str) -> (PathBuf, bool) {
-        if let Some((_, d)) = &self.cups.open {
-            let own = d.own.join(at);
-            if !d.own.as_os_str().is_empty() && own.is_file() { return (own, true); }
-            let disc = BTreeMap::from([(at.to_lowercase(), at.to_owned())]);
-            if let Some(x) = d.mods.iter().rev().filter(|m| !m.off).find_map(|m| dist::mod_files(&m.folder, &disc).pop()) { return (x.1, false); }
-        }
-        (self.set.files().join(at), false)
-    }
+    pub fn file_source(&self, at: &str) -> (PathBuf, bool) { source(&self.set, self.cups.open.as_ref().map(|o| &o.1), at) }
     pub fn files_kind(&mut self, k: usize) { self.files.kind = k; }
     pub fn open_file(&mut self, at: &str) {
         let (from, own) = self.file_source(at);
@@ -269,7 +261,7 @@ impl App {
     fn parts_side(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let Some(o) = &mut self.files.open else { return };
         let at = o.at.clone();
-        let (mut whole, mut reset, mut frame, mut swap, mut pick, mut alone) = (false, false, false, None, None, None);
+        let (mut whole, mut reset, mut frame, mut swap, mut pick, mut alone, mut out) = (false, false, false, None, None, None, None);
         title(ui, &describe(&at).map_or(at.clone(), |x| x.1));
         note(ui, match &self.cups.open { Some((_, d)) => if o.own { format!("Changed in {}", d.name) } else { format!("Changes go into {}", d.name) }, None => "Your first change makes a distribution".into() });
         ui.horizontal(|ui| {
@@ -319,6 +311,7 @@ impl App {
                 if let Some(b) = bad { ui.colored_label(p().bad, format!("{path}: {b}")); }
                 if !model && pics.is_empty() { continue; }
                 if model && path.ends_with(".brres") && !pics.is_empty() && ui.small_button(format!("{}  Replace {}", ic::SWAP, path)).on_hover_text("With another .brres that has the same models").clicked() { swap = Some(path.clone()); }
+                if model && path.ends_with(".brres") && ui.small_button(format!("{}  Save as .glb", ic::EXPORT)).on_hover_text("For Blender and other 3D programs").clicked() { out = Some(path.clone()); }
                 if !model { continue; }
                 ui.horizontal_wrapped(|ui| for (name, w, h) in &pics {
                     let (r, resp) = ui.allocate_exact_size(vec2(64., 64.), Sense::click());
@@ -331,6 +324,10 @@ impl App {
         if let Some(x) = pick { self.files.pick = Some(x); self.files.shift = [0.; 3]; }
         if let Some(i) = alone && let Some(o) = &mut self.files.open { o.parts.iter_mut().enumerate().for_each(|(k, x)| x.hidden = k != i); frame = true; }
         if frame { let (y, z, s) = (self.files.yaw, self.files.pitch, self.files.spin); self.frame_file(); (self.files.yaw, self.files.pitch, self.files.spin) = (y, z, s); }
+        if let Some(path) = out && let Some(p) = rfd::FileDialog::new().add_filter("glTF", &["glb"]).set_file_name(path.rsplit('/').next().unwrap_or(&path).replace(".brres", ".glb")).save_file() {
+            let r = std::fs::read(self.file_source(&at).0).map_err(|e| e.to_string()).and_then(|b| Archive::parse(&b)).and_then(|a| crate::reshape::to_glb(a.get(&path).ok_or("It isn't there any more")?)).and_then(|b| crate::vfs::write_safely(&p, &b));
+            self.say(ctx, r.map_or_else(|e| e, |()| format!("Saved {}", p.display())));
+        }
         if let Some(path) = swap && let Some(p) = rfd::FileDialog::new().add_filter("Models", &["brres"]).pick_file() {
             match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| Brres::parse(&b).map(|_| b)) { Ok(b) => self.change_part(ctx, &path, b), Err(e) => self.say(ctx, e) }
         }
@@ -342,7 +339,17 @@ impl App {
         if self.files.open.is_none() { self.page = Page::Files; }
     }
 }
-fn read_pic(a: &Archive, path: &str, name: &str) -> Option<Image> {
+/// Where a game file comes from: the distribution's own copy, one of its mods, or the game. True if it's the distribution's own.
+pub fn source(set: &crate::settings::Settings, d: Option<&dist::Dist>, at: &str) -> (PathBuf, bool) {
+    if let Some(d) = d {
+        let own = d.own.join(at);
+        if !d.own.as_os_str().is_empty() && own.is_file() { return (own, true); }
+        let disc = BTreeMap::from([(at.to_lowercase(), at.to_owned())]);
+        if let Some(x) = d.mods.iter().rev().filter(|m| !m.off).find_map(|m| dist::mod_files(&m.folder, &disc).pop()) { return (x.1, false); }
+    }
+    (set.files().join(at), false)
+}
+pub fn read_pic(a: &Archive, path: &str, name: &str) -> Option<Image> {
     let d = a.get(path)?;
     if d.starts_with(b"bres") { let b = Brres::parse(d).ok()?; let t = b.textures().into_iter().find(|t| t.name == name)?; b.image(&t, "").ok() } else { tpl::get(d, name.parse().ok()?).ok() }
 }
