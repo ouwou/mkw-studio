@@ -546,7 +546,7 @@ impl App {
         for (k, name, tip) in [(0, "Game folder", "Your extracted copy of the game. Only read, never changed"), (1, "Library folder", "Where imported tracks, tags and previews are kept")] {
             let now = if k == 0 { &self.set.game } else { &self.set.library }.display().to_string();
             row(ui, name, |ui| { if ui.button("Change").on_hover_text(tip).clicked() && let Some(d) = rfd::FileDialog::new().pick_folder() {
-                if k == 0 { self.set.game = d; } else { self.set.library = d; }
+                if k == 0 { match crate::setup::check(&d) { Ok((p, why)) => { self.set.game = p; if let Some(w) = why { self.say(&ui.ctx().clone(), w); } } Err(e) => self.say(&ui.ctx().clone(), e) } } else { self.set.library = d; }
                 self.lib.refresh(&ui.ctx().clone(), &self.set.library.clone(), &self.set.sources);
             } });
             note(ui, now);
@@ -556,6 +556,7 @@ impl App {
             if ui.button("Find the newest").on_hover_text("Looks through Downloads, Desktop, Documents and Program Files").clicked() && let Some(f) = crate::play::find_dolphin() { self.set.dolphin = f; }
         });
         note(ui, if self.set.dolphin.as_os_str().is_empty() { "Found by itself the first time you press Play".into() } else { self.set.dolphin.display().to_string() });
+        if ui.button("Set up again").on_hover_text("The first page: Dolphin, the disc, and where things are kept").clicked() { self.settings_open = false; self.first.open = true; }
         ui.separator();
         let mut light = self.set.light;
         switch(ui, "Light colours", &mut light);

@@ -1211,33 +1211,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "mkw-engine"
-version = "0.1.0"
-dependencies = [
- "mkw-formats",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mkw-formats"
 version = "0.1.0"
 dependencies = [
  "bzip2",
  "lzma-rust2",
- "rayon",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mkw-library"
-version = "0.1.0"
-dependencies = [
- "image",
- "mkw-engine",
- "mkw-formats",
- "mkw-models",
  "rayon",
  "serde",
  "serde_json",

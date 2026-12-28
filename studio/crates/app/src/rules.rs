@@ -73,8 +73,8 @@ pub fn apply(a: &mut Archive, rules: &BTreeMap<String, f32>) -> Result<(), Strin
 pub struct Rules { pub base: Option<Result<Base, String>>, tab: usize, vehicle: usize, person: usize, who: usize }
 /// Race odds: for the player in Grand Prix, VS and online, then for the computer's drivers.
 pub const WHO: [(&str, &[usize]); 2] = [("Players", &[0, 2, 4]), ("Computer drivers", &[1, 3])];
-type Odds = fn(usize, usize) -> f32;
-const MODES: [(&str, &str, Odds); 8] = [
+pub type Odds = fn(usize, usize) -> f32;
+pub const MODES: [(&str, &str, Odds); 8] = [
     ("Only shells", "Greens and reds in front, blue shells behind", |i, p| match i { 0 | 16 => 40., 1 | 17 => 40., 7 => if p > 5 { 10. } else { 0. }, _ => 0. }),
     ("Mushroom rush", "Nothing but speed", |i, p| match i { 4 => 60., 5 => 40., 10 => p as f32 * 6., _ => 0. }),
     ("Bananas", "A slippery race", |i, _| match i { 2 => 50., 18 => 50., 3 => 15., _ => 0. }),
@@ -82,7 +82,14 @@ const MODES: [(&str, &str, Odds); 8] = [
     ("Chaos", "Any item in any place", |_, _| 10.),
     ("Strong items", "Stars, bullets and lightning for all", |i, _| match i { 8 => 10., 9 | 10 | 11 | 15 => 40., _ => 0. }),
     ("No blue shells", "Everything else as usual", |_, _| -1.), ("No lightning or thunder clouds", "Everything else as usual", |_, _| -2.)];
-
+/// Sets the item odds of everyone to one of the ready-made ones.
+pub fn ready_made(rules: &mut std::collections::BTreeMap<String, f32>, slots: &[Vec<Vec<u8>>], f: Odds) {
+    rules.retain(|k, _| !k.starts_with("i/"));
+    for t in WHO.iter().flat_map(|w| w.1) { for (i, row) in slots[*t].iter().enumerate() { for (x, was) in row.iter().enumerate() {
+        let v = match f(i, x) { v if v >= 0. => v, v => if v == -1. && i == 7 || v == -2. && matches!(i, 8 | 14) { 0. } else { *was as f32 } };
+        if v != *was as f32 { rules.insert(format!("i/{t}/{i}/{x}"), v); }
+    } } }
+}
 impl App {
     pub fn load_rules(&mut self) {
         if self.rules.base.is_some() { return; }
@@ -112,11 +119,7 @@ impl App {
                 head(ui, "Ready-made");
                 for (n, tip, f) in MODES {
                     if wide(ui, n).on_hover_text(tip).clicked() {
-                        d.rules.retain(|k, _| !k.starts_with("i/"));
-                        for t in WHO.iter().flat_map(|w| w.1) { for (i, row) in b.slots[*t].iter().enumerate() { for (x, was) in row.iter().enumerate() {
-                            let v = match f(i, x) { v if v >= 0. => v, v => if v == -1. && i == 7 || v == -2. && matches!(i, 8 | 14) { 0. } else { *was as f32 } };
-                            if v != *was as f32 { d.rules.insert(format!("i/{t}/{i}/{x}"), v); }
-                        } } }
+                        ready_made(&mut d.rules, &b.slots, f);
                     }
                 }
                 ui.add_space(8.);

@@ -20,7 +20,12 @@ pub type Res<T> = Result<T, String>;
 pub struct Desk {
     pub set: Settings, pub c: Option<Course>, pub gpu: Option<Renderer>, pub parts: Option<HashMap<String, PathBuf>>, pub dist: Option<(PathBuf, Dist)>,
     pub menu: Option<Menu>, pub menu_undo: Vec<game::Change>, pub drive: Option<Drive>, pub built: Option<(PathBuf, Dist)>, pub playing: Option<Course>, token: Option<Value>,
+    /// Files of the distribution as they were before the present call changed them.
+    pub kept: Files, pub dist_undo: Vec<Before>, pub dist_redo: Vec<Before>,
 }
+pub type Files = Vec<(PathBuf, Option<Vec<u8>>)>;
+/// A distribution before a change.
+pub struct Before { pub what: String, pub at: PathBuf, pub dist: Dist, pub files: Files }
 /// An answer: facts, and pictures to look at.
 #[derive(Default)]
 pub struct Out { pub say: Value, pub pics: Vec<image::RgbImage> }
@@ -81,7 +86,7 @@ fn schema(t: &Tool) -> Value {
         if k.ends_with('!') { need.push(*n); }
         let mut v = match k.trim_end_matches('!') {
             "vec" => json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}), "vecs" => json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}),
-            "texts" => json!({"type": "array", "items": {"type": "string"}}), "numbers" => json!({"type": "array", "items": {"type": "integer"}}), "objects" => json!({"type": "array", "items": {"type": "object"}}), "any" => json!({}),
+            "texts" => json!({"type": "array", "items": {"type": "string"}}), "numbers_" => json!({"type": "array", "items": {"type": "number"}}), "numbers" => json!({"type": "array", "items": {"type": "integer"}}), "objects" => json!({"type": "array", "items": {"type": "object"}}), "any" => json!({}),
             k if k.contains('|') => json!({"type": "string", "enum": k.split('|').collect::<Vec<_>>()}), k => json!({"type": k}),
         };
         v["description"] = (*h).into(); p.insert((*n).into(), v);
@@ -92,7 +97,7 @@ const HOW: &str = "Mario Kart Wii Studio: make tracks from nothing, change every
 Start with `status`. If the game's folder isn't set, use `setup`.
 A track from nothing: `track_new` with a plan (points of the road) or a 3D model; look at it with `track_look`; change it with `shape_*`, `object_*`, `data_*`, `look_*`; ask `track_check` what is wrong; `track_save`; then `play_start` and `play_test` drive it in the real game and say where karts fall, get stuck or finish.
 Changes to the game itself (menus, texts, songs, sounds, rules, characters, videos) go into a distribution: `dist_open` one first. The game's own files are never touched. `dist_build` makes it playable.
-Units: 100 are about one metre, a road is 1,500 to 3,000 wide, a lap 120,000 to 250,000 long. Y is up. Turns are degrees. A turn of [0, 0, 0] looks along +Z, [0, 90, 0] along +X. Every change can be taken back with `track_undo`.
+Units: 100 are about one metre, a road is 1,500 to 3,000 wide, a lap 120,000 to 250,000 long. Y is up. Turns are degrees. A turn of [0, 0, 0] looks along +Z, [0, 90, 0] along +X. Every change can be taken back: `track_undo` for the track, `dist_undo` for the distribution.
 `guide` explains everything in plain words: how laps are counted, what each object and surface does, why tracks break.
 Look at the pictures you get before you call something finished.";
 
@@ -100,7 +105,7 @@ impl Desk {
     fn new() -> Self {
         let set = Settings::load(); mkw_formats::archive::set_originals(set.original_folders()); set_common(&set.files());
         let dist = set.dist.as_ref().and_then(|p| Some((p.clone(), Dist::load(p).ok()?)));
-        Self { set, c: None, gpu: None, parts: None, dist, menu: None, menu_undo: vec![], drive: None, built: None, playing: None, token: None }
+        Self { set, c: None, gpu: None, parts: None, dist, menu: None, menu_undo: vec![], drive: None, built: None, playing: None, token: None, kept: vec![], dist_undo: vec![], dist_redo: vec![] }
     }
     pub fn course(&mut self) -> Res<&mut Course> { self.c.as_mut().ok_or_else(|| "No track is open. Use track_open or track_new first.".into()) }
     pub fn gpu(&mut self) -> Res<&mut Renderer> { if self.gpu.is_none() { self.gpu = Some(Renderer::headless()?); } Ok(self.gpu.as_mut().unwrap()) }
@@ -126,7 +131,15 @@ fn call(d: &mut Desk, p: &Value) -> Result<Value, (i32, String)> {
     let none = json!({}); let args = p.get("arguments").filter(|a| a.is_object()).unwrap_or(&none); d.token = p["_meta"].get("progressToken").cloned();
     let wrong = args.as_object().unwrap().keys().find(|k| !t.args.iter().any(|a| a.0 == *k)).map(|k| format!("{name} has no \"{k}\". It takes: {}.", t.args.iter().map(|a| a.0).collect::<Vec<_>>().join(", ")))
         .or_else(|| t.args.iter().find(|a| a.1.ends_with('!') && args.get(a.0).is_none_or(Value::is_null)).map(|a| format!("{name} needs \"{}\": {}", a.0, a.2)));
+    d.kept.clear(); let before = d.dist.as_ref().filter(|_| !t.reads && !["dist_undo", "dist_open"].contains(&name)).map(|x| (x.0.clone(), Dist::load(&x.0).unwrap_or_else(|_| x.1.clone())));
     let r = match wrong { Some(w) => Err(w), None => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (t.run)(d, A(args)))).unwrap_or_else(|e| { d.gpu = None; let e = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned())).unwrap_or_default(); Err(format!("That went wrong inside the studio, which is a fault of the studio and not yours: {e}")) }) };
+    let files = std::mem::take(&mut d.kept);
+    if let Some((at, dist)) = before && d.dist.as_ref().is_some_and(|x| x.0 == at && (x.1 != dist || !files.is_empty())) {
+        d.dist_redo.clear(); d.dist_undo.push(Before { what: name.into(), at, dist, files });
+        // menus are large, so old steps go before the memory does
+        let size = |b: &Before| b.files.iter().filter_map(|f| f.1.as_ref().map(Vec::len)).sum::<usize>();
+        while d.dist_undo.len() > 1 && (d.dist_undo.len() > 60 || d.dist_undo.iter().map(size).sum::<usize>() > 400 << 20) { d.dist_undo.remove(0); }
+    }
     Ok(match r { Ok(o) => answer(o), Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}) })
 }
 fn handle(d: &mut Desk, m: &Value) -> Result<Value, (i32, String)> {

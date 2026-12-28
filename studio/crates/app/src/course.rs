@@ -44,7 +44,7 @@ pub fn load_model(a: &Archive, n: &str) -> Result<Arc<Model>, String> {
 impl Course {
     pub fn open(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
-        Self::from_file(&path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), path, Archive::parse(&raw)?)
+        Self::from_file(&crate::library::label(path), path, Archive::parse(&raw)?)
     }
     pub fn from_file(name: &str, path: &Path, files: Archive) -> Result<Self, String> {
         let kmp = Kmp::parse(files.get("course.kmp").ok_or("This archive has no course.kmp, so it isn't a track.")?)?;

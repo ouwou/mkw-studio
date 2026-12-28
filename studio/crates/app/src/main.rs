@@ -26,6 +26,7 @@ mod particles;
 mod play;
 mod rules;
 mod settings;
+mod setup;
 mod songs;
 mod texts;
 mod theme;
@@ -118,6 +119,9 @@ pub struct App {
     pub time: f32,
     pub tour: Option<tour::Tour>,
     pub game: play::Game,
+    pub first: setup::First,
+    /// The first page was gone through, or wasn't needed.
+    pub ready: bool,
     pub cups: cups::Cups,
     pub sounds: songs::Sounds,
     pub files: files::Files,
@@ -144,7 +148,7 @@ impl App {
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
             maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
             brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
-            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), play_at: None, set,
+            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), first: Default::default(), ready: false, cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), play_at: None, set,
         };
         s.start_up(&cc.egui_ctx);
         s
@@ -152,13 +156,14 @@ impl App {
     pub fn start_up(&mut self, ctx: &egui::Context) {
         self.lib.refresh(ctx, &self.set.library.clone(), &self.set.sources);
         if !self.set.game_ok() { return; }
+        self.ready = true;
         // some packs store tracks as changes to the game's own files
         mkw_formats::archive::set_originals(self.set.original_folders());
         let g = self.set.files();
         course::set_common(&g);
         self.parts_job = Some(Job::start(ctx, "Reading the game's objects", move || Ok(course::scan_parts(&g))));
         let arg = std::env::args_os().nth(1).map(PathBuf::from);
-        let first = arg.or_else(|| self.set.recent.iter().find(|p| p.is_file()).cloned()).or_else(|| self.lib.all.iter().find(|t| t.name.starts_with("Aquadrom Stage")).map(|t| t.path.clone()));
+        let first = arg.or_else(|| self.set.recent.iter().find(|p| p.is_file()).cloned()).or_else(|| Some(self.set.files().join("Race/Course/beginner_course.szs")).filter(|p| p.is_file()));
         if let Some(p) = first { self.open(ctx, &p); }
     }
     pub fn say(&mut self, ctx: &egui::Context, s: impl Into<String>) {
@@ -180,6 +185,8 @@ impl App {
     /// Notices when an assistant (or anything else) saves the open track or distribution.
     fn look_outside(&mut self, ctx: &egui::Context) {
         ctx.request_repaint_after(std::time::Duration::from_secs(2)); let now = ctx.input(|i| i.time); if now < self.outside.0 { return; } self.outside.0 = now + 2.;
+        self.first_save(ctx);
+        self.lib.look_outside(&self.set.library);
         if self.dist_from_outside() { self.dists_changed(); self.say(ctx, "The distribution was changed from outside"); }
         let Some(c) = &self.course else { return }; let at = c.path.metadata().and_then(|m| m.modified()).ok(); let last = std::mem::replace(&mut self.outside.1, Some((c.path.clone(), at)));
         let Some((p, was)) = last else { return }; if p != c.path || was == at || at.is_none() { return; }
@@ -447,7 +454,12 @@ impl eframe::App for App {
         if let Some(r) = jobs::finished(&mut self.open_job) { match r { Ok(c) => self.opened(&ctx, c), Err(e) => self.say(&ctx, e) } }
         if let Some(Ok(m)) = jobs::finished(&mut self.parts_job) { self.parts = m; }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
-        if let [one] = &dropped[..] { if one.extension().is_some_and(|e| ["glb", "gltf", "obj", "blend", "fbx", "dae"].contains(&e.to_string_lossy().to_lowercase().as_str())) { self.bring_model(&ctx, one.clone()); } else { self.open(&ctx, one); } } else if !dropped.is_empty() { self.import(&ctx, &dropped); }
+        if self.first_use() || !self.ready { if let Some(f) = dropped.first() { self.first_drop(&ctx, f); } } else if let [one] = &dropped[..] { if one.extension().is_some_and(|e| ["glb", "gltf", "obj", "blend", "fbx", "dae"].contains(&e.to_string_lossy().to_lowercase().as_str())) { self.bring_model(&ctx, one.clone()); } else { self.open(&ctx, one); } } else if !dropped.is_empty() { self.import(&ctx, &dropped); }
+        if self.first_use() || !self.ready {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| self.first_page(ui));
+            if let Some(mut t) = self.tour.take() { t.first(self, &ctx); self.tour = Some(t); }
+            return self.overlays(&ctx);
+        }
         self.mouse = ctx.pointer_hover_pos();
         self.keys(&ctx);
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
@@ -476,11 +488,17 @@ impl eframe::App for App {
 }
 fn main() -> eframe::Result {
     // what went wrong is written down, so that it can be found and fixed
-    std::panic::set_hook(Box::new(|i| { eprintln!("{i}"); let to = std::env::var_os("MKW_STUDIO_TOUR").map(|d| PathBuf::from(d).join("crash.txt")).unwrap_or_else(settings::crash_file); _ = std::fs::write(to, format!("{i}\n\n{}", std::backtrace::Backtrace::force_capture())); }));
+    std::panic::set_hook(Box::new(|i| { eprintln!("{i}"); let to = std::env::var_os("MKW_STUDIO_TOUR").map(|d| PathBuf::from(d).join("crash.txt")).unwrap_or_else(settings::crash_file); _ = std::fs::write(&to, format!("{i}\n\n{}", std::backtrace::Backtrace::force_capture()));
+        // a window that just vanishes tells nobody anything
+        if std::thread::current().name() == Some("main") && std::env::args_os().len() < 3 && std::env::var_os("MKW_STUDIO_TOUR").is_none() { sorry(&format!("Something went wrong and the studio has to close.\n\n{i}\n\nThis is written down in {}", to.display())); }
+    }));
     if mcp::from_command_line(&std::env::args_os().skip(1).map(PathBuf::from).collect::<Vec<_>>()) || dist::from_command_line() { return Ok(()); }
     let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title("Mario Kart Wii Studio").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("the icon")).with_inner_size([1680., 980.]).with_min_inner_size([1100., 680.]).with_drag_and_drop(true), renderer: eframe::Renderer::Wgpu, ..Default::default() };
-    eframe::run_native("mkw-studio", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    let r = eframe::run_native("mkw-studio", options, Box::new(|cc| Ok(Box::new(App::new(cc)))));
+    if let Err(e) = &r { sorry(&format!("The window couldn't be opened. The studio needs a graphics card with DirectX 12 or Vulkan, and an up-to-date driver for it.\n\n{e}")); }
+    r
 }
+fn sorry(s: &str) { rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Mario Kart Wii Studio").set_description(s).show(); }
 
 /// A model's name in words.
 pub fn view_name(n: &str) -> String { match n { "driver_model" | "model" | "body" => "Body".into(), "shadow" => "Shadow".into(), _ => { let s = n.replace('_', " "); let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) } } }

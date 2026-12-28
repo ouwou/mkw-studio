@@ -5,14 +5,13 @@ exclude = ["mockup", "engine"]
 
 [workspace.package]
 edition = "2024"
+rust-version = "1.95"
 version = "0.1.0"
 
 [workspace.dependencies]
 mkw-formats = { path = "crates/formats" }
 mkw-models = { path = "crates/models" }
 mkw-audio = { path = "crates/audio" }
-mkw-library = { path = "crates/library" }
-mkw-engine = { path = "crates/engine-host" }
 glam = { version = "0.30", features = ["bytemuck", "serde"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

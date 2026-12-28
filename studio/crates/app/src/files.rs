@@ -61,7 +61,7 @@ fn models(a: &Archive, b: &Brres, path: &str) -> Vec<Result<Model, String>> {
     b.list("3DModels(NW4R)").map(|f| Model::load(b, Some(&f.name), &|n| shared.get(n).cloned())).collect()
 }
 /// Turns the colours and makes them stronger or lighter.
-fn recolour(i: &mut Image, [hue, sat, light]: [f32; 3]) {
+pub fn recolour(i: &mut Image, [hue, sat, light]: [f32; 3]) {
     let (s, c) = (hue * std::f32::consts::TAU).sin_cos();
     for p in i.rgba.chunks_exact_mut(4) {
         let v = vec3(p[0] as f32, p[1] as f32, p[2] as f32);

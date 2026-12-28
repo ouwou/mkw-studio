@@ -146,7 +146,7 @@ fn number(e: &Effect, b: &Bit, kind: u8, target: u8, base: Vec3) -> Vec3 {
 }
 
 /// Turns the colours of these sources by an angle.
-fn recolour(fx: &mut Effects, turn: f32, which: &[usize]) {
+pub fn recolour(fx: &mut Effects, turn: f32, which: &[usize]) {
     let one = |c: [u8; 3]| { let mut h = egui::epaint::Hsva::from_srgb(c); h.h = (h.h + turn / 360.).rem_euclid(1.); h.to_srgb() };
     for (_, e) in fx.list.iter_mut().enumerate().filter(|(i, _)| which.contains(i)) {
         for k in [0, 4, 8, 12] { let c = one([e.look[k], e.look[k + 1], e.look[k + 2]]); e.look[k..k + 3].copy_from_slice(&c); }
@@ -623,11 +623,18 @@ fn swapped(mut b: Vec<u8>, name: &str, replace: bool) -> Result<Option<Vec<u8>>,
             return Ok(None);
         }
         let Some(p) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "bmp", "tga", "webp"]).pick_file() else { return Ok(None) };
-        let i = image::open(&p).map_err(|e| e.to_string())?.resize_exact(q.w as u32, q.h as u32, image::imageops::FilterType::Lanczos3).to_rgba8();
-        let e = tex::encode(q.format, &tex::Image { w: q.w as u32, h: q.h as u32, rgba: i.into_raw() })?;
-        let n = e.len().min(q.data.len());
-        b[q.data.start..q.data.start + n].copy_from_slice(&e[..n]);
+        let i = image::open(&p).map_err(|e| e.to_string())?.to_rgba8();
+        put_picture(&mut b, &q, &tex::Image { w: i.width(), h: i.height(), rgba: i.into_raw() })?;
         Ok(Some(b))
+}
+/// Puts a picture of any size in place of one in a picture file.
+pub fn put_picture(b: &mut [u8], q: &Picture, i: &tex::Image) -> Result<(), String> {
+    let i = image::RgbaImage::from_raw(i.w, i.h, i.rgba.clone()).ok_or("That picture is cut short.")?;
+    let i = image::imageops::resize(&i, q.w as u32, q.h as u32, image::imageops::FilterType::Lanczos3);
+    let e = tex::encode(q.format, &tex::Image { w: q.w as u32, h: q.h as u32, rgba: i.into_raw() })?;
+    let n = e.len().min(q.data.len());
+    b[q.data.start..q.data.start + n].copy_from_slice(&e[..n]);
+    Ok(())
 }
 #[cfg(test)]
 mod tests {

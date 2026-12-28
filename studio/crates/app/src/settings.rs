@@ -70,10 +70,10 @@ impl Settings {
             }
         }
         if s.library.as_os_str().is_empty() {
-            s.library = s.game.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| place().with_file_name("Library"), |p| p.join("library"));
+            s.library = s.game.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| crate::setup::home().join("Library"), |p| p.join("library"));
         }
         if s.output.as_os_str().is_empty() {
-            s.output = s.library.with_file_name("build");
+            s.output = s.library.with_file_name(if s.library.file_name().is_some_and(|n| n == "Library") { "Built" } else { "build" });
         }
         s
     }

@@ -9,6 +9,16 @@ Everything about Mario Kart Wii and this studio, in plain words. Search at the l
 - [[Words you'll meet]]: a short dictionary
 Every course, object, road surface, item, vehicle and character has its own page. Object pages also tell how often other makers use an object, counted in @TRACKS@ different custom tracks, and which of the game's own courses have it.
 
+## Setting up Dolphin and the game | first start install rom iso wbfs disc unpack european pal keyboard controller
+The studio needs two things, once: **Dolphin**, the program that plays Wii games on a PC, and **your own copy of Mario Kart Wii**. The first page finds both if they are in the usual places. **Settings**, then **Set up again**, brings that page back.
+- **Dolphin** is free. Use a current version: old ones can't unpack discs or start races directly.
+- **The game** may be a disc image (.wbfs, .iso, .rvz and the like). The studio lets Dolphin unpack it once, which takes 2.6 GB. A folder that's already unpacked works too: it's the one with **files** and **sys** in it.
+- **The American version** (RMCE01) is needed for racing and for distributions, because the code of the other versions is laid out differently. With another one you can still make and change tracks.
+### The first race
+Without a save file the game goes to its menu instead of the race. So the first time, press A when it asks to make one. After that the race starts again by itself.
+### Controls
+Dolphin decides how you drive. A new Dolphin uses the keyboard: X is the A button, Z is B, the arrow keys steer. Its **Controllers** button changes that, or sets up a gamepad.
+
 ## What "Stands in for" means | slot property stands in for course replace special
 Mario Kart Wii only knows its own 32 courses. A custom track has to pretend to be one of them. **Stands in for** is the course it pretends to be. Modders call this the track's **slot**.
 It does not change how the track looks, its road, its laps or its shape. It changes these things:

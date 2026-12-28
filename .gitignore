@@ -7,7 +7,10 @@
 /work/
 # downloaded tools
 /tools/*
-!/tools/testdrive/
+# notes and scripts tied to one computer
+/tools/testdrive/
+/studio/ARCHITECTURE.md
+/studio/PLAN.md
 # built or temporary
 target/
 /engine/out/

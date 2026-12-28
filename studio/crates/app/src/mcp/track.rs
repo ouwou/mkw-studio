@@ -14,9 +14,10 @@ use crate::{course::{Course, Pick, obj_name, turn}, library, maker::{self, Order
 
 pub const TOOLS: &[Tool] = &[
     Tool { name: "status", about: "What is set up, which track, distribution and game are open, and what else there is to work with. Call this first.", args: &[], reads: true, run: status },
-    Tool { name: "setup", about: "Sets the folders the studio works with, and keeps them. Give only what should change.", args: &[("game", "string", "Folder of the extracted game (American version, RMCE01): the one that holds \"files\" and \"sys\". Dolphin makes it with a right-click on the disc: Properties, Filesystem, Extract Entire Disc"), ("dolphin", "string", "Full path of Dolphin.exe. Without it the studio looks for it"), ("library", "string", "Folder for tracks, music and distributions"), ("output", "string", "Folder where finished distributions go"), ("sources", "texts", "More folders with tracks and packs to look in")], reads: false, run: setup },
+    Tool { name: "setup", about: "Sets the folders the studio works with, and keeps them. Give only what should change.", args: &[("disc", "string", "A disc image of the American version (RMCE01; .wbfs, .iso, .rvz and the like). It's unpacked with Dolphin's own tool, which takes 2.6 GB"), ("unpack_to", "string", "For disc: a new folder for the game, if not the usual one"), ("game", "string", "Or the folder of a game that's already unpacked: the one that holds \"files\" and \"sys\""), ("dolphin", "string", "Full path of Dolphin.exe. Without it the studio looks for it"), ("library", "string", "Folder for tracks, music and distributions"), ("output", "string", "Folder where finished distributions go"), ("sources", "texts", "More folders with tracks and packs to look in"), ("window", "object", "The studio's window, seen when it's opened next: {light: true, ui_scale: 1, volume: 0 to 1, look_speed: 1, invert_look: false}")], reads: false, run: setup },
     Tool { name: "guide", about: "The studio's knowledge base in plain words: how races, laps, objects, surfaces, items, vehicles, menus and distributions work, and why things break. Search it before guessing.", args: &[("find", "string", "Words to search for"), ("page", "string", "Title of the page to read")], reads: true, run: guide },
-    Tool { name: "library_find", about: "Finds tracks in the library, in every pack folder and among the game's own courses.", args: &[("find", "string", "Words in the name, author or folder"), ("from", "integer", "Where to go on in a long list"), ("count", "integer", "How many, 40 if left out")], reads: true, run: find },
+    Tool { name: "library_find", about: "Finds tracks in the library, in every pack folder and among the game's own courses.", args: &[("find", "string", "Words in the name, author or folder"), ("tag", "string", "Only tracks with this tag"), ("from", "integer", "Where to go on in a long list"), ("count", "integer", "How many, 40 if left out")], reads: true, run: find },
+    Tool { name: "library_tag", about: "Puts your own tags on tracks, to find them again by library_find. Without tracks: every tag and how often it is used.", args: &[("tracks", "texts", "Names or paths"), ("add", "texts", "Tags to add"), ("remove", "texts", "Tags to take off")], reads: false, run: tag },
     Tool { name: "library_import", about: "Copies finished tracks (.szs, .wu8 and the like) into the library, after checking that they can be read.", args: &[("files", "texts!", "Full paths")], reads: false, run: import },
     Tool { name: "model_about", about: "Looks at a 3D model file (.glb, .gltf, .obj, or the game's .brres/.szs): its size, materials, the surface the studio would guess for each, and named points. Use it before track_new, shape_add or object_model.", args: &[("model", "string!", "Full path"), ("scale", "number", "Game units for each unit of the model. 100 for a model in metres")], reads: true, run: model_about },
     Tool { name: "track_new", about: "Makes a complete, drivable track from nothing, saves it in the library and opens it. Either from a plan, a closed ring of points the road goes through (the studio builds road, land, scenery, sky, checkpoints, CPU paths, item boxes and cameras), or from a 3D model of the whole track. Points should be 3,000 to 15,000 apart, and height changes gentle (below 1 in 5).",
@@ -25,7 +26,7 @@ pub const TOOLS: &[Tool] = &[
             ("replace", "boolean", "Overwrite the track of the same name instead of adding a number")], reads: false, run: new },
     Tool { name: "track_open", about: "Opens a track to look at or change: a full path, a name from the library, or one of the game's own courses. Unsaved changes to the track before it are lost unless saved.", args: &[("track", "string!", "Path or name")], reads: false, run: open },
     Tool { name: "track_save", about: "Saves the open track. The game's own courses are never overwritten: those need a new name.", args: &[("name", "string", "New name in the library"), ("path", "string", "Or a full path for the .szs file")], reads: false, run: save },
-    Tool { name: "track_about", about: "Facts about the open track: size, lap length, number of everything in it, files, surfaces, and what was changed.", args: &[], reads: true, run: about },
+    Tool { name: "track_about", about: "Facts about the open track: size, lap length, number of everything in it, files, surfaces, what was changed, and the plan it was made from. Change that plan and give it to track_new with replace to build it again.", args: &[], reads: true, run: about },
     Tool { name: "track_check", about: "Looks for what would break the open track: missing files, broken paths and checkpoints, objects in the wrong place, holes under paths, too much memory.", args: &[], reads: true, run: check },
     Tool { name: "track_undo", about: "Takes back the last changes of the open track, or brings them again.", args: &[("steps", "integer", "How many, 1 if left out"), ("redo", "boolean", "Forward instead of back")], reads: false, run: undo },
     Tool { name: "track_look", about: "Takes a picture of the open track, drawn like the game draws it. Markers can be shown with their row numbers, the same that data_list and data_edit use.",
@@ -43,11 +44,15 @@ fn status(d: &mut Desk, _: A) -> Res<Out> {
 }
 pub fn game_dists(d: &Desk) -> Vec<String> { let mut l: Vec<String> = std::fs::read_dir(d.set.library.join("distributions")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).map(|p| library::label(&p)).collect(); l.sort(); l }
 fn setup(d: &mut Desk, a: A) -> Res<Out> {
-    if a.has("game") { let p = a.path("game")?; let p = if p.join("files/Race/Course").is_dir() { p } else if p.join("DATA/files/Race/Course").is_dir() { p.join("DATA") } else if p.join("Race/Course").is_dir() { p.parent().map(Path::to_path_buf).unwrap_or(p) } else { return Err(format!("{} isn't an extracted Mario Kart Wii: it has no files/Race/Course.", p.display())) }; d.set.game = p; }
     if a.has("dolphin") { let p = a.path("dolphin")?; if !p.is_file() { return Err(format!("There's no {}.", p.display())); } d.set.dolphin = p; } else if !d.set.dolphin.is_file() && let Some(p) = play::find_dolphin() { d.set.dolphin = p; }
+    let mut warn = None; if a.has("disc") {
+        let (disc, to) = (a.path("disc")?, if a.has("unpack_to") { a.path("unpack_to")? } else { crate::setup::home().join("Game") }); let at = crate::setup::Progress::default(); let dol = d.set.dolphin.clone(); if !dol.is_file() { return Err("Dolphin wasn't found, and it's what unpacks the disc. Give its place with \"dolphin\".".into()); }
+        d.set.game = std::thread::scope(|s| { let h = s.spawn(|| crate::setup::unpack(&dol, &disc, &to, &at)); while !h.is_finished() { std::thread::sleep(std::time::Duration::from_millis(300)); d.tell(at.done.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100., "Unpacking the game"); } h.join().unwrap_or_else(|_| Err("Unpacking went wrong inside the studio.".into())) })?; warn = crate::setup::check(&d.set.game)?.1;
+    } else if a.has("game") { let (p, w) = crate::setup::check(&a.path("game")?)?; d.set.game = p; warn = w; }
     if a.has("library") { d.set.library = a.path("library")?; } if a.has("output") { d.set.output = a.path("output")?; }
     if a.has("sources") { for p in a.words("sources") { if !Path::new(p).is_dir() { return Err(format!("There's no folder {p}.")); } } d.set.sources = a.words("sources").iter().map(PathBuf::from).collect(); }
-    d.set.save()?; mkw_formats::archive::set_originals(d.set.original_folders()); crate::course::set_common(&d.set.files()); d.parts = None; status(d, a)
+    if let Some(w) = a.get("window").and_then(Value::as_object) { let mut v = serde_json::to_value(&d.set).map_err(|e| e.to_string())?; for (k, x) in w { if !["light", "ui_scale", "volume", "look_speed", "invert_look"].contains(&k.as_str()) { return Err(format!("The window has no \"{k}\".")); } v[k] = x.clone(); } d.set = serde_json::from_value(v).map_err(|e| format!("\"window\": {e}"))?; d.set.ui_scale = d.set.ui_scale.clamp(0.5, 2.5); d.set.volume = d.set.volume.clamp(0., 1.); }
+    d.set.save()?; mkw_formats::archive::set_originals(d.set.original_folders()); crate::course::set_common(&d.set.files()); d.parts = None; let mut o = status(d, a)?; if let Some(w) = warn { o.say["warning"] = w.into(); } Ok(o)
 }
 fn guide(_: &mut Desk, a: A) -> Res<Out> {
     let l = crate::guide::articles();
@@ -58,13 +63,19 @@ fn guide(_: &mut Desk, a: A) -> Res<Out> {
     hit.sort_by_key(|x| (!x.title.to_lowercase().contains(&f), !w.iter().any(|w| x.title.to_lowercase().contains(w)))); let n = hit.len();
     Ok(json!({"found": n, "pages": hit.iter().take(12).map(|x| json!({"title": x.title, "about": x.kind(), "text": x.body.chars().take(260).collect::<String>()})).collect::<Vec<_>>()}).into())
 }
-fn all_tracks(d: &Desk) -> Vec<(String, String, String, PathBuf)> {
+pub fn all_tracks(d: &Desk) -> Vec<(String, String, String, PathBuf)> {
     let mut l: Vec<_> = SLOTS.iter().map(|s| (s.0.to_owned(), "Nintendo".to_owned(), "the game".to_owned(), d.set.files().join(format!("Race/Course/{}.szs", s.1)))).collect();
     for (i, p) in std::iter::once(d.set.library.join("tracks")).chain(d.set.sources.iter().cloned()).enumerate() { let from = if i == 0 { "library".to_owned() } else { library::pack_name(&p) }; l.extend(crate::packs::read(&p, i).into_iter().map(|t| (t.name, t.by, from.clone(), t.path))); } l
 }
 fn find(d: &mut Desk, a: A) -> Res<Out> {
-    let l: Vec<Value> = all_tracks(d).into_iter().filter(|t| fits(a.text("find"), &format!("{} {} {}", t.0, t.1, t.2))).map(|t| json!({"name": t.0, "by": t.1, "from": t.2, "path": t.3})).collect();
+    let n = library::Notes::load(&d.set.library); let none = std::collections::BTreeSet::new(); let tags = |t: &str| n.tags.get(t).unwrap_or(&none);
+    let l: Vec<Value> = all_tracks(d).into_iter().filter(|t| fits(a.text("find"), &format!("{} {} {}", t.0, t.1, t.2)) && a.text("tag").is_none_or(|k| tags(&t.0).iter().any(|x| x.eq_ignore_ascii_case(k)))).map(|t| { let mut v = json!({"name": t.0, "by": t.1, "from": t.2, "path": t.3}); if !tags(&t.0).is_empty() { v["tags"] = json!(tags(&t.0)); } v }).collect();
     let (l, more) = part(l, a, 40); Ok(json!({"tracks": l, "list": more}).into())
+}
+fn tag(d: &mut Desk, a: A) -> Res<Out> {
+    let mut n = library::Notes::load(&d.set.library); let all: std::collections::HashSet<String> = all_tracks(d).into_iter().map(|t| t.0).collect();
+    for t in a.words("tracks") { let ((name, _), _) = if all.contains(t) { ((t.to_owned(), String::new()), PathBuf::new()) } else { named(d, t)? }; let e = n.tags.entry(name).or_default(); for x in a.words("add") { if !x.trim().is_empty() { e.insert(x.trim().into()); } } for x in a.words("remove") { e.remove(x); } }
+    n.tags.retain(|_, t| !t.is_empty()); if !a.words("tracks").is_empty() { n.save(&d.set.library)?; } let mut by = std::collections::BTreeMap::<&str, usize>::new(); for t in n.tags.values().flatten() { *by.entry(t).or_default() += 1; } Ok(json!({"tags": by}).into())
 }
 fn import(d: &mut Desk, a: A) -> Res<Out> {
     let dir = d.set.library.join("tracks"); std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?; let mut l = vec![];
@@ -108,12 +119,12 @@ fn save(d: &mut Desk, a: A) -> Res<Out> {
 }
 fn problems(c: &Course) -> Vec<Value> { c.problems().into_iter().map(|p| json!({"breaks_the_race": p.bad, "what": p.title, "why": p.why, "where": p.at.map(|(t, i)| format!("{}, row {i}", kmp::about(&t).0))})).collect() }
 fn about(d: &mut Desk, _: A) -> Res<Out> {
-    let c = d.course()?; let k = &c.doc.kmp; let (lo, hi) = c.tris.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+    d.course()?; let c = d.c.as_ref().unwrap(); let k = &c.doc.kmp; let (lo, hi) = c.tris.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
     let mut n = [0; 32]; c.flags.iter().for_each(|f| n[(f & 31) as usize] += 1); let mut by = std::collections::BTreeMap::<&str, u32>::new(); for r in k.rows(b"GOBJ") { *by.entry(obj_name(get_u16(r, 0))).or_default() += 1; }
     let long: f32 = c.lap.windows(2).map(|w| w[0].distance(w[1])).sum();
     Ok(json!({"name": c.name, "path": c.path, "saved": c.saved, "changes": c.undo.iter().rev().take(8).map(|u| &u.0).collect::<Vec<_>>(), "low": place(lo), "high": place(hi), "lap_length": round(long), "laps": k.rows(b"STGI").first().map(|r| r[0]), "start": k.rows(b"KTPT").first().map(|r| place(get_vec(r, 0))),
         "race_data": k.sections.iter().map(|s| (kmp::about(&s.tag).0.to_owned(), json!(s.rows.len()))).collect::<serde_json::Map<_, _>>(), "objects": by, "ground_faces": c.tris.len(), "surfaces": n.iter().enumerate().filter(|x| *x.1 > 0).map(|(i, n)| (kcl::SURFACES[i].0.to_owned(), json!(n))).collect::<serde_json::Map<_, _>>(),
-        "models": c.models.iter().filter(|m| c.doc.files.get(m.0).is_some()).map(|(n, m)| json!({"file": n, "materials": m.materials.len(), "faces": m.index.len() / 3})).collect::<Vec<_>>(), "special_objects_need_slot": SLOTS[crate::dist::slot_for(k) as usize].0}).into())
+        "models": c.models.iter().filter(|m| c.doc.files.get(m.0).is_some()).map(|(n, m)| json!({"file": n, "materials": m.materials.len(), "faces": m.index.len() / 3})).collect::<Vec<_>>(), "plan": std::fs::read(crate::create::drawing_of(&d.set.library, &c.path)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()), "special_objects_need_slot": SLOTS[crate::dist::slot_for(k) as usize].0}).into())
 }
 /// Height of the ground below a point.
 pub fn below(c: &Course, p: Vec3) -> Option<(f32, usize)> { use rayon::prelude::*; c.tris.par_iter().enumerate().filter(|(i, _)| solid_ground(c.flags[*i])).filter_map(|(i, t)| Some((crate::view::hit(p, Vec3::NEG_Y, *t)?, i))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(t, i)| (p.y - t, i)) }

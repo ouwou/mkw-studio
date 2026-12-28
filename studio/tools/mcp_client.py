@@ -1,6 +1,6 @@
 """A small MCP client for trying the studio's server.  from mcp_client import Studio; s=Studio(folder); s('status')"""
 import subprocess, json, base64, os, sys, time
-EXE=os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),'../target/app/release/mkw-studio.exe'))
+ROOT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../target'); EXE=os.path.abspath(next((p for p in (ROOT+'/app/release/mkw-studio.exe',ROOT+'/release/mkw-studio.exe') if os.path.exists(p)),ROOT+'/release/mkw-studio.exe'))
 class Studio:
     def __init__(s,folder,settings=None,quiet=False):
         s.dir=os.path.abspath(folder); os.makedirs(s.dir,exist_ok=True); p=os.path.join(s.dir,'settings.json')

@@ -23,7 +23,7 @@ impl Screens {
         self.layout = m.layout(at).ok(); self.control = m.control(at).ok();
     }
 }
-fn anchor_words(a: (u8, u8)) -> String { format!("{} {}", ["Top", "Middle", "Bottom"][a.1.min(2) as usize], ["left", "centre", "right"][a.0.min(2) as usize]) }
+pub fn anchor_words(a: (u8, u8)) -> String { format!("{} {}", ["Top", "Middle", "Bottom"][a.1.min(2) as usize], ["left", "centre", "right"][a.0.min(2) as usize]) }
 fn number(ui: &mut Ui, label: &str, v: &mut f32, speed: f32, hold: &mut bool, keep: &mut bool) { row(ui, label, |ui| { let r = ui.add_sized(vec2(86., 24.), egui::DragValue::new(v).speed(speed).max_decimals(2)); *hold |= r.changed(); *keep |= r.drag_stopped() || r.lost_focus(); }); }
 fn colour(ui: &mut Ui, label: &str, c: &mut [u8; 4], hold: &mut bool) { row(ui, label, |ui| { let mut x = Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]).to_srgba_unmultiplied(); if ui.color_edit_button_srgba_unmultiplied(&mut x).changed() { *c = x; *hold = true; } }); }
 impl App {

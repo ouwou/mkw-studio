@@ -18,6 +18,10 @@ use crate::{App, Page, vfs};
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notes { pub tags: BTreeMap<String, BTreeSet<String>> }
+impl Notes {
+    pub fn load(root: &Path) -> Self { std::fs::read(root.join("tags.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+    pub fn save(&self, root: &Path) -> Result<(), String> { vfs::write_safely(&root.join("tags.json"), &serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?) }
+}
 pub struct Library {
     pub all: Vec<Track>,
     /// Tracks picked with Ctrl or Shift, for adding to a distribution.
@@ -39,7 +43,10 @@ pub const W: u32 = 480;
 pub const H: u32 = 270;
 
 pub fn label(p: &Path) -> String {
-    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    let n = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    // the game's own courses have names of their own
+    if p.parent().is_some_and(|d| d.ends_with("files/Race/Course")) && let Some(s) = crate::play::SLOTS.iter().find(|s| s.1 == n) { return s.0.into(); }
+    n
 }
 /// Everything of a track that can be drawn, put into the renderer.
 pub fn stage(r: &mut Renderer, c: &Course) -> Vec<Item> {
@@ -146,10 +153,12 @@ impl Library {
             let all: Vec<_> = more.iter().enumerate().map(|(i, d)| s.spawn(move || packs::read(d, i + 1))).collect();
             all.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
         }))));
-        self.notes = std::fs::read(root.join("tags.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        self.notes = Notes::load(root);
     }
+    /// Tags changed by an assistant show up here too.
+    pub fn look_outside(&mut self, root: &Path) { let n = Notes::load(root); if n.tags != self.notes.tags { self.notes = n; } }
     fn keep(&self, root: &Path) -> Result<(), String> {
-        vfs::write_safely(&root.join("tags.json"), &serde_json::to_vec_pretty(&self.notes).map_err(|e| e.to_string())?)
+        self.notes.save(root)
     }
 }
 /// The file a track's picture is kept in.
@@ -295,24 +304,13 @@ impl App {
     }
     /// Shown when nothing is open or set up yet.
     pub fn welcome(&mut self, ui: &mut Ui) {
-        let q = p();
         ui.add_space(ui.available_height() * 0.28);
         ui.vertical_centered(|ui| {
             ui.set_max_width(460.);
             ui.label(RichText::new("Mario Kart Wii Studio").font(black(34.)));
-            if self.set.game_ok() {
-                note(ui, "Open a track from the library, or drop a .szs file on this window.");
-                ui.add_space(12.);
-                if primary(ui, "Open the library").clicked() { self.page = Page::Library; }
-            } else {
-                note(ui, "Show the studio your extracted copy of the game: the folder that holds \"files\" and \"sys\". It's only read, never changed.");
-                ui.add_space(12.);
-                if primary(ui, "Choose the game folder").clicked() && let Some(d) = rfd::FileDialog::new().pick_folder() {
-                    self.set.game = d;
-                    if self.set.game_ok() { _ = self.set.save(); self.start_up(&ui.ctx().clone()); } else { self.say(&ui.ctx().clone(), "That folder has no files/Race/Course in it"); }
-                }
-                ui.colored_label(q.dim, "");
-            }
+            note(ui, "Open a track from the library, or drop a .szs file on this window.");
+            ui.add_space(12.);
+            if primary(ui, "Open the library").clicked() { self.page = Page::Library; }
         });
     }
 }

@@ -15,6 +15,19 @@ impl Tour {
     }
     fn ok(&mut self, what: &str, good: bool) { self.log += &format!("{} {what}\n", if good { "ok  " } else { "FAIL" }); }
     fn mouse(&mut self, at: Pos2, down: bool) { self.fake.push(Event::PointerMoved(at)); self.fake.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE }); }
+    /// The first page, in a studio that knows nothing yet.
+    pub fn first(&mut self, a: &mut App, ctx: &egui::Context) {
+        ctx.request_repaint(); if self.wait > 0 { self.wait -= 1; return; } let n = self.n; let late = self.start.elapsed().as_secs() > 25; self.wait = 4;
+        match n {
+            400 => { self.ok("starts with the first page", a.first_use()); self.snap(ctx, "first_0"); }
+            401 | 403 if a.first.busy() => { if late { self.ok("finished in time", false); self.end(ctx); } return; }
+            401 => { self.ok(&format!("found Dolphin and {} discs", a.first.count()), a.set.dolphin.is_file()); self.snap(ctx, "first_1"); }
+            402 => a.first_drop(ctx, &std::env::var_os("MKW_STUDIO_TOUR_DISC").map(PathBuf::from).unwrap_or_default()),
+            403 => { self.ok(&format!("unpacked the disc {:?}", a.first.wrong()), a.set.game_ok()); self.snap(ctx, "first_2"); }
+            _ => { a.first = Default::default(); a.ready = true; a.start_up(ctx); }
+        }
+        self.n += 1;
+    }
     pub fn step(&mut self, a: &mut App, ctx: &egui::Context) {
         ctx.request_repaint();
         if a.course.is_none() || a.parts.is_empty() {
@@ -28,6 +41,11 @@ impl Tour {
         let n = self.n;
         self.n += 1;
         match n {
+            // the first race ever: the game makes its save (here a finished one is put in its place), then starts again
+            500 => { a.play(ctx, false); self.at.0 = a.game.id() as usize; let p = a.game.first().cloned(); self.ok(&format!("the first start waits for the save ({:?})", a.toast.as_ref().map(|t| &t.0)), p.is_some() && a.game.running()); if let (Some(p), Some(from)) = (p, std::env::var_os("MKW_STUDIO_TOUR_SAVE")) { _ = std::fs::create_dir_all(p.parent().unwrap()); _ = std::fs::read(from).map(|b| std::fs::write(p, b)); } }
+            501 => { let new = a.game.id() as usize != self.at.0 && a.game.running(); if !new && self.start.elapsed().as_secs() < 20 { self.n = 501; return; } self.ok("then it starts again by itself", new && a.game.first().is_none()); a.game.stop(); self.end(ctx); }
+            405 => { self.ok("opened a course of the game", a.course.is_some()); self.snap(ctx, "first_3"); }
+            406 => self.end(ctx),
             0 => { self.log += &format!("opened in {:.1}s\n", self.start.elapsed().as_secs_f32()); self.was = a.course.as_ref().unwrap().bytes(); let i = a.course.as_ref().unwrap().doc.kmp.rows(b"GOBJ").iter().position(|r| get_u16(r, 0) == 101).unwrap_or(0); a.show_row(*b"GOBJ", i); }
             1 => self.snap(ctx, "1-objects"),
             2 => { a.adding = true; a.placing = Some(101); self.mouse(view + vec2(-120., 120.), true); }

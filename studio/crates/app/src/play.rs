@@ -84,10 +84,24 @@ pub fn patch_rel(rel: &mut [u8], wii_remote: bool, first: u32) -> Result<(), Str
 }
 /// What Dolphin is set up for: a Wii Remote only when no GameCube controller is plugged in.
 pub fn uses_wii_remote() -> bool {
-    let dir = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Dolphin Emulator/Config");
+    let dir = dolphin_user(&crate::settings::Settings::load().dolphin).join("Config");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
     let value = |s: &str, k: &str| s.lines().find_map(|l| l.split_once('=').filter(|x| x.0.trim() == k).map(|x| x.1.trim().to_owned()));
     value(&read("Dolphin.ini"), "SIDevice0").is_some_and(|v| v == "0") && value(&read("WiimoteNew.ini"), "Source").is_some_and(|v| v != "0")
+}
+/// Where a Dolphin keeps its settings and saves: asked for in the order Dolphin itself does.
+pub fn dolphin_user(exe: &Path) -> PathBuf {
+    use windows::{Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW}, core::{HSTRING, w}};
+    let own = exe.with_file_name("User"); if exe.with_file_name("portable.txt").is_file() { return own; }
+    let told = |k: &str| { let mut b = [0u16; 1024]; let mut n = 2048u32; unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Dolphin Emulator"), &HSTRING::from(k), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut n)) }.is_ok().then(|| String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1)])).filter(|s| !s.is_empty()) };
+    if told("LocalUserConfig").as_deref() == Some("1") { return own; } if let Some(p) = told("UserConfigPath") { return p.into(); }
+    let app = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Dolphin Emulator"); let old = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Documents/Dolphin Emulator");
+    if !app.is_dir() && old.is_dir() { old } else { app }
+}
+/// The game's save. Without one the first start ends in the menu instead of the race.
+fn save_file(exe: &Path) -> PathBuf {
+    let user = std::env::var_os("MKW_STUDIO_DOLPHIN_USER").map(PathBuf::from).unwrap_or_else(|| dolphin_user(exe)); let ini = std::fs::read_to_string(user.join("Config/Dolphin.ini")).unwrap_or_default();
+    let nand = ini.lines().filter_map(|l| l.split_once('=')).find(|x| x.0.trim() == "NANDRootPath").map(|x| PathBuf::from(x.1.trim())).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| user.join("Wii")); nand.join("title/00010004/524d4345/data/rksys.dat")
 }
 /// The newest Dolphin on this PC, by the date of the program itself.
 pub fn find_dolphin() -> Option<PathBuf> {
@@ -125,12 +139,15 @@ pub fn prepare(game: &Path, dir: &Path, track: &[u8], o: &Options) -> Result<Pat
     Ok(to)
 }
 #[derive(Default)]
-pub struct Game(Option<Child>);
+pub struct Game(Option<Child>, /** What to start again once the game has made its save. */ Option<(PathBuf, PathBuf)>);
 impl Game {
     pub fn running(&mut self) -> bool {
         if self.0.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) { self.0 = None; }
         self.0.is_some()
     }
+    /// The game is making its first save.
+    pub fn first(&self) -> Option<&PathBuf> { self.1.as_ref().map(|x| &x.0) }
+    pub fn id(&self) -> u32 { self.0.as_ref().map_or(0, Child::id) }
     /// For the self-test: writes down the process and lets it go on.
     pub fn keep(&mut self, to: &Path) { if let Some(c) = self.0.take() { _ = std::fs::write(to.join("pid.txt"), c.id().to_string()); } }
     /// Only ever the Dolphin this studio started.
@@ -156,7 +173,12 @@ impl App {
         self.game.stop();
         let mut cmd = Command::new(&self.set.dolphin);
         if let Some(u) = std::env::var_os("MKW_STUDIO_DOLPHIN_USER") { cmd.arg("-u").arg(u); }
-        match cmd.arg("-b").arg("-e").arg(file).spawn() { Ok(c) => self.game.0 = Some(c), Err(e) => self.say(ctx, format!("Couldn't start Dolphin: {e}")) }
+        match cmd.arg("-b").arg("-e").arg(file).spawn() { Ok(c) => { self.game.0 = Some(c); let save = save_file(&self.set.dolphin); self.game.1 = None; if !save.is_file() { self.game.1 = Some((save, file.into())); self.say(ctx, "The first time, the game makes a save file: press A when it asks. Then it starts again by itself, in the right place"); } } Err(e) => self.say(ctx, format!("Couldn't start Dolphin: {e}")) }
+    }
+    /// The very first start makes the save file and ends in a menu: once that's written, the race can begin.
+    pub fn first_save(&mut self, ctx: &egui::Context) {
+        if self.game.1.is_none() || !self.game.running() { self.game.1 = None; return; } let (save, file) = self.game.1.clone().unwrap();
+        if std::fs::metadata(&save).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))) { self.game.1 = None; self.start_dolphin(ctx, &file); }
     }
     pub fn play(&mut self, ctx: &egui::Context, here: bool) {
         if self.page == crate::Page::Cups { return self.build_dist(ctx, true); }

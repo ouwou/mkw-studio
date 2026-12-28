@@ -32,7 +32,7 @@ impl Curve {
         let way = |a: usize, b: usize| (p[b].1 - p[a].1) / (p[b].0 - p[a].0).max(1.);
         Self::Keys((0..p.len()).map(|i| Key { at: p[i].0, value: p[i].1, slope: if i == 0 { way(0, 1) } else if i + 1 == p.len() { way(i - 1, i) } else { way(i - 1, i + 1) } }).collect())
     }
-    fn stretch(&mut self, k: f32) { if let Curve::Keys(l) = self { for x in l { x.at = (x.at * k).round(); x.slope /= k; } } }
+    pub fn stretch(&mut self, k: f32) { if let Curve::Keys(l) = self { for x in l { x.at = (x.at * k).round(); x.slope /= k; } } }
 }
 /// Scale x and y, turn, move x and y of one picture of a material. Layers from 8 on are the hidden ones that bend others.
 #[derive(Clone, Debug, PartialEq)]

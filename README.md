@@ -1,24 +1,42 @@
-# MKW Studio
+# Mario Kart Wii Studio
 
-An all-in-one Mario Kart Wii modding app, written in Rust: track editor, library, distributions with an in-game track browser, game files, rules, sound, text and a guide to how it all works.
+All-in-one Mario Kart Wii modding for Windows, in Rust.
 
-The app reads graphics and sound from your own extracted copy of the game. No game files are in this repository.
+![Editor](docs/editor.jpg)
 
-- `studio/crates/app`: the app
-- `studio/crates/formats`: the game's file formats
-- `studio/crates/models`: models, textures and the renderer
-- `studio/crates/audio`: playing and converting songs
-- `studio/engine`: the code that runs inside the game (`sh engine/build.sh`)
-- `tools/testdrive`: scripts that test in Dolphin on a hidden desktop
+- **Tracks:** draw one or bring a 3D model, then edit its shape, surfaces, objects, paths, textures, fog and particles
+- **Distributions:** your own cups with an in-game track browser
+- **The game itself:** menus, characters, karts, sounds, music, text, item odds and vehicle stats
+- **Play:** one key puts you in a race in Dolphin
+- **Guide:** what every object, surface and setting does
 
-Build with `cargo build --release` in `studio`.
+| Draw it | Drive it |
+|---|---|
+| ![Drawing a track](docs/draw.jpg) | ![A drawn track in the game](docs/race.jpg) |
 
-## For assistants (MCP)
+## Use
 
-Everything the app does is also there for Claude and other assistants, over the Model Context Protocol: making a track from nothing, changing its shape, looks, objects and race data, menus, characters, sounds and rules, building distributions, and driving the result in a hidden Dolphin.
+Get `mkw-studio.exe` from [Releases](../../releases) and run it. The first page sets up the rest. You need:
+
+- [Dolphin](https://dolphin-emu.org/download/), a current version
+- your own American copy of the game (RMCE01), as a disc image or unpacked
+- Windows 10 or 11, and about 3 GB of room
+
+No game files are included.
+
+## MCP
+
+Claude and other assistants can do nearly everything the app does, and test tracks in a hidden Dolphin:
 
 ```
 claude mcp add mkw-studio -- "C:\path\to\mkw-studio.exe" --mcp
 ```
 
-For other programs, use the exe as the command and `--mcp` as its argument. In the app, **Settings** copies both for you. `mkw-studio --mcp-call status` runs a single tool. The code is in `studio/crates/app/src/mcp`; `studio/tools/mcp_client.py` is a small client for trying it.
+## Build
+
+[Rust](https://rustup.rs) 1.95+ with the Visual C++ build tools:
+
+```
+cd studio
+cargo build --release
+```
