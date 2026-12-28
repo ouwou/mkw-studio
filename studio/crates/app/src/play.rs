@@ -14,12 +14,12 @@ use crate::{App, vfs};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
-pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, pub pad: Pad, /** Taken from the track. */ #[serde(skip)] pub laps: u32, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool }
+pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, pub pad: Pad, /** Taken from the track. */ #[serde(skip)] pub laps: u32, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool, /** Of the live game: right into a race. */ #[serde(skip)] pub race: bool }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 pub enum Pad { Auto, GameCube, WiiRemote }
 impl Pad { pub fn wii_remote(self) -> bool { match self { Pad::Auto => uses_wii_remote(), p => p == Pad::WiiRemote } } }
 impl Default for Options {
-    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, pad: Pad::Auto, laps: 3, live: false } }
+    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, pad: Pad::Auto, laps: 3, live: false, race: false } }
 }
 /// Name and weight class: 0 light, 1 medium, 2 heavy.
 pub const CHARACTERS: [(&str, u32); 24] = [("Mario", 1), ("Baby Peach", 0), ("Waluigi", 2), ("Bowser", 2), ("Baby Daisy", 0), ("Dry Bones", 0), ("Baby Mario", 0), ("Luigi", 1), ("Toad", 0), ("Donkey Kong", 2), ("Yoshi", 1), ("Wario", 2), ("Baby Luigi", 0), ("Toadette", 0), ("Koopa Troopa", 0), ("Daisy", 1), ("Peach", 1), ("Birdo", 1), ("Diddy Kong", 1), ("King Boo", 2), ("Bowser Jr.", 1), ("Dry Bowser", 2), ("Funky Kong", 2), ("Rosalina", 2)];
@@ -182,6 +182,7 @@ impl App {
         if std::fs::metadata(&save).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))) { self.game.1 = None; self.start_dolphin(ctx, &file); }
     }
     pub fn play(&mut self, ctx: &egui::Context, here: bool) {
+        if self.page == crate::Page::Live { return self.live_start(ctx); }
         if self.page == crate::Page::Cups { return self.build_dist(ctx, true); }
         if self.course.is_none() || !self.dolphin_ready(ctx) { return; }
         let c = self.course.as_ref().unwrap();
@@ -197,6 +198,28 @@ impl App {
         let dir = std::path::absolute(self.set.library.join("play")).unwrap_or_default();
         match prepare(&self.set.game, &dir, &bytes, &self.set.play) { Ok(j) => { self.say(ctx, "Starting the race in Dolphin"); self.start_dolphin(ctx, &j); } Err(e) => self.say(ctx, e) }
     }
+    /// Engine, opponents, items and the like. True when the guide was opened.
+    pub fn race_rules(&mut self, ui: &mut Ui) -> bool {
+        let mut learn = false;
+        let o = &mut self.set.play;
+        let old = o.clone();
+        choose(ui, "Engine", "How fast everyone is", &mut o.cc, &mut [(0, "50cc"), (1, "100cc"), (2, "150cc"), (3, "Mirror")].into_iter());
+        let mut n = o.cpus as f32;
+        slide(ui, "Opponents", &mut n, 0.0..=11.0, "#");
+        o.cpus = n.round() as u32;
+        choose(ui, "They drive", "How good the computer drivers are", &mut o.level, &mut [(0, "Easy"), (1, "Normal"), (2, "Hard")].into_iter());
+        choose(ui, "Items", "What item boxes give", &mut o.items, &mut [(0, "Balanced"), (1, "Frantic"), (2, "Strategic"), (3, "None")].into_iter());
+        choose(ui, "Stands in for", "The course this track replaces. It decides the music and a few special effects", &mut o.slot, &mut (0..32).map(|i| (i, SLOTS[i as usize].0)));
+        if more(ui, "What does this mean?") { learn = true; }
+        switch(ui, "Automatic drift", &mut o.auto_drift);
+        if self.page != crate::Page::Live {
+        let mut k = o.pad as u32;
+        choose(ui, "Controller", "Automatic follows Dolphin's own settings", &mut k, &mut [(0, "Automatic"), (1, "GameCube"), (2, "Wii Remote")].into_iter());
+        o.pad = [Pad::Auto, Pad::GameCube, Pad::WiiRemote][k as usize];
+        }
+        if *o != old { _ = self.set.save(); }
+        if learn { self.guide("What \"Stands in for\" means"); } learn
+    }
     pub fn play_button(&mut self, ui: &mut Ui) {
         let q = p();
         let ctx = ui.ctx().clone();
@@ -206,37 +229,19 @@ impl App {
         let f = popup_frame(ui);
         egui::Popup::menu(&b).frame(f).width(330.).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             title(ui, "Race settings");
-            let mut learn = false;
-            let o = &mut self.set.play;
-            let old = o.clone();
-            choose(ui, "Character", "Who you drive as", &mut o.character, &mut (0..24).map(|i| (i, CHARACTERS[i as usize].0)));
-            let w = CHARACTERS[o.character as usize].1;
-            // each vehicle only fits one weight class; the game crashes on a wrong pair
-            if o.vehicle % 3 != w { o.vehicle = o.vehicle / 3 * 3 + w; }
-            choose(ui, "Vehicle", "Karts and bikes that fit this character", &mut o.vehicle, &mut (0..36).filter(|v| v % 3 == w).map(|i| (i, VEHICLES[i as usize])));
-            choose(ui, "Engine", "How fast everyone is", &mut o.cc, &mut [(0, "50cc"), (1, "100cc"), (2, "150cc"), (3, "Mirror")].into_iter());
-            let mut n = o.cpus as f32;
-            slide(ui, "Opponents", &mut n, 0.0..=11.0, "#");
-            o.cpus = n.round() as u32;
-            choose(ui, "They drive", "How good the computer drivers are", &mut o.level, &mut [(0, "Easy"), (1, "Normal"), (2, "Hard")].into_iter());
-            choose(ui, "Items", "What item boxes give", &mut o.items, &mut [(0, "Balanced"), (1, "Frantic"), (2, "Strategic"), (3, "None")].into_iter());
-            choose(ui, "Stands in for", "The course this track replaces. It decides the music and a few special effects", &mut o.slot, &mut (0..32).map(|i| (i, SLOTS[i as usize].0)));
-            if more(ui, "What does this mean?") { learn = true; }
-            switch(ui, "Automatic drift", &mut o.auto_drift);
-            let mut k = o.pad as u32;
-            choose(ui, "Controller", "Automatic follows Dolphin's own settings", &mut k, &mut [(0, "Automatic"), (1, "GameCube"), (2, "Wii Remote")].into_iter());
-            o.pad = [Pad::Auto, Pad::GameCube, Pad::WiiRemote][k as usize];
-            if *o != old { _ = self.set.save(); }
-            if learn { self.guide("What \"Stands in for\" means"); ui.close(); }
+            self.cast_picker(ui, 330.); ui.add_space(6.);
+            if self.race_rules(ui) { ui.close(); }
             ui.add_space(6.);
             if self.page == crate::Page::Track && wide(ui, &format!("{}  Start where the camera is   F6", ic::MAP_PIN)).clicked() { self.play(&ctx, true); ui.close(); }
         });
+        let own = self.page == crate::Page::Cups; if ui.button(format!("{}  Live", ic::MONITOR_PLAY)).on_hover_text(if own { "Runs this distribution inside the studio's window" } else { "Races on this track inside the studio's window, unsaved changes included (F7). Shift F7 starts where the camera is" }).clicked() { if own { self.page = crate::Page::Live; self.live.race = None; self.live_start(&ctx); } else { self.race_live(&ctx, crate::race::From::Open, None); } }
         let text = RichText::new(if on { format!("{}  Stop", ic::STOP) } else { format!("{}  Play", ic::PLAY) }).font(bold(15.)).color(if is_light() { egui::Color32::WHITE } else { egui::Color32::from_rgb(6, 32, 16) });
         if ui.add_sized(size(90., 34.), egui::Button::new(text).fill(if on { q.bad } else { q.go }).corner_radius(9)).on_hover_text(if self.page == crate::Page::Cups { "Builds this distribution and opens it in Dolphin (F5)" } else { "Races on this track in Dolphin, unsaved changes included (F5)" }).clicked() { if on { self.game.stop(); } else { self.play(&ctx, false); } }
     }
     pub fn play_keys(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.key_pressed(Key::F5)) { self.play(ctx, false); }
         if ctx.input(|i| i.key_pressed(Key::F6)) { self.play(ctx, true); }
+        self.race_keys(ctx);
     }
 }
 #[cfg(test)]

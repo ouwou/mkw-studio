@@ -234,6 +234,7 @@ impl App {
         let sel = self.cups.sel;
         let mut open = None;
         let mut hear = None;
+        let mut race = None;
         let mut learn = false;
         if self.cups.open.is_none() { return; }
         let Some((path, d)) = &mut self.cups.open else { return };
@@ -267,6 +268,7 @@ impl App {
             if let Some(m) = &t.music && wide(ui, &format!("{}  Hear the song", ic::PLAY)).clicked() { hear = Some(m.clone()); }
             ui.add_space(8.);
             if wide(ui, &format!("{}  Open in the editor", ic::PENCIL_SIMPLE)).clicked() { open = Some(t.file.clone()); }
+            if wide(ui, &format!("{}  Race on it now", ic::MONITOR_PLAY)).on_hover_text("Inside the studio's window").clicked() { race = Some(t.clone()); }
             if wide(ui, &format!("{}  Start the game here", ic::MAP_PIN)).on_hover_text("Play begins right on this track").clicked() { d.start = Start::Track(before + i as u32); }
             if wide(ui, &format!("{}  Remove from cup", ic::TRASH)).clicked() { d.cups[k].tracks.remove(i); self.cups.sel = None; }
             note(ui, d.cups.get(k).and_then(|c| c.tracks.get(i)).map(|t| t.file.display().to_string()).unwrap_or_default());
@@ -333,6 +335,7 @@ impl App {
         }
         if learn { self.guide("What \"Stands in for\" means"); }
         if let Some(m) = hear { self.page = Page::Sound; self.hear(ctx, &m, true); }
+        if let Some(e) = race { self.race_live(ctx, crate::race::From::Entry(e), None); }
         if let Some(f) = open { self.open(ctx, &f); }
     }
 }

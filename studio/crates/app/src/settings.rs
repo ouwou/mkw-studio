@@ -23,6 +23,8 @@ pub struct Settings {
     pub volume: f32,
     pub look_speed: f32,
     pub invert_look: bool,
+    /// In a live race the controller's triggers are gas and brake.
+    pub triggers: bool,
     pub fly_speed: f32,
     pub autosave: bool,
     pub threads: usize,
@@ -43,6 +45,7 @@ impl Default for Settings {
             volume: 0.6,
             look_speed: 1.,
             invert_look: false,
+            triggers: false,
             fly_speed: 6000.,
             autosave: true,
             threads: 6,

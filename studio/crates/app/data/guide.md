@@ -63,12 +63,23 @@ Ctrl Z takes back what you do on this page.
 
 ## The game, live | live menus browse screens real click edit running dolphin preview
 **Live** runs the real Mario Kart Wii with your distribution inside the studio's window. What you see is what the game draws.
-- Pick a screen on the left to go straight there, or walk through the menus with the keys or an Xbox controller.
+- Pick a screen on the left to go straight there, under **Menus**, or walk through them with the keys or an Xbox controller.
 - The first screen takes about ten seconds: the game starts and your license is chosen. After that it's a few seconds each.
 - The endings aren't in the list, because the game only shows them after a finished cup. Their films are under **Game files**, Videos.
 - Turn on **Click parts to change them**, or hold Ctrl, and point at anything. A click opens that part in the menu editor.
 - **Show my changes** starts the game again with what you changed, and goes back to the same screen.
 The live game has its own save, copied from yours the first time. Nothing you do in it touches your real one.
+
+## Racing in the studio | race test drive controller xbox triggers character vehicle live start corner restart
+**Live** on a track, or F7, races on it inside the studio's window, with everything you changed, saved or not. Shift F7 starts where the camera is.
+- Click a driver and a vehicle first. The pictures and names are those of the open distribution.
+- On the left are the open track, the tracks of the distribution and your library. One click races on it.
+- An Xbox controller works as soon as it's plugged in. **Triggers are gas and brake** changes the buttons to those of newer racing games.
+- The **View** button, or **Race again**, starts the race over. F5 starts it with what you changed since.
+- **Always start here** makes the race begin where you are now, without opponents, to try one corner over and over.
+- **Show this place in the editor** jumps from the race to the same spot of the track. The race waits meanwhile.
+- F11 shows only the game, on the whole screen. Esc goes back.
+The picture is as sharp as a real Wii's. **Play** opens the race in Dolphin's own window instead, which can be sharper.
 
 ## Giving it to a friend | share package zip netplay online together send version
 **Pack for a friend** on the **Changes** page makes one .zip. Your friend unpacks it and opens **START.bat**. The first time, it asks where their game and Dolphin are.

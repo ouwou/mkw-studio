@@ -28,6 +28,7 @@ mod packs;
 mod panels;
 mod particles;
 mod play;
+mod race;
 mod rules;
 mod settings;
 mod setup;
@@ -137,7 +138,7 @@ pub struct App {
     pub rules_dirty: bool,
     pub texts: texts::Texts,
     pub play_at: Option<Pos2>,
-    pub make: create::Create, pub shape: reshape::Reshape, pub actors: actors::Actors, pub letters: letters::Letters, pub films: film::Films, pub menu: screens::Screens, pub live: live::Live, pub changes: changes::Changes,
+    pub make: create::Create, pub shape: reshape::Reshape, pub actors: actors::Actors, pub letters: letters::Letters, pub films: film::Films, pub menu: screens::Screens, pub live: live::Live, pub garage: race::Garage, pub toast_later: Option<String>, pub changes: changes::Changes,
 }
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -152,7 +153,7 @@ impl App {
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
             maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
             brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
-            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), game: Default::default(), first: Default::default(), ready: false, cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), live: Default::default(), changes: Default::default(), play_at: None, set,
+            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), garage: Default::default(), toast_later: None, game: Default::default(), first: Default::default(), ready: false, cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), live: Default::default(), changes: Default::default(), play_at: None, set,
         };
         s.start_up(&cc.egui_ctx);
         s
@@ -409,7 +410,7 @@ impl App {
             win("Keys and mouse").open(&mut open).show(ctx, |ui| egui::Grid::new("keys").num_columns(2).spacing(vec2(24., 8.)).show(ui, |ui| for (k, t) in [
                 ("Z", "Fly through the 3D view. Z or Esc to stop"), ("W A S D", "While flying: move.  E / Q: up and down.  Shift: faster"), ("Wheel", "Flying: change speed.  Otherwise: zoom at the pointer"),
                 ("Right drag", "3D: look around.  Flat views: slide"), ("Middle drag", "Slide any view"), ("Space", "Blow up the view under the pointer, and back"), ("Alt 1-4", "Number of views"), ("1-8", "Switch job"),
-                ("[  ]  G", "Grid smaller, larger.  Snap on or off"), ("F", "Jump to the selection"), ("Ctrl A", "Select everything shown"), ("Ctrl D, Del", "Duplicate, delete"), ("Ctrl Z, Ctrl Y", "Undo, redo"), ("Ctrl S", "Save"), ("F5, F6", "Play from the start line, or where the camera is"),
+                ("[  ]  G", "Grid smaller, larger.  Snap on or off"), ("F", "Jump to the selection"), ("Ctrl A", "Select everything shown"), ("Ctrl D, Del", "Duplicate, delete"), ("Ctrl Z, Ctrl Y", "Undo, redo"), ("Ctrl S", "Save"), ("F5, F6", "Play from the start line, or where the camera is"), ("F7, Shift F7", "The same inside this window"), ("F11", "The live game on the whole screen"),
             ] { key(ui, k); ui.label(t); ui.end_row(); }));
             self.help = open;
         }
@@ -477,6 +478,7 @@ impl eframe::App for App {
             if self.checked != Some(now) || self.editing.is_some() { self.problems = c.problems(); self.checked = Some(now); }
         }
         let side = |m| egui::Frame::new().fill(p().panel).inner_margin(m);
+        if self.page == Page::Live && self.live.full { egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::BLACK)).show(ui, |ui| self.live_full(ui, &ctx)); return self.overlays(&ctx); }
         egui::Panel::top("top").exact_size(52.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(10, 0))).show(ui, |ui| self.top(ui));
         if self.page == Page::Make { self.make_page(ui); } else if self.page == Page::Library { self.library_page(ui); } else if self.page == Page::Cups { self.cups_page(ui); } else if self.page == Page::Changes { self.changes_page(ui); } else if self.page == Page::Live { self.live_page(ui); } else if self.page == Page::Files { self.files_page(ui); } else if self.page == Page::Rules { self.rules_page(ui); } else if self.page == Page::Sound { self.sound_page(ui); } else if self.page == Page::Text { self.text_page(ui); } else if self.page == Page::Guide { self.guide_page(ui); } else if self.course.is_none() {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| if let Some(j) = &self.open_job { ui.centered_and_justified(|ui| ui.label(dim(&j.name))); } else { self.welcome(ui) });

@@ -269,7 +269,7 @@ struct Kept { n: u32, laps: u8, slot: u8, pic: bool }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Store { tracks: BTreeMap<String, Kept>, songs: BTreeMap<String, u32> }
-fn stamp(p: &Path) -> String { p.metadata().map(|m| format!("{}|{}|{:?}", p.display(), m.len(), m.modified().ok())).unwrap_or_else(|_| p.display().to_string()) }
+pub fn stamp(p: &Path) -> String { p.metadata().map(|m| format!("{}|{}|{:?}", p.display(), m.len(), m.modified().ok())).unwrap_or_else(|_| p.display().to_string()) }
 /// Numbers for the things that have none yet, never reusing one that is taken.
 fn numbers<'a>(have: &std::collections::HashSet<u32>, want: impl Iterator<Item = &'a String>) -> BTreeMap<String, u32> {
     let mut free = (0..).filter(|n| !have.contains(n));
@@ -327,7 +327,7 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), 
         out.extend(b);
     }
     out.resize(out.len().next_multiple_of(32), 0);
-    let (screen, track) = match d.start { _ if rows.is_empty() || o.live => (1, 0), Start::Browser => (0, 0), Start::Title => (1, 0), Start::Track(i) => (2, i.min(rows.len() as u32 - 1)) };
+    let (screen, track) = match d.start { _ if rows.is_empty() || o.live && !o.race => (1, 0), Start::Browser => (0, 0), Start::Title => (1, 0), Start::Track(i) => (2, i.min(rows.len() as u32 - 1)) };
     for (i, v) in [(0, 0x4D4B_5753), (1, 1), (2, rows.len() as u32), (3, groups.len() as u32), (4, l.rows.len() as u32), (11, l.pic.w), (12, l.pic.h), (13, screen), (14, track), (15, o.character), (16, o.vehicle), (17, o.cc), (18, o.cpus), (19, o.level), (20, o.items), (21, o.auto_drift as u32)] { put(&mut out, i, v); }
     let mut signs: Vec<_> = l.of.iter().collect(); signs.sort_by_key(|x| x.1); Ok((out, signs.into_iter().map(|x| *x.0).collect()))
 }
@@ -389,7 +389,7 @@ pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Optio
             // the game only reads its own compression
             let szs = out.join(format!("t/{n:04}.szs"));
             if raw.starts_with(b"Yaz0") { write_safely(&szs, &raw)?; } else { write_safely(&szs, &mkw_formats::archive::yaz0_pack(&a.write(), 16))?; }
-            let img = shot(&e.file, previews, &gpu);
+            let img = if e.file.ends_with(crate::race::TESTED) { None } else { shot(&e.file, previews, &gpu) };
             if let Some(i) = &img {
                 let s = image::imageops::resize(i, PIC.0, PIC.1, image::imageops::FilterType::Triangle);
                 write_safely(&out.join(format!("p/{n:04}.tex")), &tex::encode(14, &tex::Image { w: PIC.0, h: PIC.1, rgba: s.into_raw() })?)?;

@@ -4,12 +4,13 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
-use windows::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+use windows::Win32::UI::Input::XboxController::XINPUT_GAMEPAD;
 
 use crate::dist::{self, Dist};
 use crate::drive::{BUTTONS, Drive, Shown};
 use crate::jobs::{Job, finished};
 use crate::theme::{icon as ic, *};
+use crate::race::{Hud, Pads, Race, mapped};
 use crate::{App, Page, play};
 
 type Res<T> = Result<T, String>;
@@ -71,26 +72,23 @@ pub fn under(l: &[Shown], at: [f32; 2]) -> Option<(usize, usize)> {
 pub struct Live {
     pub drive: Option<Drive>, job: Option<Job<Res<PathBuf>>>, at: std::sync::Arc<dist::Progress>, tex: Option<egui::TextureHandle>, pub shown: Vec<Shown>, looked: f64, picking: bool, narrow: bool, quiet: bool,
     pub trip: Option<Trip>, pub section: Option<u32>, pub seen: bool, pub chosen: Option<(String, String)>, since: Option<Instant>, saved: bool, pub fps: f32, /** The way there failed once, and the game was started anew for it. */ again: bool, /** The entry of the list gone to last; several share a number. */ place: &'static str,
+    pub race: Option<Race>, pub hud: Hud, pub pads: Pads, /** Who drives is being chosen over the running game. */ pub garage: bool, /** The list on the left: menus instead of tracks. */ pub menus: bool, pub find: String, pub full: bool, pub was_full: bool, /** Since when another page is open, and whether the race has to be paused for it. */ left: Option<(Instant, bool)>,
 }
+impl Live { pub fn job_idle(&self) -> bool { self.job.is_none() } }
 /// A folder of its own for the game's settings and saves, with a copy of the player's save so that everything they unlocked is there.
 pub fn home(set: &crate::settings::Settings) -> PathBuf {
     let u = std::path::absolute(crate::settings::crash_file().with_file_name("Live game")).unwrap_or_default().join("User"); let end = "Wii/title/00010004/524d4345/data/rksys.dat"; let to = u.join(end);
     if !to.is_file() && let Some(from) = [play::save_file(&set.dolphin), crate::settings::crash_file().with_file_name("Test game").join("User").join(end)].iter().find(|p| p.is_file()) { _ = std::fs::create_dir_all(to.parent().unwrap()); _ = std::fs::copy(from, &to); } u
 }
 /// What the keyboard and an Xbox controller hold down.
-fn held(ctx: &egui::Context, keys: bool) -> ([u8; 2], [f32; 2]) {
+fn held(ctx: &egui::Context, keys: bool, g: Option<XINPUT_GAMEPAD>, gas: bool) -> ([u8; 2], [f32; 2]) {
     let (mut on, mut stick) = ([0u8; 2], [0f32; 2]); let mut press = |n: &str| { let b = BUTTONS.iter().find(|b| b.0 == n).unwrap(); on[b.1] |= b.2; };
     if keys { ctx.input(|i| {
         for (k, n) in [(Key::Enter, "A"), (Key::X, "A"), (Key::Backspace, "B"), (Key::Z, "B"), (Key::Space, "L"), (Key::C, "X"), (Key::P, "Start"), (Key::ArrowUp, "Up"), (Key::ArrowDown, "Down"), (Key::ArrowLeft, "Left"), (Key::ArrowRight, "Right")] { if i.key_down(k) { press(n); } }
         if i.modifiers.shift { press("R"); }
         for (k, a, v) in [(Key::ArrowLeft, 0, -1.), (Key::ArrowRight, 0, 1.), (Key::ArrowUp, 1, 1.), (Key::ArrowDown, 1, -1.)] { if i.key_down(k) { stick[a] += v; } }
     }); }
-    let mut s = XINPUT_STATE::default();
-    if ctx.input(|i| i.focused) && unsafe { XInputGetState(0, &mut s) } == 0 {
-        let g = s.Gamepad; for (bit, n) in [(0x1000, "A"), (0x2000, "B"), (0x4000, "X"), (0x8000, "Y"), (0x10, "Start"), (0x1, "Up"), (0x2, "Down"), (0x4, "Left"), (0x8, "Right"), (0x100, "L"), (0x200, "R"), (0x20, "Z")] { if g.wButtons.0 & bit > 0 { press(n); } }
-        if g.bLeftTrigger > 60 { press("L"); } if g.bRightTrigger > 60 { press("R"); }
-        for (a, v) in [(0, g.sThumbLX), (1, g.sThumbLY)] { let v = v as f32 / 32767.; if v.abs() > 0.2 { stick[a] = v; } }
-    }
+    if let Some(g) = g { let (o, st) = mapped(&g, gas); for k in 0..2 { on[k] |= o[k]; if st[k] != 0. { stick[k] = st[k]; } } }
     (on, stick)
 }
 impl App {
@@ -100,13 +98,15 @@ impl App {
         if self.live.job.is_some() || !self.dolphin_ready(ctx) { return; }
         self.keep_shared(ctx); if self.cups.open.is_none() { self.look_for_dists(); }
         let d = self.cups.open.as_ref().map(|o| o.1.clone()).unwrap_or_else(|| Dist { name: "Live".into(), ..Default::default() });
-        let l = &mut self.live; l.drive = None; l.seen = false; l.shown.clear(); if l.trip.is_none() { l.trip = l.section.and_then(|s| here(s, l.place)).map(Trip::new); } else if let Some(t) = &l.trip { l.trip = Some(Trip::new(t.to)); } l.section = None; l.at = Default::default(); let at = l.at.clone();
+        let mut d = d; let race = self.live.race.is_some(); if race { match self.race_entry() { Ok(e) => { let n = d.cups.iter().map(|c| c.tracks.len()).sum::<usize>(); d.cups.push(dist::Cup { name: "Live".into(), tracks: vec![e] }); d.start = dist::Start::Track(n as u32); } Err(e) => { self.live.race = None; return self.say(ctx, e); } } }
+        let l = &mut self.live; l.drive = None; l.seen = false; l.garage = false; l.hud = Default::default(); l.shown.clear(); if race { l.trip = None; } else if l.trip.is_none() { l.trip = l.section.and_then(|s| here(s, l.place)).map(Trip::new); } else if let Some(t) = &l.trip { l.trip = Some(Trip::new(t.to)); } l.section = None; l.at = Default::default(); let at = l.at.clone();
         let (game, pics) = (self.set.game.clone(), self.set.library.join("previews")); let out = std::path::absolute(self.set.output.join(dist::folder(&d.name))).unwrap_or_default();
-        let o = play::Options { pad: play::Pad::GameCube, live: true, ..self.set.play.clone() };
+        let o = play::Options { pad: play::Pad::GameCube, live: true, race, cpus: if race && self.live.race.as_ref().is_some_and(|r| r.at.is_some()) { 0 } else { self.set.play.cpus }, ..self.set.play.clone() };
         self.live.job = Some(Job::start(ctx, "Getting the game ready", move || dist::build(&d, &game, &pics, &out, &o, &at).map(|b| b.start)));
     }
-    pub fn live_stop(&mut self) { let l = &mut self.live; l.drive = None; l.section = None; l.seen = false; l.shown.clear(); l.trip = None; }
-    pub fn live_go(&mut self, to: Screen) { self.live.trip = Some(Trip::new(to)); self.live.again = false; self.live.chosen = None; }
+    pub fn live_stop(&mut self) { let l = &mut self.live; l.drive = None; l.hud = Default::default(); l.garage = false; l.section = None; l.seen = false; l.shown.clear(); l.trip = None; }
+    /// From a race the way to a menu begins with a new start: no license was chosen in it.
+    pub fn live_go(&mut self, to: Screen) { if self.live.race.take().is_some() { self.live.drive = None; } self.live.trip = Some(Trip::new(to)); self.live.again = false; self.live.chosen = None; }
     pub fn poll_live(&mut self, ctx: &egui::Context) {
         if let Some(r) = finished(&mut self.live.job) {
             let user = home(&self.set); self.live.saved = user.join("Wii/title/00010004/524d4345/data/rksys.dat").is_file();
@@ -114,9 +114,10 @@ impl App {
             match r.and_then(|f| Drive::start(&self.set.dolphin, &f, &user, Some(sound))) { Ok(d) => { self.live.drive = Some(d); self.live.since = Some(Instant::now()); } Err(e) => self.say(ctx, e) }
         }
         let Some(d) = &mut self.live.drive else { return };
-        if !d.running() { self.live_stop(); return self.say(ctx, "The game stopped by itself. A change in this distribution may be the cause"); }
-        // away from the page it costs nothing to leave it standing, but nobody holds its buttons
-        if self.page != Page::Live { d.pad([0; 2], [0.; 2]); }
+        if !d.running() { self.live_stop(); let s = if self.live.race.is_some() { "The game stopped by itself. This track or something it uses may be the cause: Problems on the track's page may say more" } else { "The game stopped by itself. A change in this distribution may be the cause" }; return self.say(ctx, s); }
+        // away from the page a race waits, and nobody holds the buttons
+        if self.page == Page::Live { if self.live.left.take().is_some() { self.live.hud.back = Some(Instant::now()); } return; } let laps = self.live.race.as_ref().map_or(0, |r| r.laps); let on = self.live.hud.driving(laps); let (t, pause) = *self.live.left.get_or_insert((Instant::now(), on));
+        let push = pause && t.elapsed().as_millis() < 150; if push { ctx.request_repaint(); } d.pad(if push { bits("Start") } else { [0; 2] }, [0.; 2]);
     }
     /// Takes the newest picture, passes on the buttons and goes where it was asked to.
     fn live_tick(&mut self, ctx: &egui::Context, keys: bool) {
@@ -126,12 +127,16 @@ impl App {
             let i = egui::ColorImage::from_rgba_unmultiplied([608, 456], &b); match &mut l.tex { Some(t) => t.set_partial([0, 0], i, egui::TextureOptions::LINEAR), None => l.tex = Some(ctx.load_texture("live", i, egui::TextureOptions::LINEAR)) }
         }
         l.fps = l.fps * 0.95 + 0.05 / ctx.input(|i| i.stable_dt).max(0.001);
-        let (mut on, stick) = held(ctx, keys); let up = l.since.map_or(0., |s| s.elapsed().as_secs_f32());
+        let laps = l.race.as_ref().map_or(0, |r| r.laps); if l.race.is_some() { l.hud.take(&d.state()); }
+        let g = l.pads.read().filter(|_| l.pads.fake.is_some() || ctx.input(|i| i.focused)); l.pads.note(g); let again = l.race.is_some() && l.pads.now & 0x20 > 0; let gas = self.set.triggers && l.hud.driving(laps); let (mut on, mut stick) = if l.garage { ([0; 2], [0.; 2]) } else { held(ctx, keys, g, gas) }; let up = l.since.map_or(0., |s| s.elapsed().as_secs_f32());
         // the very first start makes a save file, which wants to be agreed to
-        if !l.saved && up < 45. && (up * 2.) as u32 % 3 == 0 { on[1] |= 0x40; } if l.saved && let Some(t) = &mut l.trip { let (b, end) = t.step(d); on = b; match end { Some(true) => { l.place = t.to.name; l.trip = None; } Some(false) => if l.again { l.trip = None; l.again = false; stuck = true; } else { l.again = true; anew = true; }, None => {} } }
+        if !l.saved { if up < 45. && (up * 2.) as u32 % 3 == 0 { on[1] |= 0x40; } let f = home(&self.set).join("Wii/title/00010004/524d4345/data/rksys.dat"); anew = std::fs::metadata(f).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))); }
+        // the flight over the track is skipped
+        if l.race.is_some() && !l.hud.begun && l.section.is_some() { (on, stick) = (if up % 0.8 < 0.12 { bits("A") } else { [0; 2] }, [0.; 2]); }
+        let late = l.race.is_some() && l.hud.late(up); let lost = l.hud.again.is_some_and(|t| t.elapsed().as_secs() > 15); if l.saved && let Some(t) = &mut l.trip { let (b, end) = t.step(d); on = b; match end { Some(true) => { l.place = t.to.name; l.trip = None; } Some(false) => if l.again { l.trip = None; l.again = false; stuck = true; } else { l.again = true; anew = true; }, None => {} } }
         d.pad(on, stick);
         // some screens leave the game in a state it doesn't come out of; a new start takes three seconds
-        if anew { return self.live_start(ctx); } if stuck { return self.say(ctx, "The game doesn't open this screen just now"); }
+        if anew || lost { return self.live_start(ctx); } if again { return self.race_again(ctx); } if late { return self.say(ctx, "The race hasn't begun after 45 seconds. This track may be more than the game can take"); } if stuck { return self.say(ctx, "The game doesn't open this screen just now"); }
         if now - l.looked < 0.12 { return; } l.looked = now; l.section = d.section();
         l.shown = d.shown();
     }
@@ -143,7 +148,8 @@ impl App {
     pub fn live_page(&mut self, ui: &mut Ui) {
         let q = p(); let ctx = ui.ctx().clone(); let mut go = None;
         egui::Panel::left("live screens").default_size(270.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| {
-            title(ui, "Screens"); note(ui, "Pick one to go straight there."); ui.add_space(4.);
+            ui.horizontal(|ui| for (k, n) in [(false, "Race"), (true, "Menus")] { if ui.selectable_label(self.live.menus == k, egui::RichText::new(n).font(bold(16.))).clicked() { self.live.menus = k; } }); ui.add_space(6.);
+            if !self.live.menus { return self.race_list(ui); } note(ui, "Pick a screen to go straight there."); ui.add_space(4.);
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| { let mut group = ""; for s in SCREENS { if s.group != group { group = s.group; head(ui, group); } if item(ui, ic::MONITOR_PLAY, q.accent, s.name, if self.live.trip.as_ref().is_some_and(|t| t.to == s) { "..." } else { "" }, self.live.section.and_then(|n| here(n, self.live.place)) == Some(s)).clicked() { go = Some(s); } } });
         });
         if let Some(n) = go { self.live_go(n); if self.live.drive.is_none() { self.live_start(&ctx); } }
@@ -153,25 +159,35 @@ impl App {
     fn live_side(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         title(ui, "The game"); let name = self.cups.open.as_ref().map(|o| o.1.name.clone());
         note(ui, match &name { Some(n) => format!("Mario Kart Wii with {n}, as it really is. Nobody sees it but you, and it closes with the studio."), None => "Mario Kart Wii as it came. Open a distribution to see yours.".into() }); ui.add_space(6.);
-        if self.live.drive.is_none() { if self.live.job.is_none() && primary(ui, &format!("{}  Start the game", ic::PLAY)).clicked() { self.live_start(ctx); } }
+        if self.live.drive.is_none() {}
         else {
-            if wide(ui, &format!("{}  Show my changes", ic::ARROWS_CLOCKWISE)).on_hover_text("Starts the game again with everything you changed, and comes back to this screen").clicked() { self.live_start(ctx); }
+            if !self.live.garage && self.driver_cards(ui) { self.live.garage = true; }
+            if wide(ui, &format!("{}  Full screen   F11", ic::CORNERS_OUT)).clicked() { self.live.full = true; }
+            if self.live.race.is_some() { self.race_side(ui, ctx); } else if wide(ui, &format!("{}  Show my changes   F5", ic::ARROWS_CLOCKWISE)).on_hover_text("Starts the game again with everything you changed, and comes back to this screen").clicked() { self.live_start(ctx); }
             if wide(ui, &format!("{}  Stop", ic::STOP)).clicked() { self.live_stop(); }
         }
         let mut loud = !self.live.quiet; if ui.checkbox(&mut loud, "Sound").on_hover_text("From the next start").changed() { self.live.quiet = !loud; }
         let mut wide_ = !self.live.narrow; if ui.checkbox(&mut wide_, "Widescreen").changed() { self.live.narrow = !wide_; }
+        head(ui, "Controller"); note(ui, if self.live.pads.here() { "Your Xbox controller is connected." } else { "No Xbox controller found. Plug one in any time." });
+        if ui.checkbox(&mut self.set.triggers, "Triggers are gas and brake").on_hover_text("While racing: right trigger drives, left brakes, A or the right shoulder drifts, B or the left shoulder uses the item. Off: A drives, B brakes, right trigger drifts, left trigger uses the item").changed() { _ = self.set.save(); }
+        note(ui, if self.set.triggers { "RT gas, LT brake, A drift, B item, X look back, cross for tricks, View races again" } else { "A gas, B brake, RT drift, LT item, X look back, cross for tricks, View races again" });
         head(ui, "Change what you see"); ui.checkbox(&mut self.live.picking, "Click parts to change them").on_hover_text("Hold Ctrl for the same without this switch");
         if let Some((l, n)) = self.live.chosen.clone() { note(ui, format!("{}: {n}", crate::menus::words(&l))); if wide(ui, &format!("{}  Change this part", ic::PENCIL_SIMPLE)).clicked() && !self.live_edit(&l, &n) { self.say(ctx, "This part isn't in any menu file the studio knows"); } }
         head(ui, "Keys"); for (k, t) in [("Arrows", "Choose, steer"), ("Enter, X", "OK, drive"), ("Backspace, Z", "Back, brake"), ("Shift", "Drift"), ("Space", "Item"), ("C", "Look back"), ("P", "Pause")] { ui.horizontal(|ui| { key(ui, k); ui.label(dim(t)); }); }
-        note(ui, "An Xbox controller works too.");
         if self.live.drive.is_some() { note(ui, format!("{:.0} pictures a second", self.live.fps)); }
     }
+    /// Nothing but the game.
+    pub fn live_full(&mut self, ui: &mut Ui, ctx: &egui::Context) { self.live_view(ui, ctx); if ctx.input(|i| i.pointer.time_since_last_movement()) > 2. { ctx.set_cursor_icon(egui::CursorIcon::None); } else { ui.painter().text(ui.max_rect().right_top() + vec2(-16., 14.), Align2::RIGHT_TOP, "Esc leaves the full screen", body(14.), Color32::WHITE); } }
     fn live_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if self.live.job.is_none() && (self.live.drive.is_none() || self.live.garage) {
+            if self.live.drive.is_some() { self.live_tick(ctx, false); } else { let l = &mut self.live; let g = l.pads.read().filter(|_| l.pads.fake.is_some() || ctx.input(|i| i.focused)); l.pads.note(g); ctx.request_repaint_after(std::time::Duration::from_millis(30)); }
+            let b = self.live.pads.now; if b > 0 { self.cast_pad(b); } return self.garage_page(ui);
+        }
         let q = p(); let all = ui.available_rect_before_wrap(); let shape = if self.live.narrow { 4. / 3. } else { 16. / 9. }; let size = if all.width() / all.height() > shape { vec2(all.height() * shape, all.height()) } else { vec2(all.width(), all.width() / shape) };
         let r = Rect::from_center_size(all.center(), size); let resp = ui.allocate_rect(r, Sense::click()); if resp.clicked() { resp.request_focus(); } if resp.has_focus() { ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: false })); } let typing = ctx.text_edit_focused();
         ui.painter().rect_filled(r, 10., Color32::BLACK); let say = |ui: &Ui, s: String, y: f32| ui.painter().text(r.center() + vec2(0., y), Align2::CENTER_CENTER, s, body(17.), Color32::from_gray(200));
         if self.live.job.is_some() { let a = &self.live.at; let s = a.what.lock().unwrap().clone(); say(ui, format!("Building your version. {s}"), 0.); ctx.request_repaint_after(std::time::Duration::from_millis(100)); return; }
-        if self.live.drive.is_none() { say(ui, "The real game, live in here. Every menu, just as it's drawn.".into(), -34.); let b = Rect::from_center_size(r.center() + vec2(0., 16.), vec2(190., 42.)); if ui.put(b, egui::Button::new(egui::RichText::new(format!("{}  Start the game", ic::PLAY)).font(bold(16.)).color(q.on_accent)).fill(q.accent)).clicked() { self.live_start(ctx); } return; }
+        if self.live.drive.is_none() { return; }
         self.live_tick(ctx, !typing);
         if !self.live.seen { say(ui, "The game is starting".into(), 0.); return; }
         if let Some(t) = &self.live.tex { ui.painter().image(t.id(), r, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE); }

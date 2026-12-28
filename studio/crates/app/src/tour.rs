@@ -7,8 +7,14 @@ use mkw_formats::kmp::{get_u16, get_vec};
 
 use crate::compare::{Change, Kind};
 use crate::course::Course;
+use crate::race::From;
 use crate::{App, Lens, Page};
+use windows::Win32::UI::Input::XboxController::{XINPUT_GAMEPAD, XINPUT_GAMEPAD_BUTTON_FLAGS};
 
+fn pad(b: u16, l: u8, r: u8, x: i16) -> XINPUT_GAMEPAD { XINPUT_GAMEPAD { wButtons: XINPUT_GAMEPAD_BUTTON_FLAGS(b), bLeftTrigger: l, bRightTrigger: r, sThumbLX: x, ..Default::default() } }
+
+/// The average colour of the game's picture.
+fn shade(a: &mut App) -> Vec<String> { let b = a.live.drive.as_mut().and_then(|d| d.frame()).unwrap_or_default(); (0..3).map(|k| (b.iter().skip(k).step_by(4).map(|v| *v as u64).sum::<u64>() / (b.len() as u64 / 4).max(1)).to_string()).collect() }
 pub struct Tour { dir: PathBuf, n: usize, wait: u32, pub fake: Vec<Event>, log: String, was: Vec<u8>, at: (usize, usize), kept: Vec<String>, start: std::time::Instant }
 impl Tour {
     pub fn from_env() -> Option<Self> {
@@ -325,6 +331,33 @@ impl Tour {
             713 => { a.files.choose("driver_model.brres"); a.frame_file(); let b = a.files.bounds(); self.ok(&format!("bounds {b:?}"), true); self.wait = 20; }
             714 => self.snap(ctx, "97-driver"),
             715 => { self.ok("finished", true); self.end(ctx); }
+            // racing in the window, with a controller that isn't there
+            800 => { self.ok(&format!("a real controller is seen: {}", { a.live.pads.read(); a.live.pads.here() }), true); if let Some(p) = std::env::var_os("MKW_STUDIO_TOUR_DIST") { a.open_dist(p.into()); } (a.set.play.character, a.set.play.vehicle, a.set.triggers) = (0, 19, false); a.page = Page::Live; self.wait = 90; }
+            801 => { self.ok(&format!("{} pictures of drivers and vehicles, {:?}", a.garage.faces.iter().flatten().count(), a.garage.names.iter().step_by(7).collect::<Vec<_>>()), a.garage.faces.iter().flatten().count() == 60); self.snap(ctx, "80-garage"); }
+            802 => { for b in [8, 0x200] { a.cast_pad(b); } let o = &a.set.play; self.ok(&format!("the controller picks {}", a.driver_line()), o.character == 7 && o.vehicle == 22); self.kept = vec![o.character.to_string(), o.vehicle.to_string()]; a.race_live(ctx, From::Open, None); self.start = std::time::Instant::now(); }
+            803 | 813 | 817 => { let t = self.start.elapsed().as_secs_f32(); if !(a.live.hud.begun && a.live.seen) && t < 60. && (a.live.drive.is_some() || !a.live.job_idle()) { self.n = n; self.wait = 2; return; } self.ok(&format!("the race begins after {t:.1}s ({:?})", a.toast), a.live.hud.begun); if !a.live.hud.begun { self.end(ctx); }
+                if n == 803 { let m = |a: &mut App, at: u32| a.live.drive.as_mut().unwrap().memory(at, 4).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap())); let r = m(a, 0x809B_8F68); let got = [m(a, r + 0x20 + 8 + 12).to_string(), m(a, r + 0x20 + 8 + 8).to_string()]; self.ok(&format!("the chosen driver and vehicle are in the race: {got:?}, asked for {:?}", self.kept), got[..] == self.kept[..]); }
+                if n == 817 { let (p, was) = (a.live.hud.at, a.live.race.as_ref().unwrap().at.unwrap().0); self.ok(&format!("it starts where it was asked to, {:.0} off", (p - was).with_y(0.).length()), (p - was).with_y(0.).length() < 1500.); } }
+            804 => { a.live.pads.fake = Some(pad(0x1000, 0, 0, 0)); self.start = std::time::Instant::now(); self.at.0 = 0; }
+            805 => { if a.live.hud.time < 6. && self.start.elapsed().as_secs() < 25 { self.n = 805; self.wait = 2; return; } let h = &a.live.hud; self.ok(&format!("A drives: speed {:.0}, {} of {}, lap {}, {:.0} pictures a second", h.speed, h.place, h.of, h.lap, a.live.fps), h.speed > 40. && h.of == 12); self.was = h.yaw.to_le_bytes().to_vec(); self.kept = shade(a); self.snap(ctx, "81-race"); }
+            806 => { a.live.pads.fake = Some(pad(0x1000, 0, 0, 32767)); self.wait = 100; }
+            807 => { let y = f32::from_le_bytes(self.was[..4].try_into().unwrap()); self.ok(&format!("the stick steers: {:.2} to {:.2}", y, a.live.hud.yaw), (a.live.hud.yaw - y).abs() > 0.15); a.set.triggers = true; a.live.pads.fake = Some(pad(0, 0, 255, 0)); self.wait = 200; }
+            808 => { self.ok(&format!("the right trigger drives: speed {:.0}, driving {}", a.live.hud.speed, a.live.hud.driving(3)), a.live.hud.driving(3)); a.live.pads.fake = Some(pad(0x10, 0, 0, 0)); self.wait = 15; }
+            809 => { a.live.pads.fake = Some(pad(0, 0, 0, 0)); self.wait = 90; }
+            810 => { self.ok("Start pauses", !a.live.hud.driving(3)); self.snap(ctx, "82-paused"); }
+            811 => { a.live.pads.fake = Some(pad(0x20, 0, 0, 0)); self.start = std::time::Instant::now(); self.wait = 3; }
+            812 => { a.live.pads.fake = Some(pad(0, 0, 0, 0)); self.ok(&format!("the View button asks for the race again (without a new start: {})", a.live.hud.again.is_some()), !a.live.hud.begun); }
+            814 => { a.live.pads.fake = Some(pad(0, 0, 255, 0)); if a.live.hud.time < 5. && self.start.elapsed().as_secs() < 40 { self.n = 814; self.wait = 2; return; } let (was, now) = (std::mem::take(&mut self.kept), shade(a)); let far = was.iter().zip(&now).map(|(a, b)| (a.parse::<i32>().unwrap() - b.parse::<i32>().unwrap()).abs()).max().unwrap_or(999); self.ok(&format!("the race again is on the same track, by its colours: {was:?} and {now:?}"), far < 35); a.live.full = true; self.wait = 40; }
+            815 => { self.ok("the whole screen", a.live.full); self.snap(ctx, "83-full"); }
+            816 => { a.live.full = false; let h = &a.live.hud; let at = (h.at + glam::Vec3::Y * 60., h.yaw); a.live.race.as_mut().unwrap().at = Some(at); a.live_start(ctx); self.start = std::time::Instant::now(); }
+            818 => { if a.live.hud.time < 1. && self.start.elapsed().as_secs() < 90 { self.n = 818; self.wait = 2; return; } let at = a.live.hud.at; a.page = Page::Track; a.focus(at, 2500.); self.wait = 60; }
+            819 => { self.snap(ctx, "84-there"); a.page = Page::Live; self.wait = 40; }
+            820 => { self.ok("the race waited while another page was open", !a.live.hud.driving(3)); a.live.garage = true; self.wait = 30; }
+            821 => { self.snap(ctx, "85-change-driver"); }
+            822 => { a.live_go(crate::live::SCREENS[7]); if a.live.drive.is_none() { a.live_start(ctx); } a.live.pads.fake = Some(pad(0, 0, 0, 0)); self.start = std::time::Instant::now(); }
+            823 => { if (a.live.trip.is_some() || a.live.drive.is_none()) && self.start.elapsed().as_secs() < 50 { self.n = 823; self.wait = 3; return; } self.ok(&format!("from a race to a menu in {:.1}s", self.start.elapsed().as_secs_f32()), a.live.section == Some(0x48)); a.live.menus = true; self.wait = 20; }
+            824 => self.snap(ctx, "86-menu"),
+            825 => { a.live_stop(); self.ok("finished", true); self.end(ctx); }
             // the live game: every screen that can be gone to
             600 => { if let Some(p) = std::env::var_os("MKW_STUDIO_TOUR_DIST") { a.open_dist(p.into()); } a.page = Page::Live; if let Some(n) = std::env::var_os("MKW_STUDIO_TOUR_SCREENS") { self.at.0 = n.to_string_lossy().parse().unwrap_or(0); } a.live_start(ctx); self.start = std::time::Instant::now(); self.at.1 = 0; }
             601 => { if !a.live.seen && self.start.elapsed().as_secs() < 70 { self.n = 601; self.wait = 5; return; } self.ok(&format!("the game shows a picture after {:.1}s ({:?})", self.start.elapsed().as_secs_f32(), a.toast), a.live.seen); self.snap(ctx, "90-live"); self.start = std::time::Instant::now(); if !a.live.seen { self.end(ctx); } }

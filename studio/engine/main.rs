@@ -426,7 +426,9 @@ extern "C" fn frame(to: u32, clear: u32) {
     if asked != 0 && s.moving == 0 && screen() != !0 {
         let id = asked & 0xFF;
         poke(ask, 0);
-        (s.open, s.ours) = (false, false);
+        (s.open, s.ours) = (false, id == VS);
+        // the same race again: the last track, with the settings as they were
+        if id == VS { race(); }
         if id == TITLE && screen() == TITLE { s.open = true; } else { s.own = true; change_raw(r32(SECTION_MGR), id); s.own = false; }
     }
     if s.open && s.moving == 0 && screen() == TITLE {
