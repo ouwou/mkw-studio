@@ -6,7 +6,7 @@ exclude = ["mockup", "engine"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.95"
-version = "0.1.0"
+version = "0.2.0"
 
 [workspace.dependencies]
 mkw-formats = { path = "crates/formats" }

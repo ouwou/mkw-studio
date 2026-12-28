@@ -27,10 +27,10 @@ fn options(d: &Desk, a: A) -> Res<Options> {
     if let Some(n) = a.text("level") { o.level = index(&["easy", "normal", "hard"], n, "level")?; } if let Some(n) = a.text("items") { o.items = index(&["balanced", "aggressive", "strategic", "none"], n, "kind of items")?; } o.auto_drift = a.on("auto_drift", o.auto_drift); Ok(o)
 }
 fn home() -> PathBuf { crate::settings::crash_file().with_file_name("Test game") }
-fn dolphin(d: &Desk) -> Res<PathBuf> { if d.set.dolphin.is_file() { return Ok(d.set.dolphin.clone()); } play::find_dolphin().ok_or_else(|| "Dolphin wasn't found. Give its place with setup.".into()) }
+pub fn dolphin(d: &Desk) -> Res<PathBuf> { if d.set.dolphin.is_file() { return Ok(d.set.dolphin.clone()); } play::find_dolphin().ok_or_else(|| "Dolphin wasn't found. Give its place with setup.".into()) }
 /// Puts a tested distribution back to the player's own settings.
 pub fn back_to_normal(set: &Settings, x: &(PathBuf, Dist)) { _ = dist::build(&x.1, &set.game, &set.library.join("previews"), &x.0, &set.play, &Default::default()); }
-fn end(d: &mut Desk) { d.drive = None; d.playing = None; if let Some(x) = d.built.take() { back_to_normal(&d.set, &x); } }
+fn end(d: &mut Desk) { d.drive = None; d.live = false; d.playing = None; if let Some(x) = d.built.take() { back_to_normal(&d.set, &x); } }
 fn start(d: &mut Desk, a: A) -> Res<Out> {
     d.game_ready()?; let dol = dolphin(d)?; let mut o = options(d, a)?; end(d); let home = std::path::absolute(home()).map_err(|e| e.to_string())?; let mut race = true;
     let file = if a.text("what") == Some("distribution") {
@@ -43,9 +43,9 @@ fn start(d: &mut Desk, a: A) -> Res<Out> {
     };
     // the game's first start ever makes a save file and then goes to the menu: once that's written, start again
     let save = home.join("User/Wii/title/00010004/524d4345/data/rksys.dat"); let mut fresh = !save.is_file();
-    d.drive = Some(Drive::start(&dol, &file, &home.join("User"))?); let mut t = Instant::now(); let mut there = false; let mut pushed = Instant::now();
+    d.drive = Some(Drive::start(&dol, &file, &home.join("User"), None)?); let mut t = Instant::now(); let mut there = false; let mut pushed = Instant::now();
     while t.elapsed().as_secs() < if fresh { 40 } else if race { 75 } else { 14 } { std::thread::sleep(Duration::from_millis(300)); d.tell((t.elapsed().as_secs_f32() / 30.).min(0.95), if fresh { "The game makes its first save file" } else { "The game is starting" });
-        if fresh { if std::fs::metadata(&save).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))) { fresh = false; d.drive = None; d.drive = Some(Drive::start(&dol, &file, &home.join("User"))?); t = Instant::now(); continue; } if pushed.elapsed().as_millis() > 1500 { pushed = Instant::now(); _ = d.drive.as_mut().unwrap().press("A", 0.12); } } let g = d.drive.as_mut().unwrap(); if !g.running() { end(d); return Err("Dolphin closed by itself while starting. If this is a track, ask track_check; objects that need another course are a common cause.".into()); } if race { let s = g.state(); if s.race && s.time > -3.9 { there = true; break; } if s.race && pushed.elapsed().as_millis() > 900 { pushed = Instant::now(); _ = g.press("A", 0.12); } } }
+        if fresh { if std::fs::metadata(&save).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))) { fresh = false; d.drive = None; d.drive = Some(Drive::start(&dol, &file, &home.join("User"), None)?); t = Instant::now(); continue; } if pushed.elapsed().as_millis() > 1500 { pushed = Instant::now(); _ = d.drive.as_mut().unwrap().press("A", 0.12); } } let g = d.drive.as_mut().unwrap(); if !g.running() { end(d); return Err("Dolphin closed by itself while starting. If this is a track, ask track_check; objects that need another course are a common cause.".into()); } if race { let s = g.state(); if s.race && s.time > -3.9 { there = true; break; } if s.race && pushed.elapsed().as_millis() > 900 { pushed = Instant::now(); _ = g.press("A", 0.12); } } }
     let mut o = look(d, A(&Value::Null))?; if race && !there { o.say = json!({"warning": "The race hasn't begun after 75 seconds. The track may crash the game: see the picture.", "state": o.say}); } Ok(o)
 }
 fn ready(d: &mut Desk) -> Res<&mut Drive> { let on = d.drive.as_ref().map(Drive::running); match on { Some(true) => Ok(d.drive.as_mut().unwrap()), Some(false) => { end(d); Err("The game has stopped by itself. That usually means it crashed.".into()) } None => Err("No game is running. Use play_start.".into()) } }

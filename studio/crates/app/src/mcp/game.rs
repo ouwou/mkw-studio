@@ -9,7 +9,7 @@ use mkw_models::{brres::Brres, font::Font, import, layout::{Anim, Control, Key, 
 use serde_json::{Value, json};
 
 use super::{A, Desk, Out, Res, Tool, colour, fits, hex, part, pic, round, seen, track::inside};
-use crate::{actors::{self, Who}, dist::{self, Cup, Dist, Entry, Mod, Progress, Start}, effects, files, film, letters, library, maker, menus::{self, FONTS, Look, Menu}, play::{CHARACTERS, SLOTS, VEHICLES}, rules::{self, ITEMS, STATS, WHO}, screens, songs, texts};
+use crate::{actors::{self, Who}, compare, dist::{self, Cup, Dist, Entry, Mod, Progress, Start}, effects, files, film, letters, library, maker, menus::{self, FONTS, Look, Menu}, play::{CHARACTERS, SLOTS, VEHICLES}, rules::{self, ITEMS, STATS, WHO}, screens, songs, texts};
 
 /// Files of a menu as they were and as they became.
 pub type Change = Vec<(String, Option<Vec<u8>>, Vec<u8>)>;
@@ -44,7 +44,7 @@ pub const TOOLS: &[Tool] = &[
 // ---- distributions
 pub fn source(d: &Desk, at: &str) -> PathBuf { files::source(&d.set, d.dist.as_ref().map(|x| &x.1), at).0 }
 /// The open distribution as it is on disk now, as the studio's window may have changed it.
-fn open(d: &mut Desk) -> Res<&mut (PathBuf, Dist)> {
+pub fn open(d: &mut Desk) -> Res<&mut (PathBuf, Dist)> {
     if let Some((p, x)) = &mut d.dist { if p.is_file() { *x = Dist::load(p)?; } } else { let dir = d.set.library.join("distributions"); let p = dir.join("My Distribution.json"); std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?; let x = if p.is_file() { Dist::load(&p)? } else { fresh("My Distribution") }; x.save(&p)?; d.dist = Some((p, x)); }
     Ok(d.dist.as_mut().unwrap())
 }
@@ -107,6 +107,11 @@ fn dist_edit(d: &mut Desk, a: A) -> Res<Out> {
 pub fn build(d: &mut Desk, x: &Dist, out: &Path, o: &crate::play::Options) -> Res<dist::Built> {
     d.game_ready()?; let at = Progress::default(); let (game, prev) = (d.set.game.clone(), d.set.library.join("previews")); let d: &Desk = d; let token = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|s| { let h = s.spawn(|| { let r = dist::build(x, &game, &prev, out, o, &at); token.store(true, std::sync::atomic::Ordering::Relaxed); r }); let mut n = 0; while !token.load(std::sync::atomic::Ordering::Relaxed) && !h.is_finished() { std::thread::sleep(std::time::Duration::from_millis(50)); n += 1; if n % 20 == 0 { let (a, b) = (at.done.load(std::sync::atomic::Ordering::Relaxed), at.all.load(std::sync::atomic::Ordering::Relaxed)); tell(d, a as f32 / b.max(1) as f32, &at.what.lock().unwrap().clone()); } } h.join().unwrap_or_else(|_| Err("Building went wrong inside the studio.".into())) })
+}
+/// Writes what `compare::restore` found, and saves the open distribution as it is in memory now.
+pub fn settle(d: &mut Desk, l: compare::Undone) -> Res<()> {
+    let (p, x) = d.dist.as_mut().ok_or("No distribution is open.")?; for (at, b) in l { let f = x.own.join(&at); d.kept.push((f.clone(), std::fs::read(&f).ok())); match b { Some(b) => { std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?; crate::vfs::write_safely(&f, &b)?; } None => if f.is_file() { std::fs::remove_file(&f).map_err(|e| e.to_string())?; } } }
+    x.save(p)?; d.menu = None; Ok(())
 }
 fn tell(d: &Desk, k: f32, s: &str) { d.tell(k, s); }
 fn dist_build(d: &mut Desk, a: A) -> Res<Out> {

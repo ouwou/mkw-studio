@@ -14,12 +14,12 @@ use crate::{App, vfs};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
-pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, pub pad: Pad, /** Taken from the track. */ #[serde(skip)] pub laps: u32 }
+pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, pub pad: Pad, /** Taken from the track. */ #[serde(skip)] pub laps: u32, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 pub enum Pad { Auto, GameCube, WiiRemote }
 impl Pad { pub fn wii_remote(self) -> bool { match self { Pad::Auto => uses_wii_remote(), p => p == Pad::WiiRemote } } }
 impl Default for Options {
-    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, pad: Pad::Auto, laps: 3 } }
+    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, pad: Pad::Auto, laps: 3, live: false } }
 }
 /// Name and weight class: 0 light, 1 medium, 2 heavy.
 pub const CHARACTERS: [(&str, u32); 24] = [("Mario", 1), ("Baby Peach", 0), ("Waluigi", 2), ("Bowser", 2), ("Baby Daisy", 0), ("Dry Bones", 0), ("Baby Mario", 0), ("Luigi", 1), ("Toad", 0), ("Donkey Kong", 2), ("Yoshi", 1), ("Wario", 2), ("Baby Luigi", 0), ("Toadette", 0), ("Koopa Troopa", 0), ("Daisy", 1), ("Peach", 1), ("Birdo", 1), ("Diddy Kong", 1), ("King Boo", 2), ("Bowser Jr.", 1), ("Dry Bowser", 2), ("Funky Kong", 2), ("Rosalina", 2)];
@@ -32,7 +32,8 @@ pub const CODE: u32 = 0x8000_2A00;
 pub const JOIN: u32 = CODE + 0x40;
 const TABLE: u32 = CODE + 0x80;
 /// Turns an address in the American game's StaticR.rel into a place in the file.
-fn in_file(a: u32) -> usize { (a - 0x8060_408C + 0xF_812C) as usize }
+pub fn in_memory(i: usize) -> u32 { i as u32 + (0x8060_408C - 0xF_812C) }
+pub fn in_file(a: u32) -> usize { (a - 0x8060_408C + 0xF_812C) as usize }
 pub fn jump(from: u32, to: u32, link: bool) -> u32 { 0x4800_0000 | (to.wrapping_sub(from) & 0x3FF_FFFC) | link as u32 }
 
 /// The race itself, as (offset into the game's race settings, value).
@@ -99,7 +100,7 @@ pub fn dolphin_user(exe: &Path) -> PathBuf {
     if !app.is_dir() && old.is_dir() { old } else { app }
 }
 /// The game's save. Without one the first start ends in the menu instead of the race.
-fn save_file(exe: &Path) -> PathBuf {
+pub fn save_file(exe: &Path) -> PathBuf {
     let user = std::env::var_os("MKW_STUDIO_DOLPHIN_USER").map(PathBuf::from).unwrap_or_else(|| dolphin_user(exe)); let ini = std::fs::read_to_string(user.join("Config/Dolphin.ini")).unwrap_or_default();
     let nand = ini.lines().filter_map(|l| l.split_once('=')).find(|x| x.0.trim() == "NANDRootPath").map(|x| PathBuf::from(x.1.trim())).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| user.join("Wii")); nand.join("title/00010004/524d4345/data/rksys.dat")
 }
@@ -161,7 +162,7 @@ pub fn choose(ui: &mut Ui, label: &str, tip: &str, v: &mut u32, names: &mut dyn 
     });
 }
 impl App {
-    fn dolphin_ready(&mut self, ctx: &egui::Context) -> bool {
+    pub fn dolphin_ready(&mut self, ctx: &egui::Context) -> bool {
         if self.set.dolphin.is_file() { return true; }
         if let Some(d) = find_dolphin() { self.set.dolphin = d; _ = self.set.save(); return true; }
         self.settings_open = true;

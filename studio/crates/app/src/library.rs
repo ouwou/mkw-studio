@@ -66,12 +66,15 @@ pub fn stage(r: &mut Renderer, c: &Course) -> Vec<Item> {
     items
 }
 /// One picture from anywhere, looking along `dir`. `wide` is the height of the view in radians.
-pub fn look(r: &mut Renderer, items: &[Item], solid: &[mkw_models::render::Flat], over: &[mkw_models::render::Flat], eye: Vec3, dir: Vec3, wide: f32, w: u32, h: u32) -> Result<image::RgbaImage, String> {
+pub fn look(r: &mut Renderer, items: &[Item], solid: &[mkw_models::render::Flat], over: &[mkw_models::render::Flat], eye: Vec3, dir: Vec3, wide: f32, w: u32, h: u32) -> Result<image::RgbaImage, String> { look_on(r, items, solid, over, eye, dir, wide, w, h, [0.32, 0.5, 0.72, 1.]) }
+/// The same in front of a colour of choice.
+#[allow(clippy::too_many_arguments)]
+pub fn look_on(r: &mut Renderer, items: &[Item], solid: &[mkw_models::render::Flat], over: &[mkw_models::render::Flat], eye: Vec3, dir: Vec3, wide: f32, w: u32, h: u32, back: [f32; 4]) -> Result<image::RgbaImage, String> {
     let dir = dir.normalize_or(Vec3::NEG_Z);
     let up = if dir.y.abs() > 0.99 { Vec3::NEG_Z } else { Vec3::Y };
     let rt = dir.cross(up).normalize();
     let look = Mat4::from_cols(rt.extend(0.), rt.cross(dir).extend(0.), (-dir).extend(0.), Vec4::W).transpose();
-    let v = View { clip: Mat4::perspective_infinite_reverse_rh(wide, w as f32 / h as f32, 20.) * Mat4::look_to_rh(eye, dir, up), look, eye, style: Style::Rendered, cut: 1e9, back: [0.32, 0.5, 0.72, 1.] };
+    let v = View { clip: Mat4::perspective_infinite_reverse_rh(wide, w as f32 / h as f32, 20.) * Mat4::look_to_rh(eye, dir, up), look, eye, style: Style::Rendered, cut: 1e9, back };
     let (t, _) = r.draw(0, [w * 2, h * 2], &v, items, solid, over, 0.);
     let i = r.read(&t)?;
     let mut big = image::RgbaImage::from_raw(i.w, i.h, i.rgba).ok_or("picture")?;

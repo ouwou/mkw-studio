@@ -36,6 +36,10 @@ pub struct Cups {
 pub fn is_retro(n: &str) -> bool { ["SNES ", "N64 ", "GBA ", "GCN ", "DS ", "3DS ", "Wii U ", "MK8 ", "MK7 ", "MKT ", "Tour ", "GP ", "DX "].iter().any(|x| n.starts_with(x)) }
 pub fn entry(t: &Track, tags: Vec<String>) -> Entry { Entry { file: t.path.clone(), name: without_version(&t.name).join(" "), by: t.by.clone(), tags, slot: t.slot.unwrap_or(dist::AUTO), ..Default::default() } }
 
+impl Cups {
+    /// This is what the file on disk says now.
+    pub fn is_saved(&mut self, d: Dist) { self.last = d; }
+}
 impl App {
     fn dist_folder(&self) -> PathBuf { self.set.library.join("distributions") }
     pub fn dists_changed(&mut self) { self.cups.looked = false; }

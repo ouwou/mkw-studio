@@ -176,6 +176,18 @@ impl Brsar {
         let r = c.next();
         Ok((w, l.iter().enumerate().map(|(i, x)| [*x, r.as_ref().map_or(*x, |r| r[i])]).collect()))
     }
+    /// The recording as it is stored: the channels' descriptions and samples.
+    pub fn stored(&self, id: Id) -> Result<Vec<u8>> {
+        let w = self.wave(id)?; let (info, ch) = self.parts(self.at(id)?)?; let mut out = self.data.get(info..info + 16).ok_or(CUT)?.to_vec();
+        for (ad, at) in ch { out.extend(self.data.get(ad..ad + 46).ok_or(CUT)?); out.extend(self.data.get(at..at + w.room).ok_or(CUT)?); } Ok(out)
+    }
+    /// Takes a recording over from another copy of the same archive, exactly as it is there.
+    pub fn copy_from(&mut self, from: &Self, id: Id) -> Result<()> {
+        let b = from.stored(id)?; for at in self.waves.get(&id).ok_or("There is no such recording")?.clone() {
+            let (info, ch) = self.parts(at)?; let room = (b.len() - 16) / ch.len().max(1); if ch.is_empty() || (b.len() - 16) % ch.len() > 0 || room < 46 { return Err("The two archives hold different recordings".into()); }
+            self.data[info..info + 16].copy_from_slice(&b[..16]); for (c, (ad, to)) in b[16..].chunks_exact(room).zip(ch) { self.data[ad..ad + 46].copy_from_slice(&c[..46]); self.data.get_mut(to..to + room - 46).ok_or(CUT)?.copy_from_slice(&c[46..]); }
+        } Ok(())
+    }
     /// How many samples fit into a recording's place.
     pub fn fits(&self, id: Id) -> Result<usize> { Ok(self.wave(id)?.room / 8 * 14) }
     /// Puts other samples in a recording's place, wherever it's stored. A looping one repeats as a whole.

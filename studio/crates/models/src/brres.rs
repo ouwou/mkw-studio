@@ -482,6 +482,26 @@ impl Model {
         for (id, parts) in &self.mixed { n[*id] = parts.iter().fold(Mat4::ZERO, |a, (x, w)| a + world[*x] * self.bones[*x].inverse * *w); }
         Some(n)
     }
+    /// The space it takes, through all of its movement: a saved pose may be much smaller than what is seen.
+    pub fn room(&self) -> (Vec3, Vec3) {
+        let Some(a) = &self.anims.motion else { return (self.min, self.max) };
+        let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        for k in 0..8 {
+            let Some(n) = self.moving(a.frames as f32 / 60. * k as f32 / 8.) else { continue };
+            for v in &self.verts { let p = n[v.node as usize].transform_point3(v.pos.into()); if p.is_finite() { lo = lo.min(p); hi = hi.max(p); } }
+        }
+        if lo.x > hi.x { (self.min, self.max) } else { (lo, hi) }
+    }
+    /// Stops it in the moment it is seen best: some only grow, or fly in, while they move.
+    pub fn hold(&mut self) {
+        let Some(frames) = self.anims.motion.as_ref().map(|a| a.frames) else { return };
+        let best = (0..8).filter_map(|k| {
+            let n = self.moving(frames as f32 / 60. * k as f32 / 8.)?;
+            let (lo, hi) = self.verts.iter().map(|v| n[v.node as usize].transform_point3(v.pos.into())).filter(|p| p.is_finite()).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |a, p| (a.0.min(p), a.1.max(p)));
+            (lo.x <= hi.x).then(|| ((hi - lo).length(), n, lo, hi))
+        }).reduce(|a, b| if b.0 > a.0 * 1.3 { b } else { a });
+        if let Some((_, n, lo, hi)) = best { (self.nodes, self.min, self.max) = (n, lo, hi); self.anims.motion = None; }
+    }
     /// The picture a layer wears at a time, if it changes.
     pub fn wears(&self, mat: usize, layer: usize, time: f32) -> Option<&str> {
         let m = &self.materials[mat].name;

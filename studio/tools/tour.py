@@ -13,5 +13,5 @@ exe=os.environ.get('MKW_STUDIO_EXE') or os.path.join(os.path.dirname(os.path.abs
 d=u.CreateDesktopW('mkwtest',None,None,0,0x1FF,None); s=SI(); s.cb=C.sizeof(SI); s.desk='mkwtest'; p=PI()
 cmd=f'"{os.path.abspath(exe)}"'+''.join(f' "{os.path.abspath(a)}"' for a in sys.argv[2:])
 assert k.CreateProcessW(None,C.create_unicode_buffer(cmd),None,None,False,0,None,None,C.byref(s),C.byref(p)),C.get_last_error()
-if k.WaitForSingleObject(p.hp,28000): k.TerminateProcess(p.hp,1); print('took too long, stopped')
+if k.WaitForSingleObject(p.hp,int(os.environ.get('MKW_STUDIO_TOUR_MS','28000'))): k.TerminateProcess(p.hp,1); print('took too long, stopped')
 print(open(log,encoding='utf8').read().encode('ascii','replace').decode() if os.path.exists(log) else 'no log')

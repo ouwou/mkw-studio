@@ -56,7 +56,7 @@ pub fn describe(at: &str) -> Option<(usize, String)> {
     if low == "race" { return Some((4, if stem == "Common" { "Items, shared objects and effects".into() } else { stem.replace('_', " ") })); }
     Some((if low.starts_with("race") { 4 } else { 5 }, stem.replace('_', " ")))
 }
-fn models(a: &Archive, b: &Brres, path: &str) -> Vec<Result<Model, String>> {
+pub fn models(a: &Archive, b: &Brres, path: &str) -> Vec<Result<Model, String>> {
     let shared: BTreeMap<String, Arc<Image>> = if b.textures().is_empty() { a.entries.iter().filter(|e| e.path != path && e.path.ends_with(".brres")).filter_map(|e| Brres::parse(e.data.as_ref()?).ok()).flat_map(|o| o.textures().into_iter().filter_map(|t| Some((t.name.clone(), Arc::new(o.image(&t, "").ok()?)))).collect::<Vec<_>>()).collect() } else { BTreeMap::new() };
     b.list("3DModels(NW4R)").map(|f| Model::load(b, Some(&f.name), &|n| shared.get(n).cloned())).collect()
 }
@@ -71,6 +71,17 @@ pub fn recolour(i: &mut Image, [hue, sat, light]: [f32; 3]) {
         let g = t.dot(vec3(0.3, 0.59, 0.11));
         let o = (Vec3::splat(g) + (t - Vec3::splat(g)) * (1. + sat)) * (1. + light);
         for n in 0..3 { p[n] = o[n].clamp(0., 255.) as u8; }
+    }
+}
+impl Files {
+    /// Nothing that was read stays, because the files have changed.
+    pub fn forget(&mut self) { self.open = None; self.pics.clear(); }
+    /// For the self-test: what is shown and how large it is.
+    pub fn bounds(&self) -> Option<(Vec3, Vec3, Vec<String>)> { self.open.as_ref().map(|o| (o.min, o.max, o.parts.iter().filter(|p| p.model.is_some()).map(|p| format!("{}/{}{} {:?} {:?}", p.path, p.model.as_ref().unwrap().1.name, if p.hidden { " hidden" } else { "" }, p.model.as_ref().unwrap().1.min, p.model.as_ref().unwrap().1.max)).collect())) }
+    /// Shows one part of the open file.
+    pub fn choose(&mut self, part: &str) {
+        let Some(o) = &mut self.open else { return }; let Some(i) = o.parts.iter().position(|p| p.path == part) else { return }; let hide = |m: &Option<(usize, Arc<Model>)>| m.as_ref().is_some_and(|m| m.1.name.contains("shadow") || m.1.name.contains("_lod"));
+        if o.parts[i].model.is_some() && o.parts.iter().filter(|p| p.model.is_some()).count() > 4 { for p in &mut o.parts { if p.model.is_some() { p.hidden = p.path != part || hide(&p.model); } } } if let Some(n) = o.parts[i].pics.first().map(|p| p.0.clone()) { self.pick = Some((i, n)); }
     }
 }
 impl App {
@@ -110,11 +121,10 @@ impl App {
         f.open = Some(Open { at: at.into(), file, own, parts, min: Vec3::ZERO, max: Vec3::ZERO });
         self.frame_file();
     }
-    fn frame_file(&mut self) {
+    pub fn frame_file(&mut self) {
         let Some(o) = &mut self.files.open else { return };
         let v: Vec<_> = o.parts.iter().filter(|p| !p.hidden).filter_map(|p| p.model.as_ref()).filter(|m| !m.1.verts.is_empty()).collect();
-        o.min = v.iter().fold(Vec3::INFINITY, |a, m| a.min(m.1.min));
-        o.max = v.iter().fold(Vec3::NEG_INFINITY, |a, m| a.max(m.1.max));
+        (o.min, o.max) = v.iter().map(|m| m.1.room()).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |a, m| (a.0.min(m.0), a.1.max(m.1)));
         if v.is_empty() { (o.min, o.max) = (Vec3::ZERO, Vec3::ONE); }
         (self.files.zoom, self.files.yaw, self.files.pitch, self.files.spin) = (1., 0.7, 0.25, true);
     }

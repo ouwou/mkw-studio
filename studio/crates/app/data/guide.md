@@ -48,6 +48,35 @@ Your copy of the game is never changed. The build is a separate folder.
 - **Music** takes mp3, ogg, flac, wav, m4a and the game's own format.
 - **Laps** can be set for each track.
 
+## Opening somebody's mod | import finished mod friend zip riivolution my stuff changes compare before after revert recolour
+Drop a mod on the window, as a .zip or a folder, or use **Open a finished mod** on the **Changes** page. The studio copies everything into a distribution of your own. The mod you opened stays as it was.
+- **Made with this studio**: cups, track names, tags, songs, texts and player colours all come back, ready to change.
+- **Made for Riivolution**: every file that its list puts on the disc is taken. If it has several options, all of them are.
+- **A folder of changed game files** works too. They're matched by name.
+### Before and after
+**Changes** lists everything that is different from the game: each character, vehicle, item, menu, picture, text, song, voice, video and rule. The same thing in many files is listed once.
+- Click something to see it large. Pull the white line to go between before and after.
+- **Change it**, or a double click, opens the right editor.
+- **Back to the game's own** undoes only that one thing. Menu screens that share a look go back together; it says how many.
+- Hold Ctrl to choose several, or press Ctrl A. You can then put them all back, or give many pictures another colour at once.
+Ctrl Z takes back what you do on this page.
+
+## The game, live | live menus browse screens real click edit running dolphin preview
+**Live** runs the real Mario Kart Wii with your distribution inside the studio's window. What you see is what the game draws.
+- Pick a screen on the left to go straight there, or walk through the menus with the keys or an Xbox controller.
+- The first screen takes about ten seconds: the game starts and your license is chosen. After that it's a few seconds each.
+- The endings aren't in the list, because the game only shows them after a finished cup. Their films are under **Game files**, Videos.
+- Turn on **Click parts to change them**, or hold Ctrl, and point at anything. A click opens that part in the menu editor.
+- **Show my changes** starts the game again with what you changed, and goes back to the same screen.
+The live game has its own save, copied from yours the first time. Nothing you do in it touches your real one.
+
+## Giving it to a friend | share package zip netplay online together send version
+**Pack for a friend** on the **Changes** page makes one .zip. Your friend unpacks it and opens **START.bat**. The first time, it asks where their game and Dolphin are.
+- The game itself is not in it. Everyone needs their own copy.
+- The .zip does hold every file you changed, and those are partly the game's own. Mind who you send it to.
+- The **version** in its READ ME is the same only for exactly the same files. To play together online, everyone needs the same version, the same game file and the same Dolphin.
+- A friend with the studio can drop the .zip on its window and go on from there.
+
 ## Why did my track break? | problem crash freeze bug fix help
 ### The game freezes while loading
 - An object's model file is missing from the track. **Health check** in the editor lists this.
@@ -343,6 +372,9 @@ Add any song under **Sound**: the studio converts it, finds the length, and can 
 ## Sound effects and voices | brsar sfx engine voice
 All effects, engine noises and voices are in one archive: sound/revo_kart.brsar. Under **Sound**, choose **Effects and voices** to hear each one and swap it for your own.
 Sounds that belong together are loaded together. A replacement should be about as long as the original or shorter, since the game has little memory for them.
+
+## Colours of players in menus | highlight glow selection yellow blue p1 p2 cursor frame
+The game marks what each player has chosen with a coloured, shining frame: yellow for player 1, blue for 2, red for 3, green for 4. **Changes**, **Colours** sets them. Each has three colours: the shine goes from the first to the second, and the third is the glow around it.
 
 ## Changing the menus | screens layout brlyt brlan brctr buttons text move picture interface hud
 Open **Game files**, **Menus and pictures**, and pick a menu, such as the single-player ones or the race screen. You see it as the game draws it.

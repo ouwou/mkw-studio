@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}};
 use std::time::{Duration, Instant, SystemTime};
 
-use windows::{Win32::{Foundation::{CloseHandle, HANDLE}, System::{Diagnostics::Debug::ReadProcessMemory, JobObjects::*, Memory::{MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQueryEx}, StationsAndDesktops::*, Threading::*}}, core::{HSTRING, PCWSTR, PWSTR}};
+use windows::{Win32::{Foundation::{CloseHandle, HANDLE}, System::{Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory}, JobObjects::*, Memory::{MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQueryEx}, StationsAndDesktops::*, Threading::*}}, core::{HSTRING, PCWSTR, PWSTR}};
 type Res<T> = Result<T, String>;
 /// Buttons of a GameCube controller as the pretend one sends them.
 pub const BUTTONS: [(&str, usize, u8); 13] = [("A", 1, 0x40), ("B", 1, 0x20), ("X", 1, 0x80), ("Y", 1, 0x10), ("L", 1, 0x04), ("R", 1, 0x08), ("Z", 1, 0x02), ("Start", 0, 0x08), ("Picture", 0, 0x01), ("Up", 0, 0x10), ("Right", 0, 0x20), ("Down", 0, 0x40), ("Left", 0, 0x80)];
@@ -37,22 +37,26 @@ fn serve(first: UdpSocket, others: Vec<SocketAddr>, pad: Arc<Mutex<Pad>>, stop: 
         std::thread::sleep(Duration::from_millis(8));
     }
 }
+const FRAME: usize = 608 * 456 * 2;
+/// One part of a menu as it stands on the screen: its layout, and the corners of every pane. The middle of the screen is 0, 0.
+#[derive(Clone, Debug)]
+pub struct Shown { pub layout: String, pub panes: Vec<(String, [[f32; 2]; 4])> }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct Racer { pub place: u8, pub progress: f32, pub lap: u16, pub at: [f32; 3], pub speed: f32 }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct State { pub race: bool, /** Seconds since the start signal, below zero in the countdown. */ pub time: f32, pub racers: Vec<Racer> }
-pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, was: HashMap<usize, ([f32; 3], f32)>, snapped: Option<Instant> }
+pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, was: HashMap<usize, ([f32; 3], f32)>, snapped: Option<Instant>, /** A license is chosen: most menus show its Mii and crash without one. */ pub licensed: bool }
 // only ever used from one thread at a time
 unsafe impl Send for Drive {}
 impl Drive {
     /// Starts Dolphin where nobody sees it. `user` is a folder of its own for settings and saves.
-    pub fn start(dolphin: &Path, file: &Path, user: &Path) -> Res<Self> {
+    pub fn start(dolphin: &Path, file: &Path, user: &Path, live: Option<u32>) -> Res<Self> {
         let conf = user.join("Config"); std::fs::create_dir_all(&conf).map_err(|e| e.to_string())?;
         let u = UdpSocket::bind(("127.0.0.1", 0)).map_err(|e| format!("The pretend controller couldn't start: {e}"))?; let port = u.local_addr().map_err(|e| e.to_string())?.port(); let others: Vec<SocketAddr> = own_addresses().into_iter().map(|a| (a, port).into()).collect(); let places: String = others.iter().map(|a| format!("pad:{a};")).collect();
         for (n, t) in [("DSUClient.ini", format!("[Server]\nEnabled = True\nEntries = pad:127.0.0.1:{port};{places}\n")), ("Hotkeys.ini", "[Hotkeys]\nDevice = DSUClient/0/pad\nGeneral/Take Screenshot = `Share`\n".into()),
             ("GCPadNew.ini", "[GCPad1]\nDevice = DSUClient/0/pad\nButtons/A = `Cross`\nButtons/B = `Circle`\nButtons/X = `Square`\nButtons/Y = `Triangle`\nButtons/Z = `R2`\nButtons/Start = `Options`\nMain Stick/Up = `Left Y+`\nMain Stick/Down = `Left Y-`\nMain Stick/Left = `Left X-`\nMain Stick/Right = `Left X+`\nTriggers/L = `L1`\nTriggers/R = `R1`\nD-Pad/Up = `Pad N`\nD-Pad/Down = `Pad S`\nD-Pad/Left = `Pad W`\nD-Pad/Right = `Pad E`\n".into()),
-            ("Dolphin.ini", "[Analytics]\nPermissionAsked = True\nEnabled = False\n[AutoUpdate]\nUpdateTrack = \n[DSP]\nVolume = 0\n[Core]\nSIDevice0 = 6\nSIDevice1 = 0\nWiimoteSource0 = 0\n[Input]\nBackgroundInput = True\n[Interface]\nConfirmStop = False\nUsePanicHandlers = False\nHotkeysRequireFocus = False\n[General]\nHotkeysRequireFocus = False\n".into()),
-            ("WiimoteNew.ini", "[Wiimote1]\nSource = 0\n[Wiimote2]\nSource = 0\n[Wiimote3]\nSource = 0\n[Wiimote4]\nSource = 0\n[BalanceBoard]\nSource = 0\n".into()), ("GFX.ini", "[Settings]\nInternalResolution = 2\n".into())] { let p = conf.join(n); if n != "GFX.ini" || !p.is_file() { std::fs::write(p, t).map_err(|e| e.to_string())?; } }
+            ("Dolphin.ini", "[Analytics]\nPermissionAsked = True\nEnabled = False\n[AutoUpdate]\nUpdateTrack = \n[DSP]\nVolume = {}\n[Core]\nSIDevice0 = 6\nSIDevice1 = 0\nWiimoteSource0 = 0\n[Input]\nBackgroundInput = True\n[Interface]\nConfirmStop = False\nUsePanicHandlers = False\nHotkeysRequireFocus = False\n[General]\nHotkeysRequireFocus = False\n".replace("{}", &live.unwrap_or(0).to_string())),
+            ("WiimoteNew.ini", "[Wiimote1]\nSource = 0\n[Wiimote2]\nSource = 0\n[Wiimote3]\nSource = 0\n[Wiimote4]\nSource = 0\n[BalanceBoard]\nSource = 0\n".into()), ("GFX.ini", if live.is_some() { "[Settings]\nInternalResolution = 2\n[Hacks]\nXFBToTextureEnable = False\nDeferEFBCopies = False\n".into() } else { "[Settings]\nInternalResolution = 2\n".to_owned() })] { let p = conf.join(n); if live.is_some() || n != "GFX.ini" || !p.is_file() { std::fs::write(p, t).map_err(|e| e.to_string())?; } }
         let (pad, stop) = (Arc::new(Mutex::new(Pad::default())), Arc::new(AtomicBool::new(false))); let met = Arc::new(AtomicBool::new(false)); { let (p, s, m) = (pad.clone(), stop.clone(), met.clone()); std::thread::spawn(move || serve(u, others, p, s, m)); }
         let w = |e: windows::core::Error| { format!("Dolphin couldn't start: {}", e.message()) }; let name = HSTRING::from(format!("mkwstudio{}", std::process::id()));
         unsafe {
@@ -64,7 +68,7 @@ impl Drive {
             CreateProcessW(PCWSTR::null(), Some(PWSTR(line.as_mut_ptr())), None, None, false, CREATE_SUSPENDED, None, PCWSTR::null(), &si, &mut pi).map_err(w)?;
             // it goes when the studio goes
             _ = AssignProcessToJobObject(job, pi.hProcess); ResumeThread(pi.hThread); _ = CloseHandle(pi.hThread);
-            Ok(Self { proc: pi.hProcess, job, desk, pad, stop, met, user: user.into(), m1: 0, m2: 0, started: Instant::now(), was: HashMap::new(), snapped: None })
+            Ok(Self { proc: pi.hProcess, job, desk, pad, stop, met, user: user.into(), m1: 0, m2: 0, started: Instant::now(), was: HashMap::new(), snapped: None, licensed: false })
         }
     }
     pub fn running(&self) -> bool { unsafe { WaitForSingleObject(self.proc, 0).0 == 258 } }
@@ -85,6 +89,45 @@ impl Drive {
     }
     /// A picture of the game's screen, taken by Dolphin itself.
     pub fn picture(&mut self) -> Res<image::RgbImage> { self.snap(); loop { std::thread::sleep(Duration::from_millis(60)); if let Some(r) = self.developed() { return r; } } }
+    /// Seconds since it was started.
+    pub fn age(&self) -> f32 { self.started.elapsed().as_secs_f32() }
+    /// Everything the controller does at once.
+    pub fn pad(&self, on: [u8; 2], stick: [f32; 2]) { let mut p = self.pad.lock().unwrap(); (p.on, p.stick) = (on, stick); }
+    /// The picture on the game's screen right now, 608 x 456, as the console itself keeps it. Only for a live game.
+    pub fn frame(&mut self) -> Option<Vec<u8>> {
+        let at = self.word(0x8038_2824); if !(0x9000_0000..0x9400_0000 - FRAME as u32).contains(&at) { return None; } let b = self.memory(at, FRAME)?; let mut o = Vec::with_capacity(FRAME * 2);
+        let c = |v: i32| (v >> 10).clamp(0, 255) as u8;
+        for q in b.as_chunks::<4>().0 { let (u, v) = (q[1] as i32 - 128, q[3] as i32 - 128); let (r, g, b) = (1634 * v, -401 * u - 833 * v, 2066 * u); for y in [q[0], q[2]] { let y = (y as i32 - 16) * 1192 + 512; o.extend([c(y + r), c(y + g), c(y + b), 255]); } }
+        Some(o)
+    }
+    /// The number of the menu that is on screen.
+    pub fn section(&mut self) -> Option<u32> { let m = self.word(0x809B_D508); if m == 0 { return None; } let s = self.word(m); (s > 0).then(|| self.word(s)) }
+    /// Asks the studio's code in the game for another menu.
+    pub fn go(&mut self, to: u32) -> bool {
+        if self.word(crate::dist::ENGINE_AT) != 0x4D4B_5745 { return false; } let at = self.m2 + (crate::dist::ENGINE_AT + 12 - 0x9000_0000) as u64; let v = (0x100 | to).to_be_bytes();
+        unsafe { WriteProcessMemory(self.proc, at as *const _, v.as_ptr().cast(), 4, None).is_ok() }
+    }
+    /// Everything on the menu that is on screen, from back to front.
+    pub fn shown(&mut self) -> Vec<Shown> {
+        let mut out = vec![]; let m = self.word(0x809B_D508); let s = if m > 0 { self.word(m) } else { 0 }; if s == 0 { return out; }
+        for i in 0..self.word(s + 0x37C).min(11) { let p = self.word(s + 0x354 + i * 4); if p > 0 { self.group(p + 0x24, &mut out, 0); } } out
+    }
+    fn group(&mut self, at: u32, out: &mut Vec<Shown>, deep: usize) {
+        let (list, n) = (self.word(at), self.word(at + 0x10)); if list == 0 || n > 400 || deep > 4 { return; }
+        for i in 0..n {
+            let c = self.word(list + i * 4); if c == 0 { continue; } let Some(b) = self.memory(c, 0x174) else { continue }; if b[0x80] != 0 { continue; } self.group(c + 0x68, out, deep + 1);
+            let name: String = b[0xD0..0x111].iter().take_while(|x| **x > 0).map(|x| *x as char).collect(); let root = u32::from_be_bytes(b[0xBC..0xC0].try_into().unwrap());
+            if name.len() < 3 || !name.chars().all(|c| c.is_ascii_graphic()) || !(0x8000_0000..0x9400_0000).contains(&root) { continue; }
+            let mut s = Shown { layout: name.trim_end_matches(".brlyt").rsplit('/').next().unwrap().into(), panes: vec![] }; self.pane(root, &mut s, 0); if !s.panes.is_empty() { out.push(s); }
+        }
+    }
+    fn pane(&mut self, at: u32, out: &mut Shown, deep: usize) {
+        if deep > 12 || out.panes.len() > 200 { return; } let Some(b) = self.memory(at, 0xD8) else { return }; let f = |o: usize| f32::from_be_bytes(b[o..o + 4].try_into().unwrap()); let w = |o: usize| u32::from_be_bytes(b[o..o + 4].try_into().unwrap());
+        if b[0xBB] & 1 == 0 || b[0xB8] == 0 { return; } let (wide, high) = (f(0x4C), f(0x50)); let (x0, y0) = (-wide * (b[0xBA] % 3) as f32 / 2., high * (b[0xBA] / 3) as f32 / 2.);
+        let c = [(0., 0.), (wide, 0.), (wide, -high), (0., -high)].map(|(x, y)| { let (x, y) = (x0 + x, y0 + y); [f(0x84) * x + f(0x88) * y + f(0x90), f(0x94) * x + f(0x98) * y + f(0xA0)] });
+        if wide > 0. && high > 0. && c.iter().flatten().all(|v| v.abs() < 5000.) { out.panes.push((b[0xBC..0xCC].iter().take_while(|x| **x > 0).map(|x| *x as char).collect(), c)); }
+        let mut k = w(0x18); for _ in 0..w(0x10).min(100) { if k == at + 0x14 || k < 0x8000_0000 { break; } self.pane(k - 4, out, deep + 1); k = self.word(k); }
+    }
     fn raw(&self, at: u64, n: usize) -> Option<Vec<u8>> { let mut b = vec![0u8; n]; unsafe { ReadProcessMemory(self.proc, at as *const _, b.as_mut_ptr().cast(), n, None).ok()?; } Some(b) }
     fn find(&mut self) { unsafe { let mut at = 0u64; let mut m = MEMORY_BASIC_INFORMATION::default(); while VirtualQueryEx(self.proc, Some(at as *const _), &mut m, size_of_val(&m)) > 0 {
         let base = m.BaseAddress as u64; if m.State == MEM_COMMIT && m.Type == MEM_MAPPED { if m.RegionSize == 0x200_0000 && self.m1 == 0 && self.raw(base, 3).is_some_and(|b| b == b"RMC") { self.m1 = base; } else if m.RegionSize == 0x400_0000 && self.m2 == 0 { self.m2 = base; } } at = base + m.RegionSize as u64; if at == 0 { break; } } } }

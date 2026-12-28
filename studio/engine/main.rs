@@ -11,7 +11,8 @@ use gfx::*;
 use pack::*;
 use words::*;
 
-/// Filled in by the studio: where the pack file goes, right below this code.
+/// Filled in by the studio: where the pack file goes, right below this code. The last word is a letter box:
+/// the studio writes 0x100 + the number of a screen there while the game runs, and the game goes to it.
 #[unsafe(no_mangle)] #[unsafe(link_section = ".head")]
 pub static HEAD: [u32; 4] = [0x4D4B_5745, 0, 0, 0];
 
@@ -419,6 +420,15 @@ fn draw(wide: f32) {
 extern "C" fn frame(to: u32, clear: u32) {
     let s = s();
     if s.moving != 0 && screen() == s.moving && r32(r32(SECTION_MGR) + 0x30) == 0 { s.moving = 0; }
+    // the studio writes here from outside, which the compiler can't know
+    let ask = &raw const HEAD[3] as u32;
+    let asked = unsafe { (ask as *const u32).read_volatile() };
+    if asked != 0 && s.moving == 0 && screen() != !0 {
+        let id = asked & 0xFF;
+        poke(ask, 0);
+        (s.open, s.ours) = (false, false);
+        if id == TITLE && screen() == TITLE { s.open = true; } else { s.own = true; change_raw(r32(SECTION_MGR), id); s.own = false; }
+    }
     if s.open && s.moving == 0 && screen() == TITLE {
         think();
         if s.open { let sys = r32(SYSTEM); draw(if sys != 0 && r32(sys + 0x58) == 0 { 640. } else { 854. }); }

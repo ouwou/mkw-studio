@@ -5,15 +5,16 @@ use std::sync::Arc;
 use egui::{Event, Modifiers, PointerButton, Pos2, pos2, vec2};
 use mkw_formats::kmp::{get_u16, get_vec};
 
+use crate::compare::{Change, Kind};
 use crate::course::Course;
 use crate::{App, Lens, Page};
 
-pub struct Tour { dir: PathBuf, n: usize, wait: u32, pub fake: Vec<Event>, log: String, was: Vec<u8>, at: (usize, usize), start: std::time::Instant }
+pub struct Tour { dir: PathBuf, n: usize, wait: u32, pub fake: Vec<Event>, log: String, was: Vec<u8>, at: (usize, usize), kept: Vec<String>, start: std::time::Instant }
 impl Tour {
     pub fn from_env() -> Option<Self> {
-        Some(Self { dir: std::env::var_os("MKW_STUDIO_TOUR")?.into(), n: std::env::var("MKW_STUDIO_TOUR_FROM").ok().and_then(|s| s.parse().ok()).unwrap_or(0), wait: 5, fake: vec![], log: String::new(), was: vec![], at: (0, 0), start: std::time::Instant::now() })
+        Some(Self { dir: std::env::var_os("MKW_STUDIO_TOUR")?.into(), n: std::env::var("MKW_STUDIO_TOUR_FROM").ok().and_then(|s| s.parse().ok()).unwrap_or(0), wait: 5, fake: vec![], log: String::new(), was: vec![], at: (0, 0), kept: vec![], start: std::time::Instant::now() })
     }
-    fn ok(&mut self, what: &str, good: bool) { self.log += &format!("{} {what}\n", if good { "ok  " } else { "FAIL" }); }
+    fn ok(&mut self, what: &str, good: bool) { self.log += &format!("{} {what}\n", if good { "ok  " } else { "FAIL" }); _ = std::fs::write(self.dir.join("log.txt"), &self.log); }
     fn mouse(&mut self, at: Pos2, down: bool) { self.fake.push(Event::PointerMoved(at)); self.fake.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE }); }
     /// The first page, in a studio that knows nothing yet.
     pub fn first(&mut self, a: &mut App, ctx: &egui::Context) {
@@ -308,6 +309,34 @@ impl Tour {
             313 => { self.snap(ctx, "64-video"); }
             314 => { let p = self.dir.join("still.png"); _ = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 90])).save(&p); a.replace_film(ctx, p); }
             315 => { if a.film_busy() { self.n = 315; self.wait = 5; return; } let m = a.films.open.as_ref().unwrap(); self.ok("a picture became a video", m.2 && m.1.picture(10).is_ok_and(|i| i.rgba[2].abs_diff(90) < 25)); self.end(ctx); }
+            // a finished mod: opening, comparing, changing, taking back
+            700 => { let f = std::path::PathBuf::from(std::env::var_os("MKW_STUDIO_TOUR_MOD").unwrap_or_default()); a.open_mod(ctx, f); self.start = std::time::Instant::now(); }
+            701 => { if a.changes_busy() && self.start.elapsed().as_secs() < 60 { self.n = 701; self.wait = 2; if self.at.1 == 0 { self.at.1 = 1; self.snap(ctx, "92-opening"); } return; } self.ok(&format!("opened in {:.1}s: {} changes ({:?})", self.start.elapsed().as_secs_f32(), a.changes.all.len(), a.toast), a.changes.all.len() > 1000); a.changes.kind = Some(Kind::Character); self.start = std::time::Instant::now(); self.at.0 = 0; }
+            702 => { let l = [Kind::Character, Kind::Vehicle, Kind::Item, Kind::Screen, Kind::Picture, Kind::Letters, Kind::Text, Kind::Colour, Kind::Video, Kind::Course, Kind::Song]; if self.at.0 >= l.len() { self.n = 704; return; } let k = l[self.at.0]; a.changes.kind = Some(k); a.changes.sel = a.changes.all.iter().filter(|c| c.kind == k).nth(if k == Kind::Screen { 40 } else { 2 }).map(Change::key); self.start = std::time::Instant::now(); self.wait = 5; }
+            703 => { if a.changes_busy() && self.start.elapsed().as_secs() < 12 { self.n = 703; self.wait = 2; return; } let k = a.changes.kind.unwrap(); let bad: Vec<String> = a.changes.pics.iter().filter(|p| p.0.1 && p.1.is_err()).map(|p| format!("{}: {}", p.0.0, p.1.as_ref().err().unwrap())).collect(); self.ok(&format!("{} drawn in {:.1}s {:?}", k.name(), self.start.elapsed().as_secs_f32(), &bad[..bad.len().min(3)]), bad.is_empty() && !a.changes_busy()); self.snap(ctx, &format!("93-{:02}-{k:?}", self.at.0)); self.at.0 += 1; self.n = 702; }
+            705 => { let l: Vec<Change> = [Kind::Character, Kind::Picture, Kind::Text, Kind::Sound, Kind::Colour, Kind::Screen].iter().filter_map(|k| a.changes.all.iter().find(|c| c.kind == *k).cloned()).collect(); self.at.0 = a.changes.all.len(); self.kept = l.iter().map(Change::key).collect(); a.put_back(ctx, &l); self.start = std::time::Instant::now(); self.wait = 6; }
+            706 => { if a.changes_busy() { self.n = 706; self.wait = 3; return; } let left: Vec<&String> = self.kept.iter().filter(|k| a.changes.all.iter().any(|c| &c.key() == *k)).collect(); let t = format!("{} things went back to the game's own; still there: {left:?} ({} of {} changes left)", self.kept.len(), a.changes.all.len(), self.at.0); let ok = left.is_empty(); self.ok(&t, ok); a.step_change(ctx, true); self.wait = 6; }
+            707 => { if a.changes_busy() { self.n = 707; self.wait = 3; return; } let n = a.changes.all.len(); self.ok(&format!("undo brings all back: {n} of {}", self.at.0), n == self.at.0); if let Some(c) = a.changes.all.iter().find(|c| c.kind == Kind::Screen && c.places[0].0.contains("MenuSingle")).cloned() { a.edit_change(ctx, &c); } self.wait = 30; }
+            708 => self.snap(ctx, "94-edit-screen"),
+            709 => { if let Some(c) = a.changes.all.iter().find(|c| c.kind == Kind::Character).cloned() { a.edit_change(ctx, &c); } self.wait = 30; }
+            710 => self.snap(ctx, "95-edit-character"),
+            711 => { a.open_file("Race/Kart/sa_bike-bds.szs"); a.page = Page::Files; self.wait = 20; }
+            712 => { self.snap(ctx, "96-kart-file"); }
+            713 => { a.files.choose("driver_model.brres"); a.frame_file(); let b = a.files.bounds(); self.ok(&format!("bounds {b:?}"), true); self.wait = 20; }
+            714 => self.snap(ctx, "97-driver"),
+            715 => { self.ok("finished", true); self.end(ctx); }
+            // the live game: every screen that can be gone to
+            600 => { if let Some(p) = std::env::var_os("MKW_STUDIO_TOUR_DIST") { a.open_dist(p.into()); } a.page = Page::Live; if let Some(n) = std::env::var_os("MKW_STUDIO_TOUR_SCREENS") { self.at.0 = n.to_string_lossy().parse().unwrap_or(0); } a.live_start(ctx); self.start = std::time::Instant::now(); self.at.1 = 0; }
+            601 => { if !a.live.seen && self.start.elapsed().as_secs() < 70 { self.n = 601; self.wait = 5; return; } self.ok(&format!("the game shows a picture after {:.1}s ({:?})", self.start.elapsed().as_secs_f32(), a.toast), a.live.seen); self.snap(ctx, "90-live"); self.start = std::time::Instant::now(); if !a.live.seen { self.end(ctx); } }
+            602 => { let l = crate::live::SCREENS; let k = self.at.0; if k >= l.len() || self.at.1 >= 6 { self.n = 604; return; } a.live_go(l[k]); self.start = std::time::Instant::now(); }
+            603 => { let l = crate::live::SCREENS[self.at.0]; let t = self.start.elapsed().as_secs_f32(); if a.live.drive.is_none() { self.ok(&format!("{} stopped the game", l.name), false); self.end(ctx); return; }
+                if t < 5.5 || a.live.trip.is_some() && t < 25. { self.n = 603; self.wait = 3; return; }
+                let p = self.dir.join(format!("live-{:02}.png", self.at.0)); if let Some(b) = a.live.drive.as_mut().and_then(|d| d.frame()) { _ = image::save_buffer(p, &b, 608, 456, image::ExtendedColorType::Rgba8); }
+                self.ok(&format!("{} ({:02x}, at {:02x?}): {} parts, {:.0} a second", l.name, l.id, a.live.section, a.live.shown.len(), a.live.fps), a.live.section == Some(l.id)); (self.at.0, self.at.1) = (self.at.0 + 1, self.at.1 + 1); self.n = 602; }
+            604 => self.snap(ctx, "90-live-screen"),
+            605 => { a.live.chosen = None; let s = a.live.shown.iter().find(|s| s.panes.len() > 2).cloned(); let ok = s.as_ref().is_some_and(|s| a.live_edit(&s.layout, &s.panes[1].0)); self.ok(&format!("a part of the screen opens in the editor: {:?}", s.map(|s| s.layout)), ok); self.wait = 20; }
+            606 => self.snap(ctx, "91-edit"),
+            607 => { a.live_stop(); self.ok("finished", true); self.end(ctx); }
             _ => {}
         }
     }

@@ -26,7 +26,7 @@ const NAMES: [(&str, &str); 45] = [("n_circuit32", "Luigi Circuit"), ("n_farm", 
     ("r_gc_beach32", "GCN Peach Beach"), ("r_ds_jungle32", "DS Yoshi Falls"), ("r_sfc_obake32", "SNES Ghost Valley 2"), ("r_64_circuit32", "N64 Mario Raceway"), ("r_64_sherbet32", "N64 Sherbet Land"), ("r_agb_beach32", "GBA Shy Guy Beach"), ("r_ds_town32", "DS Delfino Square"), ("r_gc_stadium32", "GCN Waluigi Stadium"), ("r_ds_desert32", "DS Desert Hills"), ("r_agb_kuppa32", "GBA Bowser Castle 3"), ("r_64_jungle32", "N64 DK's Jungle Parkway"), ("r_gc_circuit32", "GCN Mario Circuit"), ("r_sfc_circuit32", "SNES Mario Circuit 3"), ("r_ds_garden32", "DS Peach Gardens"), ("r_gc_mountain32", "GCN DK Mountain"), ("r_64_kuppa32", "N64 Bowser's Castle"),
     ("n_block", "Block Plaza"), ("n_venice", "Delfino Pier"), ("n_skate", "Funky Stadium"), ("n_casino", "Chain Chomp Wheel"), ("n_ryuusa", "Thwomp Desert"), ("r_sfc_battle", "SNES Battle Course 4"), ("r_agb_battle", "GBA Battle Course 3"), ("r_64_battle", "N64 Skyscraper"), ("r_gc_battle32", "GCN Cookie Land"), ("r_ds_battle", "DS Twilight House"),
     ("o_option_32", "Options menu"), ("o_wi-fi_waiting32", "Wi-Fi waiting room"), ("o_start32_fan", "Race start"), ("o_crs_in_fan", "Course introduction")];
-fn game_name(stem: &str) -> String {
+pub fn game_name(stem: &str) -> String {
     let s = stem.to_lowercase();
     let (base, last) = match s.strip_suffix("_f") { Some(b) => (b, ", last lap"), None => (s.strip_suffix("_n").unwrap_or(&s), "") };
     NAMES.iter().find(|n| n.0 == base).map_or_else(|| stem.trim_start_matches("o_").replace('_', " "), |n| format!("{}{last}", n.1))
@@ -81,6 +81,8 @@ impl App {
         let p = p.to_owned();
         self.sounds.load = Some(Job::start(ctx, "Reading the song", move || { let s = Sound::open(&p)?; let o = s.outline(500); Ok((p, s, o)) }));
     }
+    /// Plays something that has to be worked out first.
+    pub fn hear_made(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Result<(PathBuf, Sound, Vec<f32>), String> + Send + 'static) { self.sounds.speaker.stop(); self.sounds.play_when_loaded = true; self.sounds.bad = None; self.sounds.load = Some(Job::start(ctx, "Reading the sound", work)); }
     pub fn start_sound(&mut self, from: usize) {
         let Some((_, s, _)) = &self.sounds.now else { return };
         let v = if std::env::var_os("MKW_STUDIO_MUTE").is_some() { 0. } else { self.sounds.volume.unwrap_or(0.6) };

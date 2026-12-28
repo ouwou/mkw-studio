@@ -19,7 +19,7 @@ use crate::vfs::write_safely;
 mod words;
 /// The in-game browser, built from studio/engine.
 const ENGINE: &[u8] = include_bytes!("../engine.bin");
-const ENGINE_AT: u32 = 0x935D_8000;
+pub const ENGINE_AT: u32 = 0x935D_8000;
 const MEMORY_END: u32 = 0x935E_0000;
 const PIC: (u32, u32) = (320, 176);
 const PICS: u32 = 8 * PIC.0 * PIC.1 / 2;
@@ -68,6 +68,8 @@ pub struct Dist {
     pub words: BTreeMap<String, String>,
     /// Changed numbers of vehicles, characters and item odds, as `rules.rs` names them.
     pub rules: BTreeMap<String, f32>,
+    /// Changed words of the game's code, by address. The colours of players in menus are among them.
+    pub code: BTreeMap<String, u32>,
     /// Own songs normally play faster on the last lap.
     pub steady: bool,
 }
@@ -104,53 +106,77 @@ pub fn mod_files(folder: &Path, disc: &BTreeMap<String, String>) -> Vec<(String,
     mine.into_iter().collect()
 }
 pub fn word_key(file: &str, id: u32) -> String { format!("{file}/{id:X}") }
-/// Mods, changed songs and changed texts as files in `x`; answers with the patch's lines.
-fn changes(d: &Dist, game: &Path, out: &Path) -> Result<String, String> {
-    let x = out.join("x");
-    if x.exists() { std::fs::remove_dir_all(&x).map_err(|e| format!("Couldn't clear the old changes: {e}"))?; }
-    let disc = disc_files(game);
+/// Mods, changed songs and changed texts as files in `x`; answers with the patch's lines, and the size the largest kart file has in memory.
+/// What each file was made of is kept in `x.json`, so only what changed is written again.
+fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
+    let x = out.join("x"); let disc = disc_files(game);
     let mut from = BTreeMap::<String, PathBuf>::new();
     for m in d.mods.iter().filter(|m| !m.off) {
         if !m.folder.is_dir() { return Err(format!("The folder of the mod \"{}\" is gone: {}", m.name, m.folder.display())); }
         from.extend(mod_files(&m.folder, &disc));
     }
     if d.own.is_dir() { from.extend(mod_files(&d.own, &disc)); }
-    let mut made = BTreeMap::<String, Vec<u8>>::new();
-    for (name, p) in &d.songs { if let Some(at) = disc.get(&format!("sound/strm/{}", name.to_lowercase())) { made.insert(at.clone(), song(p)?); } }
-    if !d.rules.is_empty() && let Some(at) = disc.get("race/common.szs") {
-        let p = from.get(at).cloned().unwrap_or_else(|| game.join("files").join(at));
-        let mut a = Archive::parse(&std::fs::read(&p).map_err(|e| e.to_string())?)?;
-        crate::rules::apply(&mut a, &d.rules)?;
-        made.insert(at.clone(), mkw_formats::archive::yaz0_pack(&a.write(), 16));
-    }
-    if !d.effects.is_empty() && let Some(at) = disc.get("sound/revo_kart.brsar") {
-        let p = from.get(at).cloned().unwrap_or_else(|| game.join("files").join(at));
-        made.insert(at.clone(), crate::effects::apply(std::fs::read(&p).map_err(|e| e.to_string())?, &d.effects)?);
-    }
-    if !d.words.is_empty() {
-        let mut by = BTreeMap::<&str, Vec<(u32, &str)>>::new();
-        for (k, t) in &d.words { if let Some((f, id)) = k.split_once('/') && let Ok(id) = u32::from_str_radix(id, 16) { by.entry(f).or_default().push((id, t)); } }
-        let ui: Vec<&String> = disc.iter().filter(|(k, _)| k.starts_with("scene/ui/") && k.ends_with("_u.szs")).map(|x| x.1).collect();
-        let new: Vec<Result<Option<(String, Vec<u8>)>, String>> = ui.par_iter().map(|at| {
-            let p = from.get(*at).cloned().unwrap_or_else(|| game.join("files").join(at));
-            let mut a = Archive::parse(&std::fs::read(&p).map_err(|e| e.to_string())?)?;
-            let mut hit = false;
-            for (f, l) in &by {
-                let path = format!("message/{f}.bmg");
-                let Some(b) = a.get(&path) else { continue };
-                let mut m = mkw_formats::bmg::Bmg::parse(b)?;
-                for (id, t) in l { if m.get(*id).is_some_and(|x| x != *t) { m.set(*id, t); hit = true; } }
-                if hit { a.set(&path, m.write()); }
-            }
-            Ok(hit.then(|| ((*at).clone(), mkw_formats::archive::yaz0_pack(&a.write(), 16))))
-        }).collect();
-        for r in new { if let Some((at, b)) = r? { made.insert(at, b); } }
-    }
-    let e = |e: std::io::Error| format!("Couldn't write a changed file: {e}");
-    for (at, p) in &from { if !made.contains_key(at) { let to = x.join(at); std::fs::create_dir_all(to.parent().unwrap()).map_err(e)?; std::fs::copy(p, to).map_err(e)?; } }
-    for (at, b) in &made { let to = x.join(at); std::fs::create_dir_all(to.parent().unwrap()).map_err(e)?; std::fs::write(to, b).map_err(e)?; }
+    let base = |at: &str| from.get(at).cloned().unwrap_or_else(|| game.join("files").join(at));
+    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display())); let recipe = |v: &dyn std::fmt::Debug| format!("{v:?}");
+    // what each file is made of
+    let mut want: BTreeMap<String, String> = from.iter().map(|(at, p)| (at.clone(), stamp(p))).collect(); let mut tunes = BTreeMap::new();
+    for (name, p) in &d.songs { if let Some(at) = disc.get(&format!("sound/strm/{}", name.to_lowercase())) { want.insert(at.clone(), format!("song|{}", stamp(p))); tunes.insert(at.clone(), p); } }
+    let common = disc.get("race/common.szs").filter(|_| !d.rules.is_empty()); if let Some(at) = common { want.insert(at.clone(), format!("rules|{}|{}", stamp(&base(at)), recipe(&d.rules))); }
+    let voices = disc.get("sound/revo_kart.brsar").filter(|_| !d.effects.is_empty()); if let Some(at) = voices { want.insert(at.clone(), format!("sounds|{}|{}", stamp(&base(at)), d.effects.iter().map(|(k, p)| format!("{k}={}", stamp(p))).collect::<Vec<_>>().join("|"))); }
+    let ui: Vec<&String> = if d.words.is_empty() { vec![] } else { disc.iter().filter(|(k, _)| k.starts_with("scene/ui/") && k.ends_with("_u.szs")).map(|x| x.1).collect() }; for at in &ui { want.insert((*at).clone(), format!("words|{}|{}", stamp(&base(at)), recipe(&d.words))); }
+    // files of a word change that turn out to have none of the words
+    let list = out.join("x.json"); let have: BTreeMap<String, String> = std::fs::read(&list).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); const NONE: &str = "none|";
+    let good = |at: &str, w: &str| have.get(at).is_some_and(|h| h == w && x.join(at).is_file() || h.strip_prefix(NONE) == Some(w) && !x.join(at).is_file());
+    let e = |e: std::io::Error| format!("Couldn't write a changed file: {e}"); let put = |at: &str, b: &[u8]| -> Result<(), String> { let to = x.join(at); std::fs::create_dir_all(to.parent().unwrap()).map_err(e)?; write_safely(&to, b) };
+    if have.is_empty() && x.exists() { std::fs::remove_dir_all(&x).map_err(|e| format!("Couldn't clear the old changes: {e}"))?; }
+    for at in have.keys().filter(|a| !want.contains_key(*a)) { let p = x.join(at); if p.is_file() { std::fs::remove_file(p).map_err(e)?; } }
+    // from here on the list isn't true until everything is written
+    if list.is_file() { std::fs::write(&list, serde_json::to_vec(&have.iter().filter(|(a, w)| want.get(*a).is_some_and(|n| n == w.trim_start_matches(NONE))).collect::<BTreeMap<_, _>>()).unwrap()).map_err(e)?; }
+    let mut by = BTreeMap::<&str, Vec<(u32, &str)>>::new(); for (k, t) in &d.words { if let Some((f, id)) = k.split_once('/') && let Ok(id) = u32::from_str_radix(id, 16) { by.entry(f).or_default().push((id, t)); } }
+    let made: Vec<Result<(String, String), String>> = want.par_iter().map(|(at, w)| {
+        if good(at, w) { return Ok((at.clone(), have[at].clone())); }
+        if let Some(p) = tunes.get(at) { put(at, &song(p)?)?; }
+        else if Some(at) == common { let mut a = Archive::parse(&read(&base(at))?)?; crate::rules::apply(&mut a, &d.rules)?; put(at, &mkw_formats::archive::yaz0_pack(&a.write(), 16))?; }
+        else if Some(at) == voices { put(at, &crate::effects::apply(read(&base(at))?, &d.effects)?)?; }
+        else if ui.contains(&at) {
+            let mut a = Archive::parse(&read(&base(at))?)?; let mut hit = false;
+            for (f, l) in &by { let path = format!("message/{f}.bmg"); let Some(b) = a.get(&path) else { continue }; let mut m = mkw_formats::bmg::Bmg::parse(b)?; let mut now = false;
+                for (id, t) in l { if m.get(*id).is_some_and(|x| x != *t) { m.set(*id, t); now = true; } } if now { a.set(&path, m.write()); hit = true; } }
+            if hit { put(at, &mkw_formats::archive::yaz0_pack(&a.write(), 16))?; } else if let Some(p) = from.get(at) { put(at, &read(p)?)?; } else { let p = x.join(at); if p.is_file() { std::fs::remove_file(p).map_err(e)?; } return Ok((at.clone(), format!("{NONE}{w}"))); }
+        } else { let to = x.join(at); std::fs::create_dir_all(to.parent().unwrap()).map_err(e)?; std::fs::copy(&from[at], to).map_err(e)?; }
+        Ok((at.clone(), w.clone()))
+    }).collect();
+    let made = made.into_iter().collect::<Result<BTreeMap<_, _>, _>>()?; write_safely(&list, &serde_json::to_vec(&made).map_err(|e| e.to_string())?)?;
+    let there: Vec<&String> = made.iter().filter(|m| !m.1.starts_with(NONE)).map(|m| m.0).collect(); let large = there.iter().filter(|a| a.to_lowercase().starts_with("race/kart/")).map(|a| unpacked(&x.join(a))).max().unwrap_or(0);
     let safe = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
-    Ok(from.keys().chain(made.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().map(|at| format!("<file disc=\"/{0}\" external=\"x/{0}\"/>\n", safe(at))).collect())
+    Ok((there.iter().map(|at| format!("<file disc=\"/{0}\" external=\"x/{0}\"/>\n", safe(at))).collect(), large))
+}
+/// How much memory a packed file needs, out of its first bytes.
+pub fn unpacked(p: &Path) -> u32 { use std::io::Read; let mut b = [0u8; 8]; std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut b)).map_or(0, |()| if b.starts_with(b"Yaz0") { u32::from_be_bytes(b[4..].try_into().unwrap()) } else { p.metadata().map_or(0, |m| m.len() as u32) }) }
+
+// ---- the game's code
+/// Where the game keeps the colours it marks things with in menus: for everyone, players 1 to 4, and grey. Three for each: main, second, glow.
+pub const COLOURS: u32 = 0x8088_FD18;
+pub const COLOUR_OF: [&str; 6] = ["Shared by all players", "Player 1", "Player 2", "Player 3", "Player 4", "Can't be chosen"];
+/// The game takes the small place for a kart's file only when it surely fits. Bigger files need this number raised.
+const ROOM: u32 = 0x8054_DEF8;
+fn room_for(large: u32) -> Option<u32> { (large > 0x4_B000).then(|| 0x3FA0_0000 | (large + 0x5000).div_ceil(0x1_0000).min(0x7FFF)) }
+pub fn code_key(at: u32) -> String { format!("{at:08X}") }
+/// The words of one colour, as the game stores them.
+fn colour_words(c: [u8; 4]) -> [u32; 2] { [(c[0] as u32) << 16 | c[1] as u32, (c[2] as u32) << 16 | c[3] as u32] }
+/// The game's own colours of players in menus.
+pub fn colours_of(game: &Path) -> Option<[[[u8; 4]; 3]; 6]> { let b = std::fs::read(game.join("files/rel/StaticR.rel")).ok()?; let at = play::in_file(COLOURS); let b = b.get(at..at + 0x90)?; Some(std::array::from_fn(|s| std::array::from_fn(|c| std::array::from_fn(|k| b[s * 24 + c * 8 + k * 2 + 1])))) }
+impl Dist {
+    /// The colours of players in menus as this distribution has them.
+    pub fn colours(&self, own: &[[[u8; 4]; 3]; 6]) -> [[[u8; 4]; 3]; 6] { std::array::from_fn(|s| std::array::from_fn(|c| { let w: [u32; 2] = std::array::from_fn(|i| self.code.get(&code_key(COLOURS + (s * 24 + c * 8 + i * 4) as u32)).copied().unwrap_or(colour_words(own[s][c])[i])); [(w[0] >> 16) as u8, w[0] as u8, (w[1] >> 16) as u8, w[1] as u8] })) }
+    pub fn set_colour(&mut self, own: &[[[u8; 4]; 3]; 6], set: usize, which: usize, c: [u8; 4]) { let was = colour_words(own[set][which]); for (i, w) in colour_words(c).into_iter().enumerate() { let k = code_key(COLOURS + (set * 24 + which * 8 + i * 4) as u32); if w == was[i] { self.code.remove(&k); } else { self.code.insert(k, w); } } }
+}
+/// Which words of the game's code are different in a finished mod, leaving out those the studio changes in every build.
+pub fn code_back(game: &Path, theirs: &[u8], large: u32) -> Result<BTreeMap<String, u32>, String> {
+    let own = std::fs::read(game.join("files/rel/StaticR.rel")).map_err(|e| e.to_string())?; if own.len() != theirs.len() { return Err("Its game code was put together in another way, so changes to the code weren't taken over.".into()); }
+    let mut ours = vec![]; for r in [false, true] { let mut b = own.clone(); play::patch_rel(&mut b, r, 0)?; ours.push(b); } let w = |b: &[u8], i: usize| u32::from_be_bytes(b[i..i + 4].try_into().unwrap());
+    let l: BTreeMap<String, u32> = (0..own.len() / 4 * 4).step_by(4).filter(|i| w(&own, *i) != w(theirs, *i) && ours.iter().all(|o| w(o, *i) == w(&own, *i))).map(|i| (code_key(play::in_memory(i)), w(theirs, i))).filter(|(k, v)| *k != code_key(ROOM) || room_for(large).is_none_or(|r| r > *v)).collect();
+    if l.len() > 4000 { return Err("It has a game code of its own, so changes to the code weren't taken over.".into()); } Ok(l)
 }
 /// A song file as the game needs it; other kinds of sound are converted.
 fn song(p: &Path) -> Result<Vec<u8>, String> {
@@ -213,6 +239,28 @@ fn letters(all: impl Iterator<Item = char>) -> Letters {
     a.resize(w * h, 0);
     Letters { of, rows, pic: tex::Image { w: w as u32, h: h as u32, rgba: a.into_iter().flat_map(|v| [v; 4]).collect() } }
 }
+/// Which letter each picture in a finished table of tracks stands for, found by drawing the letters again.
+/// Letters recognised by their shape: Latin, Greek and Cyrillic share many. A word is written in one of them.
+pub fn one_script(t: &str) -> String {
+    const SAME: [&str; 3] = ["ABEZHIKMNOPTYXCSJaeopcyxisj", "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧϹ\u{0}Ϳα\u{0}ορϲ\u{0}χι\u{0}ϳ", "АВЕ\u{0}НІК\u{0}\u{0}ОРТУХСЅЈаеорсухіѕј"];
+    let same: Vec<Vec<char>> = SAME.iter().map(|s| s.chars().collect()).collect(); let which = |c: char| match c { 'A'..='Z' | 'a'..='z' => Some(0), '\u{370}'..='\u{3FF}' => Some(1), '\u{400}'..='\u{52F}' => Some(2), _ => None };
+    t.split_inclusive(|c: char| !c.is_alphanumeric()).map(|w| {
+        // letters only one of them has tell which it is
+        let mut own = [0; 3]; for c in w.chars() { if let Some(k) = which(c) && !same[k].contains(&c) { own[k] += 1; } } let Some(to) = (0..3).filter(|k| own[*k] > 0).max_by_key(|k| own[*k]) else { return w.to_owned() };
+        w.chars().map(|c| which(c).and_then(|k| same[k].iter().position(|x| *x == c)).and_then(|i| same[to].get(i)).filter(|x| **x != '\0').copied().unwrap_or(c)).collect()
+    }).collect()
+}
+pub fn signs_of(b: &[u8]) -> Result<Vec<char>, String> {
+    let w = |i: usize| b.get(i * 4..i * 4 + 4).map(|x| u32::from_be_bytes(x.try_into().unwrap()) as usize).ok_or("The list of tracks is cut short"); let (n, at, font, fw, fh) = (w(4)?, w(9)?, w(10)?, w(11)?, w(12)?);
+    let pic = tex::decode(0, fw, fh, b.get(font..).ok_or("The list of tracks is cut short")?, &[])?; let row = |i: usize| -> Option<[u16; 8]> { let r = b.get(at + i * 16..at + i * 16 + 16)?; Some(std::array::from_fn(|k| u16::from_be_bytes([r[k * 2], r[k * 2 + 1]]))) };
+    let look = |r: &[u16; 8], p: &tex::Image| -> ([u16; 6], Vec<u8>) { ([r[2], r[3], r[4], r[5], r[6], r[7]], (0..r[3] as u32).flat_map(|y| (0..r[2] as u32).map(move |x| (r[0] as u32 + x, r[1] as u32 + y))).map(|(x, y)| p.rgba.get(((y * p.w + x) * 4) as usize).copied().unwrap_or(0) >> 4).collect()) };
+    let mut known = HashMap::new(); let all: Vec<char> = (0x20..0x24Fu32).chain(0x370..0x530).chain(0x2010..0x2040).chain(0x20A0..0x20C0).chain(0x2100..0x2200).chain(0x2600..0x2670).chain(0x3000..0x3100).filter_map(char::from_u32).collect();
+    // as it is stored: with 16 shades
+    let made: Vec<_> = all.par_chunks(120).map(|c| { let l = letters(c.iter().copied()); let p = tex::encode(0, &l.pic).and_then(|e| tex::decode(0, l.pic.w as usize, l.pic.h as usize, &e, &[])); (l, p) }).collect(); for (l, p) in made { let p = p?; for (c, i) in &l.of { let k = look(&l.rows[*i as usize], &p); let e = known.entry(k).or_insert(*c); if *c < *e { *e = *c; } } }
+    Ok((0..n).map(|i| row(i).and_then(|r| known.get(&look(&r, &pic)).copied()).unwrap_or('?')).collect())
+}
+#[cfg(test)]
+pub fn pack_for_test(d: &Dist) -> Vec<u8> { let l: Vec<&Entry> = d.cups.iter().flat_map(|c| &c.tracks).collect(); let rows: Vec<Row> = l.iter().map(|e| Row { e, k: Kept { n: 0, laps: 3, slot: 0, pic: false }, song: None }).collect(); pack(d, &rows, &play::Options::default()).unwrap().0 }
 struct Row<'a> { e: &'a Entry, k: Kept, song: Option<u32> }
 /// A finished track: the number of its files, its laps and course slot, and whether it has a picture.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -228,7 +276,7 @@ fn numbers<'a>(have: &std::collections::HashSet<u32>, want: impl Iterator<Item =
     want.map(|s| (s.clone(), free.next().unwrap())).collect()
 }
 /// The table the engine reads. The layout is described in engine/pack.rs.
-fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<Vec<u8>, String> {
+fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), String> {
     let tagged: Vec<String> = rows.iter().map(|r| r.e.tags.join(", ")).collect();
     let mut groups: Vec<(String, u32, Vec<u16>)> = vec![];
     let mut n = 0u16;
@@ -279,9 +327,9 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<Vec<u8>, String> {
         out.extend(b);
     }
     out.resize(out.len().next_multiple_of(32), 0);
-    let (screen, track) = match d.start { Start::Browser => (0, 0), Start::Title => (1, 0), Start::Track(i) => (2, i.min(rows.len() as u32 - 1)) };
+    let (screen, track) = match d.start { _ if rows.is_empty() || o.live => (1, 0), Start::Browser => (0, 0), Start::Title => (1, 0), Start::Track(i) => (2, i.min(rows.len() as u32 - 1)) };
     for (i, v) in [(0, 0x4D4B_5753), (1, 1), (2, rows.len() as u32), (3, groups.len() as u32), (4, l.rows.len() as u32), (11, l.pic.w), (12, l.pic.h), (13, screen), (14, track), (15, o.character), (16, o.vehicle), (17, o.cc), (18, o.cpus), (19, o.level), (20, o.items), (21, o.auto_drift as u32)] { put(&mut out, i, v); }
-    Ok(out)
+    let mut signs: Vec<_> = l.of.iter().collect(); signs.sort_by_key(|x| x.1); Ok((out, signs.into_iter().map(|x| *x.0).collect()))
 }
 /// The code below the game that loads the engine, and the cut in memory that makes room for it.
 fn loader(o: &play::Options, engine: u32, below: u32) -> Vec<u8> {
@@ -317,7 +365,6 @@ fn loader(o: &play::Options, engine: u32, below: u32) -> Vec<u8> {
 pub struct Built { pub start: PathBuf, pub left_out: Vec<String>, pub tracks: usize }
 pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Options, p: &Progress) -> Result<Built, String> {
     let all: Vec<&Entry> = d.cups.iter().flat_map(|c| &c.tracks).collect();
-    if all.is_empty() { return Err("There are no tracks in this distribution yet.".into()); }
     if all.len() > 9999 { return Err("A distribution can hold 9,999 tracks.".into()); }
     if out.starts_with(game) { return Err("The game's own folder is never changed. Choose another place to build.".into()); }
     let e = |e: std::io::Error| format!("Couldn't write the distribution: {e}");
@@ -355,7 +402,7 @@ pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Optio
     }).collect();
     let mut left_out = vec![];
     for (m, r) in done { match r { Ok(k) => _ = old.tracks.insert(m.clone(), k), Err(x) => left_out.push(x) } }
-    if old.tracks.is_empty() { return Err(format!("None of the tracks could be used. {}", left_out[0])); }
+    if old.tracks.is_empty() && !all.is_empty() { return Err(format!("None of the tracks could be used. {}", left_out[0])); }
     // songs
     *p.what.lock().unwrap() = "Adding music".into();
     let tunes: BTreeMap<String, &PathBuf> = all.iter().filter_map(|e| e.music.as_ref()).map(|m| (format!("{}|{}", stamp(m), d.steady), m)).collect();
@@ -385,34 +432,37 @@ pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Optio
     if let Start::Track(n) = &mut good.start { *n = marks.iter().take(*n as usize).filter(|m| old.tracks.contains_key(*m)).count() as u32; }
     let d = &good;
     let rows: Vec<Row> = all.iter().zip(&marks).filter_map(|(e, m)| Some(Row { e, k: *old.tracks.get(m)?, song: e.music.as_ref().and_then(|s| old.songs.get(&format!("{}|{}", stamp(s), d.steady)).copied()) })).collect();
-    let more = changes(d, game, out)?;
-    let table = pack(d, &rows, o)?;
+    let (more, large) = changes(d, game, out)?;
+    let (table, signs) = pack(d, &rows, o)?;
     let at = (ENGINE_AT - table.len() as u32 - PICS) & !31;
     if MEMORY_END - at > 0x40_0000 { return Err("The track names need too much of the Wii's memory.".into()); }
     let mut engine = ENGINE.to_vec();
     engine.resize(engine.len().next_multiple_of(32), 0);
     engine[4..8].copy_from_slice(&at.to_be_bytes());
     engine[8..12].copy_from_slice(&(table.len() as u32).to_be_bytes());
-    write_safely(&out.join("pack.bin"), &table)?;
-    write_safely(&out.join("engine.bin"), &engine)?;
+    let live = if o.live { "-live" } else { "" };
+    write_safely(&out.join(format!("pack{live}.bin")), &table)?;
+    write_safely(&out.join(format!("engine{live}.bin")), &engine)?; if !o.live { write_safely(&out.join("letters.txt"), signs.as_bytes())?; }
     let mut rel = std::fs::read(game.join("files/rel/StaticR.rel")).map_err(|e| format!("Couldn't read the game's code: {e}"))?;
     play::patch_rel(&mut rel, o.pad.wii_remote(), jump(0x8060_408C, LOAD, true))?;
-    write_safely(&out.join("StaticR.rel"), &rel)?;
+    if let Some(w) = room_for(large) { rel[play::in_file(ROOM)..][..4].copy_from_slice(&w.to_be_bytes()); }
+    for (k, v) in &d.code { let at = u32::from_str_radix(k, 16).ok().filter(|a| a % 4 == 0 && *a >= 0x8050_0000).map(play::in_file).ok_or_else(|| format!("{k} isn't a place in the game's code"))?; rel.get_mut(at..at + 4).ok_or_else(|| format!("{k} isn't a place in the game's code"))?.copy_from_slice(&v.to_be_bytes()); }
+    write_safely(&out.join(format!("StaticR{live}.rel")), &rel)?;
     let hex: String = loader(o, engine.len() as u32, at).iter().map(|b| format!("{b:02X}")).collect();
     let title = d.name.replace(['&', '<', '>', '"'], " ");
-    write_safely(&out.join("mod.xml"), format!(r#"<wiidisc version="1"><id game="RMC"/><options><section name="MKW Studio"><option name="{title}" default="1"><choice name="On"><patch id="studio"/></choice></option></section></options>
+    write_safely(&out.join(format!("mod{live}.xml")), format!(r#"<wiidisc version="1"><id game="RMC"/><options><section name="MKW Studio"><option name="{title}" default="1"><choice name="On"><patch id="studio"/></choice></option></section></options>
 <patch id="studio">
-<file disc="/rel/StaticR.rel" external="StaticR.rel"/>
-<file disc="/studio/engine.bin" external="engine.bin" create="true"/><file disc="/studio/pack.bin" external="pack.bin" create="true"/>
+<file disc="/rel/StaticR.rel" external="StaticR{live}.rel"/>
+<file disc="/studio/engine.bin" external="engine{live}.bin" create="true"/><file disc="/studio/pack.bin" external="pack{live}.bin" create="true"/>
 <folder disc="/studio/t" external="t" create="true"/><folder disc="/studio/p" external="p" create="true"/><folder disc="/studio/m" external="m" create="true"/>
 {more}<memory offset="0x{CODE:X}" value="{hex}"/>
 <memory offset="0x801A100C" value="{:08X}" original="806D9CBC"/>
 <memory offset="0x80007B20" value="4800001C" original="4181001C"/>
 </patch></wiidisc>"#, jump(0x801A_100C, TOP, false)).as_bytes())?;
     let slash = |p: &Path| std::path::absolute(p).unwrap_or(p.into()).to_string_lossy().replace('\\', "/");
-    let start = out.join("start.json");
+    let start = out.join(format!("start{live}.json"));
     write_safely(&start, serde_json::json!({"type": "dolphin-game-mod-descriptor", "version": 1, "display-name": d.name, "base-file": slash(&game.join("sys/main.dol")),
-        "riivolution": {"patches": [{"xml": slash(&out.join("mod.xml")), "root": slash(out), "options": [{"section-name": "MKW Studio", "option-name": title, "choice": 1}]}]}}).to_string().as_bytes())?;
+        "riivolution": {"patches": [{"xml": slash(&out.join(format!("mod{live}.xml"))), "root": slash(out), "options": [{"section-name": "MKW Studio", "option-name": title, "choice": 1}]}]}}).to_string().as_bytes())?;
     Ok(Built { start, left_out, tracks: rows.len() })
 }
 /// The library's picture of a track, made now if it isn't there yet.
@@ -508,3 +558,7 @@ pub fn from_command_line() -> bool {
     true
 }
 pub fn slot_name(s: u8) -> &'static str { SLOTS.get(s as usize).map_or("Automatic", |x| x.0) }
+#[cfg(test)]
+mod script_tests {
+    #[test] fn look_alike_letters_follow_their_word() { use super::one_script as f; assert_eq!(f("Κу\u{431}\u{3BF}к One"), "Кубок One"); assert_eq!(f("Midnight Zoo & Möwe"), "Midnight Zoo & Möwe"); assert_eq!(f("Rainbow Cup"), "Rainbow Cup"); assert_eq!(f("Oδός"), "Οδός"); }
+}
