@@ -4,6 +4,7 @@ use glam::{Mat4, Vec3, Vec4, vec3};
 use mkw_formats::{kcl, kmp::*};
 use mkw_models::render::{Flat, Inst, Item, Style, View};
 
+use crate::sculpt::Hand;
 use crate::course::{Pick, Tag, obj_model, obj_name, turn};
 use crate::theme::{icon as ic, *};
 use crate::{App, Lens};
@@ -13,16 +14,16 @@ pub enum Proj { Persp, Top, Front, Side }
 pub const PROJS: [(Proj, &str, &str); 4] = [(Proj::Persp, "3D", "Free camera"), (Proj::Top, "Top", "Looking down"), (Proj::Front, "Front", "Looking north"), (Proj::Side, "Side", "Looking west")];
 pub const STYLES: [(Style, &str, &str); 5] = [(Style::Rendered, "Rendered", "As in the game"), (Style::FullBright, "Full bright", "No shadows"), (Style::Light, "Light only", "Shadows alone"), (Style::Wire, "Wireframe", "Edges"), (Style::Collision, "Collision", "What karts touch")];
 #[derive(Clone)]
-pub struct Pane { pub proj: Proj, pub style: Style, pub pos: Vec3, pub yaw: f32, pub pitch: f32, pub center: Vec3, pub upp: f32, pub cut: bool, pub cut_at: f32, pub tex: Option<egui::TextureId> }
+pub struct Pane { pub proj: Proj, pub style: Style, pub pos: Vec3, pub yaw: f32, pub pitch: f32, pub center: Vec3, pub upp: f32, pub cut: bool, pub cut_at: f32, pub tex: Option<egui::TextureId>, /** Up and down, in radians. */ pub fov: f32 }
 #[derive(Clone, PartialEq)]
 pub enum Drag { Move(Vec3), Axis(usize), Box(Pos2), Paint, Line(Vec3) }
-const FOV: f32 = 1.1;
+pub const FOV: f32 = 1.1;
 const REACH: f32 = 600000.;
 pub const GRIDS: [f32; 8] = [10., 50., 100., 250., 500., 1000., 2500., 5000.];
 
 impl Pane {
     pub fn new(proj: Proj) -> Self {
-        Self { proj, style: if proj == Proj::Persp { Style::Rendered } else { Style::Wire }, pos: Vec3::ZERO, yaw: 0., pitch: -0.3, center: Vec3::ZERO, upp: 60., cut: false, cut_at: 5000., tex: None }
+        Self { proj, style: if proj == Proj::Persp { Style::Rendered } else { Style::Wire }, pos: Vec3::ZERO, yaw: 0., pitch: -0.3, center: Vec3::ZERO, upp: 60., cut: false, cut_at: 5000., tex: None, fov: FOV }
     }
     pub fn look(&mut self, from: Vec3, to: Vec3) {
         let d = (to - from).normalize_or(Vec3::Z);
@@ -42,7 +43,7 @@ impl Pane {
     }
     pub fn clip(&self, r: Rect) -> Mat4 {
         let (rt, up, to) = self.axes();
-        if self.proj == Proj::Persp { return Mat4::perspective_infinite_reverse_rh(FOV, r.width() / r.height().max(1.), 20.) * Mat4::look_to_rh(self.pos, -to, Vec3::Y); }
+        if self.proj == Proj::Persp { return Mat4::perspective_infinite_reverse_rh(self.fov, r.width() / r.height().max(1.), 20.) * Mat4::look_to_rh(self.pos, -to, Vec3::Y); }
         let row = |a: Vec3, k: f32, o: f32| (a * k).extend(o - a.dot(self.center) * k);
         Mat4::from_cols(row(rt, 2. / (r.width() * self.upp), 0.), row(up, 2. / (r.height() * self.upp), 0.), row(to, 0.5 / REACH, 0.5), Vec4::W).transpose()
     }
@@ -53,10 +54,10 @@ impl Pane {
     pub fn ray(&self, r: Rect, at: Pos2) -> (Vec3, Vec3) {
         let (rt, up, to) = self.axes();
         let d = at - r.center();
-        if self.proj == Proj::Persp { let k = (FOV / 2.).tan() / (r.height() / 2.); (self.pos, (-to + rt * d.x * k - up * d.y * k).normalize()) } else { (self.center + (rt * d.x - up * d.y) * self.upp + to * REACH, -to) }
+        if self.proj == Proj::Persp { let k = (self.fov / 2.).tan() / (r.height() / 2.); (self.pos, (-to + rt * d.x * k - up * d.y * k).normalize()) } else { (self.center + (rt * d.x - up * d.y) * self.upp + to * REACH, -to) }
     }
     pub fn unit(&self, r: Rect, p: Vec3) -> f32 {
-        if self.proj == Proj::Persp { (p - self.pos).length() * 2. * (FOV / 2.).tan() / r.height() } else { self.upp }
+        if self.proj == Proj::Persp { (p - self.pos).length() * 2. * (self.fov / 2.).tan() / r.height() } else { self.upp }
     }
 }
 
@@ -247,6 +248,7 @@ impl App {
             let hint = match (self.placing, self.lens) {
                 (Some(id), _) => format!("Click to place {}, or drag to lay a line of them.  Shift keeps placing, Esc stops", obj_name(id).to_lowercase()),
                 (_, Lens::Surface) => format!("Drag to paint {}.  Alt+click picks up a surface", kcl::SURFACES[self.brush as usize].0.to_lowercase()),
+                (_, Lens::Shape) if self.craft.hand != Hand::Pick => match self.craft.hand { Hand::Road => "Click to put down points of the road.  Drag one to move it, with Alt up and down.  Enter builds it", Hand::Sculpt => "Drag over the land.  [ and ] change the size, Esc stops", _ => "Click the corners.  Enter makes it solid, Backspace takes one back" }.into(),
                 (_, Lens::Shape) => "Click a piece, then drag it.  Shift+click takes more, drag empty space for a box".into(),
                 (_, Lens::Look) => "Click any surface to see its pictures".into(),
                 (_, Lens::Race | Lens::Cameras) => "Drag points to move them.  Ctrl+D adds one after the selected point".into(),
@@ -368,6 +370,7 @@ impl App {
             if resp.clicked() { self.air = None; self.pick_material(&v, r, at); }
             return;
         }
+        if self.lens == Lens::Shape && self.craft.hand != Hand::Pick { return self.craft_pane(&ctx, &v, r, at, d, &resp, alt); }
         if resp.drag_started_by(PointerButton::Primary) {
             let from = ctx.input(|i| i.pointer.press_origin()).unwrap_or(at);
             self.drag = self.grab(&v, r, from, shift);
@@ -473,6 +476,34 @@ impl App {
             }
         }
         self.mat = best.map(|b| (b.1, b.2));
+    }
+    /// The mouse while a road is drawn, land is shaped or solid ground is put down.
+    fn craft_pane(&mut self, ctx: &egui::Context, v: &Pane, r: Rect, at: Pos2, d: egui::Vec2, resp: &egui::Response, alt: bool) {
+        ctx.set_cursor_icon(CursorIcon::Crosshair); let press = ctx.input(|i| i.pointer.press_origin()).unwrap_or(at);
+        // where there's no land, the height of the last point goes on
+        let spot = |s: &Self, at: Pos2, y: Option<f32>| s.ground(v, r, at).or_else(|| { let (o, d) = v.ray(r, at); let t = (y? - o.y) / d.y; (t > 0. && t < 300_000.).then(|| o + d * t) });
+        let close = |l: &[Vec3], at: Pos2| l.iter().enumerate().filter_map(|(i, p)| Some((i, v.project(r, *p)?.distance(at)))).filter(|x| x.1 < 14.).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
+        match self.craft.hand {
+            Hand::Road => {
+                let l: Vec<Vec3> = self.road.road.stops.iter().map(|s| s.at).collect();
+                if resp.drag_started_by(PointerButton::Primary) { if let Some(i) = close(&l, press) { self.road.mark(); self.road.sel = Some(i); self.drag = Some(Drag::Move(l[i])); } else { self.drag = None; } }
+                if resp.dragged_by(PointerButton::Primary) && let (Some(Drag::Move(_)), Some(i)) = (&self.drag, self.road.sel) && let Some(s) = self.road.road.stops.get_mut(i) { let side = matches!(v.proj, Proj::Front | Proj::Side); if alt || side { s.at.y -= d.y * v.unit(r, s.at); } if !alt { let m = slide_by(v, r, at, at - d, s.at); s.at += if side { m.with_y(0.) } else { m }; } }
+                if resp.drag_stopped() { self.drag = None; }
+                if resp.clicked() { let y = l.last().map(|p| p.y); let p = spot(self, at, y); self.road_click(close(&l, at), p); }
+            }
+            Hand::Sculpt => {
+                self.craft.at = self.ground(v, r, at); if resp.drag_started_by(PointerButton::Primary) || resp.clicked() { self.craft.path = self.ground(v, r, press).into_iter().collect(); }
+                if resp.dragged_by(PointerButton::Primary) && let Some(p) = self.craft.at && self.craft.path.last().is_none_or(|q| q.distance(p) > self.craft.brush.size / 5.) && self.craft.path.len() < 400 { self.craft.path.push(p); }
+                if resp.drag_stopped() || resp.clicked() { self.craft_stroke(ctx); }
+            }
+            Hand::Sheet => {
+                let y = self.craft.sheet.points.last().map(|p| p.y); let mut p = spot(self, at, y);
+                // corners that are there already are taken exactly
+                if let (Some(q), Some(c)) = (p, &self.course) && let Some(n) = c.tris.iter().flatten().chain(&self.craft.sheet.points).filter(|x| x.distance(q) < 4000.).filter_map(|x| Some((*x, v.project(r, *x)?.distance(at)))).filter(|x| x.1 < 12.).min_by(|a, b| a.1.total_cmp(&b.1)) { p = Some(n.0); }
+                self.craft.at = p; if resp.clicked() && let Some(p) = p { let l = &mut self.craft.sheet.points; if l.len() > 2 && l[0] == p && self.craft.sheet.wall <= 0. { self.craft_sheet(ctx); } else if l.last() != Some(&p) { l.push(p); } }
+            }
+            Hand::Pick => {}
+        }
     }
     fn grab(&mut self, v: &Pane, r: Rect, at: Pos2, shift: bool) -> Option<Drag> {
         if let Some(c) = self.sel_pos() {
@@ -594,7 +625,9 @@ impl App {
         let Some(c) = &self.course else { return o };
         let k = &c.doc.kmp;
         let acc = p().accent;
-        if self.lens == Lens::Shape { self.shape_over(&mut o); }
+        if self.lens == Lens::Shape { self.shape_over(&mut o); self.craft_over(&mut o); }
+        self.ghost_over(&mut o);
+        if self.lens == Lens::History { self.history_over(&mut o); return o; }
         let on = |t: &Tag, i: usize| self.sel.iter().any(|p| &p.tag == t && p.row == i);
         let up = Vec3::Y;
         let head = |o: &mut Over, p: Vec3, yaw: f32, s: f32, col| { let (z, x) = yaw.to_radians().sin_cos(); let (f, r) = (vec3(z, 0., x), vec3(x, 0., -z)); o.tri([p + f * s * 1.6, p - f * s * 0.8 + r * s, p - f * s * 0.8 - r * s], fade(col, 0.85)); o.line(p, p + up * s * 3., 2., col); };
@@ -634,6 +667,7 @@ impl App {
             }
         }
         if self.lens == Lens::Cameras {
+            self.flight_over(&mut o);
             if self.show(b"AREA") {
                 for (i, r) in k.rows(b"AREA").iter().enumerate() {
                     let col = if on(b"AREA", i) { acc } else { tag_color(b"AREA") };

@@ -45,6 +45,8 @@ pub struct Mdl {
     /// Positions, normals, colours, texture coordinates.
     pub arrays: [Vec<Block>; 4],
     pub mats: Vec<MatBlock>,
+    /// Materials nobody wears yet that should stay all the same.
+    pub spare: Vec<String>,
     pub shaders: Vec<Vec<u8>>,
     pub objs: Vec<Block>,
 }
@@ -85,7 +87,7 @@ impl Mdl {
         // several materials can share one shader, and then the list names it more than once
         let mut at: Vec<usize> = sl.iter().map(|x| x.1).collect(); at.sort(); at.dedup();
         let shaders = at.iter().map(|a| cut(*a, b.u32(*a)? as usize)).collect::<Res<_>>()?;
-        let mats = sec(8)?.iter().map(|x| {
+        let mats: Vec<MatBlock> = sec(8)?.iter().map(|x| {
             let o = x.1;
             let l0 = o + b.u32(o + 0x30)? as usize;
             let text = |l: usize, k: usize| Ok::<_, String>(if b.u32(l + k)? == 0 { String::new() } else { b.text(b.rel(l, l + k)?) });
@@ -93,13 +95,14 @@ impl Mdl {
             let s = b.rel(o, o + 0x28)?;
             Ok(MatBlock { block: block(x)?, shader: at.iter().position(|a| *a == s).ok_or("A material has no shader.")?, layers })
         }).collect::<Res<_>>()?;
-        Ok(Self { name: f.name.clone(), info, nodes, plans, draws, bones, arrays: [a0?, a1?, a2?, a3?], mats, shaders, objs: sec(10)?.iter().map(block).collect::<Res<_>>()? })
+        let spare = mats.iter().enumerate().filter(|(i, _)| !draws.iter().any(|d| d.mat == *i)).map(|(_, m): (_, &MatBlock)| m.block.name.clone()).collect();
+        Ok(Self { name: f.name.clone(), info, nodes, plans, draws, bones, arrays: [a0?, a1?, a2?, a3?], mats, spare, shaders, objs: sec(10)?.iter().map(block).collect::<Res<_>>()? })
     }
     /// An empty model with one bone, as the course model has.
     pub fn new(name: &str) -> Self {
         let mut info = vec![0; 0x40];
         info[3] = 0x40; info[0x20] = 1; info[0x27] = 0x40;
-        let mut m = Self { name: name.into(), info, nodes: vec![], plans: vec![], draws: vec![], bones: vec![], arrays: Default::default(), mats: vec![], shaders: vec![], objs: vec![] };
+        let mut m = Self { name: name.into(), info, nodes: vec![], plans: vec![], draws: vec![], bones: vec![], arrays: Default::default(), mats: vec![], spare: vec![], shaders: vec![], objs: vec![] };
         m.add_bone(name, None, Vec3::ZERO, Vec3::ZERO);
         m
     }
@@ -128,6 +131,12 @@ impl Mdl {
             out.push(match b.parent { Some(p) if p < out.len() => out[p] * l, _ => l });
         }
         out
+    }
+    /// Sets size, turn and place of a bone at rest.
+    pub fn rest_of(&mut self, i: usize, v: [Vec3; 3]) {
+        let b = &mut self.bones[i].block; for (at, x) in [0x20, 0x2C, 0x38].into_iter().zip(v) { for (k, f) in x.to_array().into_iter().enumerate() { b.data[at + k * 4..at + k * 4 + 4].copy_from_slice(&f.to_be_bytes()); } }
+        let (one, still, stay) = (v[0] == Vec3::ONE, v[1] == Vec3::ZERO, v[2] == Vec3::ZERO); let even = v[0].x == v[0].y && v[0].y == v[0].z;
+        let f = b.u32(0x14) & !0x1F; b.set(0x14, f | (one && still && stay) as u32 | (stay as u32) << 1 | (still as u32) << 2 | (one as u32) << 3 | (even as u32) << 4); self.fresh_bones();
     }
     /// Works out the matrices stored with each bone.
     fn fresh_bones(&mut self) {
@@ -369,7 +378,7 @@ impl Mdl {
     }
     /// Drops materials, shaders and point lists nothing uses any more.
     pub fn tidy(&mut self) {
-        let used: Vec<usize> = (0..self.mats.len()).filter(|i| self.draws.iter().any(|d| d.mat == *i)).collect();
+        let used: Vec<usize> = (0..self.mats.len()).filter(|i| self.draws.iter().any(|d| d.mat == *i) || self.spare.contains(&self.mats[*i].block.name)).collect();
         if !used.is_empty() {
             for d in &mut self.draws { d.mat = used.iter().position(|k| *k == d.mat).unwrap(); }
             let mut i = 0; self.mats.retain(|_| { i += 1; used.contains(&(i - 1)) });

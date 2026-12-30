@@ -12,13 +12,13 @@ use crate::view::{Over, Pane, fade, surface_color};
 use crate::{App, Lens, maker};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum By { #[default] Piece, Material, Face, Ground }
+pub enum By { #[default] Piece, Material, Face, Ground, Solid }
 pub struct Reshape { pub file: String, pub mesh: Option<Result<Mesh, String>>, pub on: Chosen, pub by: Move, pub with: With, pub pick: By, pub block: Block, pub surface: u16 }
 impl Default for Reshape { fn default() -> Self { Self { file: "course_model.brres".into(), mesh: None, on: Default::default(), by: Default::default(), with: Default::default(), pick: By::Piece, block: Default::default(), surface: 0 } } }
 /// A size that suits a scene: game models are in game units already, everything else is taken for metres.
 pub fn suits(s: &Scene) -> f32 { let (a, b) = s.bounds(); if (b - a).max_element() > 3000. { 1. } else { 100. } }
 /// Any game model as a .glb file for Blender and other programs.
-pub fn to_glb(brres: &[u8]) -> Result<Vec<u8>, String> { let mut s = Scene::from_brres(&Brres::parse(brres)?, None)?; s.transform(Mat4::from_scale(Vec3::splat(0.01))); import::write_glb(&s) }
+pub fn to_glb(brres: &[u8]) -> Result<Vec<u8>, String> { let b = Brres::parse(brres)?; let mut s = Scene::from_brres(&b, None)?; s.resize(0.01); let l: Vec<_> = mkw_models::motion::list(&b).iter().filter_map(|n| mkw_models::motion::read(&b, n).ok()).collect(); import::write_moving(&s, &l, 0.01) }
 
 impl App {
     /// Reads the model anew when it's needed or something else changed it.
@@ -31,7 +31,7 @@ impl App {
         if c.doc.files.get(&self.shape.file).is_none() && let Some(n) = ["course_model.brres", "course_d_model.brres"].iter().find(|n| c.doc.files.get(n).is_some()) { self.shape.file = (*n).into(); }
         self.shape.mesh = Some(shape::mesh(c, &self.shape.file)); (self.shape.on, self.shape.by) = Default::default();
     }
-    pub fn forget_shape(&mut self) { self.shape.mesh = None; (self.shape.on, self.shape.by) = Default::default(); }
+    pub fn forget_shape(&mut self) { self.shape.mesh = None; self.sketch.forget(); (self.shape.on, self.shape.by) = Default::default(); }
     pub fn shape_box(&self) -> Option<(Vec3, Vec3)> { let m = self.shape.mesh.as_ref()?.as_ref().ok()?; if self.shape.on.is_empty() { return None; } shape::bounds(m, self.course.as_ref()?, &self.shape.on) }
     pub fn choose(&mut self, faces: BTreeSet<u32>, more: bool) {
         let (Some(Ok(m)), Some(c)) = (&self.shape.mesh, &self.course) else { return };
@@ -43,12 +43,12 @@ impl App {
     fn shape_hit(&self, v: &Pane, r: Rect, at: Pos2) -> Option<(bool, u32)> {
         let (o, d) = v.ray(r, at); let roof = if v.cut { v.cut_at } else { 1e9 };
         let c = self.course.as_ref()?;
-        if self.shape.pick == By::Ground { return c.tris.iter().enumerate().filter_map(|(i, t)| Some((crate::view::hit(o, d, *t)?, i as u32))).filter(|(t, _)| (o + d * *t).y < roof).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| (true, x.1)); }
+        if matches!(self.shape.pick, By::Ground | By::Solid) { return c.tris.iter().enumerate().filter_map(|(i, t)| Some((crate::view::hit(o, d, *t)?, i as u32))).filter(|(t, _)| (o + d * *t).y < roof).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| (true, x.1)); }
         self.shape.mesh.as_ref()?.as_ref().ok()?.hit(o, d, roof).map(|x| (false, x.1))
     }
     pub fn shape_click(&mut self, v: &Pane, r: Rect, at: Pos2, more: bool) {
         let Some((ground, i)) = self.shape_hit(v, r, at) else { if !more { self.shape.on = Default::default(); } return };
-        if ground { let l = shape::ground_piece(self.course.as_ref().unwrap(), i); if !more { self.shape.on = Default::default(); } self.shape.on.ground.extend(l); return; }
+        if ground { let l = if self.shape.pick == By::Solid { [i].into() } else { shape::ground_piece(self.course.as_ref().unwrap(), i) }; let on = &mut self.shape.on; if !more { *on = Default::default(); } if more && l.is_subset(&on.ground) { for x in &l { on.ground.remove(x); } } else { on.ground.extend(l); } return; }
         let Some(Ok(m)) = &self.shape.mesh else { return }; let f = m.faces[i as usize];
         let l: BTreeSet<u32> = match self.shape.pick { By::Material => match m.mat[f.obj as usize] { Some(x) => m.of_mat(x).collect(), None => m.piece(f.piece).collect() }, By::Face => [i].into(), _ => m.piece(f.piece).collect() };
         self.choose(l, more);
@@ -59,33 +59,34 @@ impl App {
     pub fn shape_in(&mut self, v: &Pane, r: Rect, b: Rect, more: bool) {
         let Some(Ok(m)) = &self.shape.mesh else { return };
         let inside = |p: &[Vec3; 3]| p.iter().all(|p| v.project(r, *p).is_some_and(|s| b.contains(s)));
+        if matches!(self.shape.pick, By::Ground | By::Solid) { let l: Vec<u32> = self.course.as_ref().unwrap().tris.iter().enumerate().filter(|t| inside(t.1)).map(|t| t.0 as u32).collect(); if !more { self.shape.on = Default::default(); } self.shape.on.ground.extend(l); return; }
         let mut l = BTreeSet::new();
         if self.shape.pick == By::Face { l.extend(m.faces.iter().enumerate().filter(|f| inside(&f.1.p)).map(|f| f.0 as u32)); }
         else { let mut out = vec![false; m.pieces as usize]; for f in &m.faces { if !out[f.piece as usize] && !inside(&f.p) { out[f.piece as usize] = true; } } l.extend(m.faces.iter().enumerate().filter(|f| !out[f.1.piece as usize]).map(|f| f.0 as u32)); }
         self.choose(l, more);
     }
-    fn shape_done(&mut self, ctx: &egui::Context, r: Result<(Mesh, Chosen), String>) {
+    pub fn shape_done(&mut self, ctx: &egui::Context, r: Result<(Mesh, Chosen), String>) {
         self.shape.by = Move::default();
         match r { Ok((m, on)) => { self.shape.mesh = Some(Ok(m)); self.shape.on = on; } Err(e) => { self.forget_shape(); self.say(ctx, e); } }
         self.upload();
     }
-    fn take(&mut self) -> Option<Mesh> { match self.shape.mesh.take() { Some(Ok(m)) => Some(m), x => { self.shape.mesh = x; None } } }
+    pub fn take_mesh(&mut self) -> Option<Mesh> { match self.shape.mesh.take() { Some(Ok(m)) => Some(m), x => { self.shape.mesh = x; None } } }
     /// Carries out the move that is shown.
     pub fn shape_commit(&mut self, ctx: &egui::Context) {
         if self.shape.by == Move::default() || self.shape.on.is_empty() { return; }
-        let Some(m) = self.take() else { return };
+        let Some(m) = self.take_mesh() else { return };
         let (on, by, w) = (self.shape.on.clone(), self.shape.by, self.shape.with);
         let r = shape::change(self.course.as_mut().unwrap(), m, &on, &by, &w, "reshape the track"); self.shape_done(ctx, r);
     }
     pub fn shape_delete(&mut self, ctx: &egui::Context) {
         if self.shape.on.is_empty() { return; }
-        let Some(m) = self.take() else { return };
+        let Some(m) = self.take_mesh() else { return };
         let (on, w) = (self.shape.on.clone(), self.shape.with);
         let r = shape::delete(self.course.as_mut().unwrap(), m, &on, &w).map(|m| (m, Chosen::default())); let ok = r.is_ok(); self.shape_done(ctx, r);
         if ok { self.say(ctx, "Deleted. Ctrl+Z brings it back"); }
     }
     pub fn shape_copy(&mut self, ctx: &egui::Context) {
-        let Some((a, b)) = self.shape_box() else { return }; let Some(m) = self.take() else { return };
+        let Some((a, b)) = self.shape_box() else { return }; let Some(m) = self.take_mesh() else { return };
         let (on, w) = (self.shape.on.clone(), self.shape.with); let by = Move { by: vec3((b.x - a.x) + 200., 0., 0.), ..Default::default() };
         let r = shape::copy(self.course.as_mut().unwrap(), m, &on, &by, &w); self.shape_done(ctx, r);
     }
@@ -96,7 +97,7 @@ impl App {
         c.tris.iter().filter_map(|t| crate::view::hit(o, d, *t)).min_by(f32::total_cmp).map_or(o + d * 3000., |t| o + d * t.min(12_000.))
     }
     pub fn shape_add(&mut self, ctx: &egui::Context, s: Scene, o: &maker::Order, what: &str) {
-        let at = self.shape_spot(); let Some(m) = self.take() else { return self.say(ctx, "This track's model can't be changed") };
+        let at = self.shape_spot(); let Some(m) = self.take_mesh() else { return self.say(ctx, "This track's model can't be changed") };
         let r = shape::add(self.course.as_mut().unwrap(), m, s, Mat4::from_translation(at), o, what); self.shape_done(ctx, r);
     }
     pub fn shape_over(&self, o: &mut Over) {
@@ -114,8 +115,9 @@ impl App {
         if let Some(Err(e)) = &self.shape.mesh { ui.colored_label(p().bad, e); if ui.button("Try again").clicked() { self.forget_shape(); } return; }
         let names: Vec<String> = { let c = self.course.as_ref().unwrap(); ["course_model.brres", "course_d_model.brres", "vrcorn_model.brres"].iter().filter(|n| c.doc.files.get(n).is_some()).map(|n| n.to_string()).collect() };
         ui.add_space(4.);
+        self.craft_hands(ui); ui.add_space(6.);
         ui.label(dim("A click picks"));
-        ui.horizontal_wrapped(|ui| for (k, n, t) in [(By::Piece, "Piece", "Everything that hangs together"), (By::Material, "Material", "Everything with the same picture"), (By::Face, "Face", "One triangle. Good for pulling hills with a soft edge"), (By::Ground, "Ground only", "Invisible walls and floors too")] { if ui.selectable_label(self.shape.pick == k, n).on_hover_text(t).clicked() { self.shape.pick = k; } });
+        ui.horizontal_wrapped(|ui| for (k, n, t) in [(By::Piece, "Piece", "Everything that hangs together"), (By::Material, "Material", "Everything with the same picture"), (By::Face, "Face", "One triangle. Good for pulling hills with a soft edge"), (By::Ground, "Ground only", "Solid ground of one kind that hangs together, invisible walls and floors too"), (By::Solid, "Solid face", "One solid triangle. Shift+click takes more, or drag a box")] { if ui.selectable_label(self.shape.pick == k, n).on_hover_text(t).clicked() { self.shape.pick = k; } });
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             head(ui, "Add something");
             let b = &mut self.shape.block;
@@ -139,12 +141,14 @@ impl App {
     }
     pub fn shape_right(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if self.craft.hand != crate::sculpt::Hand::Pick { return self.craft_facts(ui); }
         let Some((a, b)) = self.shape_box() else {
             title(ui, "Nothing chosen"); note(ui, "Click a piece of the track in any view. Shift+click takes more, dragging over empty space takes everything inside the box.");
             if more(ui, "How shapes work") { self.guide("Changing the shape of a track"); return; }
             ui.add_space(8.);
             if wide(ui, &format!("{}  Redraw the small map", ic::MAP_TRIFOLD)).on_hover_text("Makes the map at the side of the race screen fit the track again").clicked() { let r = shape::redraw_map(self.course.as_mut().unwrap()); self.shape.mesh = None; self.upload(); self.say(&ctx, r.map_or_else(|e| e, |()| "The small map fits the track again".into())); }
             if wide(ui, &format!("{}  Save the track as a 3D model", ic::EXPORT)).on_hover_text("A .glb file for Blender. Bring it back under New track").clicked() { let f = self.shape.file.clone(); self.save_glb(&ctx, &f); }
+            self.ground_files(ui);
             return;
         };
         let (Some(Ok(m)), Some(c)) = (&self.shape.mesh, &self.course) else { return };
@@ -177,12 +181,16 @@ impl App {
             egui::ComboBox::from_id_salt("solid").width(150.).height(420.).selected_text(kcl::SURFACES[self.shape.surface as usize].0).show_ui(ui, |ui| for (i, k) in kcl::SURFACES.iter().enumerate() { ui.selectable_value(&mut self.shape.surface, i as u16, k.0).on_hover_text(k.1); });
             if ui.button("Make it this").clicked() { let f = self.shape.surface; self.shape_solid(&ctx, Some(f)); }
         });
-        if !self.shape.on.ground.is_empty() && wide(ui, "Karts pass through it").clicked() { self.shape_solid(&ctx, None); }
+        if !self.shape.on.ground.is_empty() {
+            if wide(ui, "Karts pass through it").clicked() { self.shape_solid(&ctx, None); }
+            let mut turn = None; ui.horizontal(|ui| { if ui.button("Turn the solid side").on_hover_text("Walls and floors stop karts from one side only. This takes the other").clicked() { turn = Some(false); } if ui.button("Both sides").on_hover_text("Solid from the front and the back").clicked() { turn = Some(true); } });
+            if let Some(both) = turn { let on = self.shape.on.ground.clone(); match crate::sculpt::turn_over(self.course.as_mut().unwrap(), &on, both) { Ok(g) => { self.shape.on.ground = g; self.upload(); } Err(e) => self.say(&ctx, e) } }
+        }
         if !self.shape.on.faces.is_empty() {
             head(ui, "Material");
             let mut to = None;
             egui::ComboBox::from_id_salt("dress").width(220.).height(420.).selected_text(now.and_then(|i| mats.get(i)).cloned().unwrap_or_default()).show_ui(ui, |ui| for (i, n) in mats.iter().enumerate() { if ui.selectable_label(now == Some(i), n).clicked() { to = Some(i); } });
-            if let Some(i) = to && let Some(m) = self.take() { let on = self.shape.on.clone(); let r = shape::dress(self.course.as_mut().unwrap(), m, &on, i); self.shape_done(&ctx, r); }
+            if let Some(i) = to && let Some(m) = self.take_mesh() { let on = self.shape.on.clone(); let r = shape::dress(self.course.as_mut().unwrap(), m, &on, i); self.shape_done(&ctx, r); }
         }
     }
     fn shape_solid(&mut self, ctx: &egui::Context, f: Option<u16>) {

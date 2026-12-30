@@ -12,10 +12,10 @@ use crate::theme::{icon as ic, *};
 use crate::view::{fade, surface_color, tag_color};
 use crate::{App, Lens};
 
-fn noun(t: &Tag) -> &'static str {
+pub fn noun(t: &Tag) -> &'static str {
     match t { b"KTPT" => "start position", b"CKPT" => "checkpoint", b"JGPT" => "respawn point", b"ENPT" => "CPU path point", b"ITPT" => "item path point", b"CNPT" => "cannon target", b"MSPT" => "battle finish point", b"CAME" => "camera", b"AREA" => "area", b"POTI" => "route point", b"ENPH" => "CPU path group", b"ITPH" => "item path group", b"CKPH" => "checkpoint group", b"STGI" => "track settings", _ => "object" }
 }
-fn row_name(c: &Course, t: &Tag, i: usize) -> (String, String) {
+pub fn row_name(c: &Course, t: &Tag, i: usize) -> (String, String) {
     let Some(r) = c.doc.kmp.rows(t).get(i) else { return Default::default() };
     match t {
         b"GOBJ" => (obj_name(get_u16(r, 0)).into(), String::new()),
@@ -127,6 +127,7 @@ impl App {
             Lens::Shape => self.shape_left(ui),
             Lens::Look => self.look_list(ui),
             Lens::Files => self.file_list(ui),
+            Lens::History => self.history_left(ui),
             Lens::Track => { title(ui, "Health check"); egui::ScrollArea::vertical().show(ui, |ui| self.problem_list(ui)); }
         }
     }
@@ -271,6 +272,7 @@ impl App {
         title(ui, "Look");
         self.air_list(ui);
         egui::ScrollArea::vertical().id_salt("particles").max_height(ui.available_height() * 0.45).show(ui, |ui| self.particle_list(ui));
+        if wide(ui, &format!("{}  Draw the small map", ic::MAP_TRIFOLD)).on_hover_text("The map in the corner of a race").clicked() { self.stage_open = false; self.open_map(); }
         head(ui, "Materials");
         note(ui, "Click something in the 3D view, or pick a model and material here.");
         let f = self.search(ui, "Find a material");
@@ -282,7 +284,7 @@ impl App {
                 if item(ui, ic::PALETTE, q.accent, &x.name, if m.anims.slide_of(&x.name).is_some() || m.anims.swap_of(&x.name).is_some() || m.anims.tint_of(&x.name).is_some() { "moves" } else { "" }, self.mat == Some((n.clone(), i))).clicked() { pick = Some((n.clone(), i)); }
             });
         });
-        if pick.is_some() { self.mat = pick; self.air = None; self.stage_open = false; }
+        if pick.is_some() { self.mat = pick; self.air = None; self.stage_open = false; if !self.sketch.open || self.sketch.saved { self.sketch.open = false; } }
     }
     fn file_list(&mut self, ui: &mut Ui) {
         let q = p();
@@ -312,7 +314,7 @@ impl App {
         self.upload();
         if let Some(m) = msg { self.say(ctx, m); }
     }
-    fn swap(&mut self, ctx: &egui::Context, name: &str, b: Vec<u8>) {
+    pub fn swap(&mut self, ctx: &egui::Context, name: &str, b: Vec<u8>) {
         let c = self.course.as_mut().unwrap();
         // course data and collision are open in the editor, so they go through their own readers
         let r = match name {
@@ -344,12 +346,14 @@ impl App {
             Lens::Shape => self.shape_right(ui),
             Lens::Look => self.look_facts(ui, &ctx),
             Lens::Files => self.file_facts(ui, &ctx),
+            Lens::History => self.history_right(ui),
             Lens::Track => { title(ui, "Track settings"); self.rows_ui(ui, vec![Pick { tag: *b"STGI", row: 0, pt: 0 }]); }
             _ => self.facts(ui, &ctx),
         });
     }
     fn facts(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         if self.sel.is_empty() {
+            if self.lens == Lens::Cameras { return self.moment_facts(ui); }
             title(ui, "Nothing selected");
             note(ui, "Click something in a view or in the list. All of its settings show up here; point at any of them for an explanation.");
             return;
@@ -428,8 +432,9 @@ impl App {
     }
     fn look_facts(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         if self.stage_open { return self.stage_facts(ui, ctx); }
+        if self.sketch.open { return self.map_side(ui, ctx); }
         if let Some(a) = self.air { return self.air_facts(ui, ctx, a); }
-        let Some((file, mi)) = self.mat.clone() else { title(ui, "Nothing picked"); return note(ui, "Click any surface in the 3D view to see the pictures on it.") };
+        let Some((file, mi)) = self.mat.clone() else { title(ui, "Nothing picked"); note(ui, "Click any surface in the 3D view to see the pictures on it."); ui.add_space(8.); if wide(ui, "Models, movements and bones").on_hover_text("Every model file of this track by itself: play and change its movements, its skeleton and pictures").clicked() { self.files_kind(3); self.open_file(crate::files::TRACK); self.files.choose("course_model.brres"); self.frame_file(); self.page = crate::Page::Files; } return; };
         let Some(m) = self.course.as_ref().unwrap().models.get(&file).cloned() else { return };
         let Some(mat) = m.materials.get(mi) else { return };
         title(ui, &mat.name);
@@ -450,9 +455,11 @@ impl App {
                     self.say(ctx, r.map_or_else(|e| e.to_string(), |()| "Exported".into()));
                 }
             });
+            self.store_ui(ui, ctx, &file, &mat.name, li, &l.texture);
             self.layer_moves(ui, ctx, &file, mi, li);
         }
         self.colour_moves(ui, ctx, &file, mi);
+        self.matter_ui(ui, ctx, &file, &mat.name);
     }
     pub fn set_picture(&mut self, ctx: &egui::Context, file: &str, tex: &str, img: &image::DynamicImage) {
         let c = self.course.as_mut().unwrap();

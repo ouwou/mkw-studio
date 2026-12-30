@@ -185,6 +185,44 @@ Open a track and choose **Shape** (key 3). Click a piece to choose it, or drag a
 
 Every step can be undone. When you're done, **Redraw the small map** makes the map in the corner match the road again.
 
+## Drawing roads and sculpting land | road street draw sculpt hill terrain brush smooth raise lower ground collision primitive
+Under **Shape**, at the top:
+- **Road**: click points on the track in driving order. *Build it* lays a road through them: seen, solid and with kerbs, walls, rails or pillars as you like. Each point has its own width and lean, and a road can end in a jump and go on at the next point.
+- **Sculpt**: drag over the land to raise, lower, smooth, flatten, roughen or tint it. What karts touch goes along, and so does what stands on it. [ and ] change the size of the brush.
+- **Solid ground** works on what karts touch alone: draw invisible walls and floors.
+
+**Add something** has simple shapes from boxes to half pipes, spirals and arches.
+
+The parts of the race don't draw themselves: after a new road, look at the start line, checkpoints and CPU routes under **Race**.
+
+## Materials in full | material shader tev blend alpha depth stage light colour channel texture matrix store format
+Click a surface under **Look**. Below its pictures:
+- **Drawing**: which sides are seen, how see-through parts mix with what's behind, and holes.
+- **Light and colours**: the colours the material brings along and how lights fall on it.
+- **Where the pictures lie**: size, turn, place, and pictures that lie like a reflection.
+- **How it's mixed**: ready-made mixes, or every step by hand.
+
+**Copy the material** makes a second one to change, so other surfaces that share it stay as they are.
+
+A picture's **format** decides how it looks and how much room it takes. *Compressed* is right for almost everything. *Soft edges* and *Full colour* need four to eight times as much.
+
+**Play a GIF** turns a .gif into a moving picture on that surface.
+
+## The small map | minimap map icon course map draw
+**Look > Draw the small map** opens the map that's shown while racing. *Draw it for me* makes one from the road; after that it can be drawn on, moved and turned. The grey picture below it is the track from above.
+
+The game places the dots of the drivers by the size and place of the map, so what you draw lies where it is on the track.
+
+## The flight before a race | opening intro camera timeline keyframe shot
+**Cameras** shows a timeline. Move its line to a moment, bring the 3D view to where the camera should be, and press **K**. The camera flies from one moment to the next. *Make one* builds a whole flight around the track to start from.
+
+The game shows each camera for a while and then cuts to the next. A note tells you if one ends too early.
+
+## Older versions of a track | history versions compare difference undo restore
+Every save keeps the version before it. **History** lists them. Pick one to see in the 3D view what came, went and moved since. *Go back to this version* brings it back, and that can be undone too.
+
+A name for a version keeps it from being cleared away. Of the others, the newest 200 stay.
+
 ## Your own character or vehicle | custom character model skin rig kart bike import driver
 Open **Game files**, pick any file of the character or vehicle, and press **Replace** under **Your own model**. The studio changes every copy the game has: all vehicles, split screen and the menus.
 
@@ -193,6 +231,17 @@ Any model that stands with its arms stretched out to the sides (a T) works. The 
 
 ### The exact way
 Press the arrow next to **Replace** to save the original as a .glb with its bones. In Blender, fit your model to those bones, and bring the file back. The names of the bones must stay.
+
+### Movements and bones
+**Game files**, pick a character or vehicle, then **Movements and bones** at the right.
+- Click a movement to play it. The strip below stops it at any moment.
+- **Save for Blender** writes the model with its bones and all movements into one .glb. **Take in** reads such a file back, or takes the movements of another game file.
+- **Show the bones**, click one, and change its turn, place or size at that moment. This makes a point on the strip, and the bone goes smoothly through its points.
+- **At rest** changes the skeleton itself. With *The body stays where it is*, only the point the bone turns around moves.
+
+The game asks for movements by name: *wait* is the start line, *drive* is steering, from left to right. Keep the names and lengths, or a driver looks to the wrong side in bends.
+
+For the models of your own track there's a button under **Look**: *Models, movements and bones*.
 
 ### Vehicles
 A vehicle is made of parts that move by themselves: body, handlebars and wheels. Name your objects after them, as the saved original shows, and the wheels will turn. A model without such names becomes the body.
@@ -329,6 +378,14 @@ There are separate lists for players and for computer drivers. In every place, a
 Some items have extra rules in the game's code: there's never more than one blue shell or lightning on its way, and they don't come right after the start.
 Change the odds under **Rules**, or start from a ready set such as "Only shells". A single [[Item Box|item box]] can also be set to always give one thing.
 
+## Ghosts | rkg time trial replay staff ghost record watch input editor tas
+**Live > Ghosts** lists the game's own ghosts, yours, and what else you open (.rkg).
+- **Race against it** and **Watch it** start the real game with this ghost.
+- **Time trial on the open track** lets you make one yourself. The run is kept.
+- The rows show what was pressed at every moment. Drag to change it, or mark a part and copy, cut or smooth it. Afterwards, watch it: a changed ghost drives its buttons, wherever they lead.
+- **Compare with another** shows where two runs part.
+- A ghost can take the place of one of the game's own in your distribution.
+
 ## Falling and coming back | respawn lakitu fall
 You fall when you touch a surface such as [[Fall boundary]] or [[Solid fall]], or drive through an area marked as one. Lakitu puts you back at the respawn point named by the checkpoint you're in.
 If several respawn points are set for one place, the game takes the one the checkpoint names, so set them checkpoint by checkpoint.
@@ -395,6 +452,11 @@ Open **Game files**, **Menus and pictures**, and pick a menu, such as the single
 - Pick a **movement** at the top to see how something slides in or lights up. Its moments can be changed at the side.
 
 The game looks for its own panes by name. Hide the ones you don't want rather than deleting them. Words are changed on the **Text** page, letters under **Letters** in the same list.
+
+## Texts and languages | words translate language french spanish german names message
+**Text** lists everything the game writes. Pick one and write your own.
+
+The game comes in several languages, and the Wii (or Dolphin) decides which one is shown. American discs have English, Spanish and French, European ones five or more. A change counts for every language, so a new track name shows for everybody. To translate it, pick *Only French* or another language at the top: what you write there wins in that language.
 
 ## Letters | font brfnt typeface signs characters accents
 **Game files**, **Menus and pictures**, **Letters** shows every sign the game can write. Replace one with a picture, or choose a typeface (.ttf or .otf) and draw all of them again. Signs the game doesn't have, such as ñ or Ж, can be added; after that they work in every text.

@@ -106,6 +106,18 @@ pub fn mod_files(folder: &Path, disc: &BTreeMap<String, String>) -> Vec<(String,
     mine.into_iter().collect()
 }
 pub fn word_key(file: &str, id: u32) -> String { format!("{file}/{id:X}") }
+/// The languages the game comes in, by the letter at the end of their files.
+pub const TONGUES: [(char, &str); 11] = [('U', "English"), ('M', "Spanish"), ('Q', "French"), ('E', "English"), ('G', "German"), ('F', "French"), ('I', "Italian"), ('S', "Spanish"), ('N', "Dutch"), ('J', "Japanese"), ('K', "Korean")];
+/// The language of a menu's file of words, out of its name.
+pub fn tongue_of(at: &str) -> Option<char> { let l = at.to_lowercase(); let n = l.strip_prefix("scene/ui/")?.strip_suffix(".szs")?; let c = n.rsplit_once('_')?.1; let u = c.chars().next()?.to_ascii_uppercase(); (c.len() == 1 && TONGUES.iter().any(|t| t.0 == u)).then_some(u) }
+/// The languages of this copy of the game, its main one first.
+pub fn tongues(files: &Path) -> Vec<char> { TONGUES.iter().map(|t| t.0).filter(|c| files.join(format!("Scene/UI/Title_{c}.szs")).is_file()).collect() }
+/// The letter of the main one: U on American discs, E, J or K on others.
+pub fn tongue(files: &Path) -> char { static KNOWN: std::sync::Mutex<Option<(PathBuf, char)>> = std::sync::Mutex::new(None); let mut k = KNOWN.lock().unwrap(); if let Some(k) = &*k && k.0 == files { return k.1; } let c = tongues(files).first().copied(); if let Some(c) = c { *k = Some((files.into(), c)); } c.unwrap_or('U') }
+/// A changed text's file, number and the only language it's for.
+pub fn word_of(key: &str) -> Option<(&str, u32, Option<char>)> { let (f, n) = key.split_once('/')?; let (n, t) = n.split_once('@').map_or((n, None), |(n, t)| (n, t.chars().next())); Some((f, u32::from_str_radix(n, 16).ok()?, t)) }
+/// What a text says in one language: its own words, or those for all.
+pub fn word_in<'a>(l: &'a BTreeMap<String, String>, key: &str, tongue: char) -> Option<&'a String> { l.get(&format!("{key}@{tongue}")).or_else(|| l.get(key)) }
 /// Mods, changed songs and changed texts as files in `x`; answers with the patch's lines, and the size the largest kart file has in memory.
 /// What each file was made of is kept in `x.json`, so only what changed is written again.
 fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
@@ -123,7 +135,7 @@ fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
     for (name, p) in &d.songs { if let Some(at) = disc.get(&format!("sound/strm/{}", name.to_lowercase())) { want.insert(at.clone(), format!("song|{}", stamp(p))); tunes.insert(at.clone(), p); } }
     let common = disc.get("race/common.szs").filter(|_| !d.rules.is_empty()); if let Some(at) = common { want.insert(at.clone(), format!("rules|{}|{}", stamp(&base(at)), recipe(&d.rules))); }
     let voices = disc.get("sound/revo_kart.brsar").filter(|_| !d.effects.is_empty()); if let Some(at) = voices { want.insert(at.clone(), format!("sounds|{}|{}", stamp(&base(at)), d.effects.iter().map(|(k, p)| format!("{k}={}", stamp(p))).collect::<Vec<_>>().join("|"))); }
-    let ui: Vec<&String> = if d.words.is_empty() { vec![] } else { disc.iter().filter(|(k, _)| k.starts_with("scene/ui/") && k.ends_with("_u.szs")).map(|x| x.1).collect() }; for at in &ui { want.insert((*at).clone(), format!("words|{}|{}", stamp(&base(at)), recipe(&d.words))); }
+    let ui: Vec<&String> = if d.words.is_empty() { vec![] } else { let every = d.words.keys().any(|k| !k.contains('@')); disc.iter().filter_map(|(k, v)| Some((v, tongue_of(k)?))).filter(|x| every || d.words.keys().any(|k| k.ends_with(&format!("@{}", x.1)))).map(|x| x.0).collect() }; let words_for = |c: char| { let mut l: Vec<(&str, u32, bool, &str)> = d.words.iter().filter_map(|(k, t)| { let (f, id, only) = word_of(k)?; only.is_none_or(|o| o == c).then_some((f, id, only.is_some(), t.as_str())) }).collect(); l.sort(); l }; for at in &ui { want.insert((*at).clone(), format!("words|{}|{}", stamp(&base(at)), recipe(&words_for(tongue_of(at).unwrap())))); }
     // files of a word change that turn out to have none of the words
     let list = out.join("x.json"); let have: BTreeMap<String, String> = std::fs::read(&list).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); const NONE: &str = "none|";
     let good = |at: &str, w: &str| have.get(at).is_some_and(|h| h == w && x.join(at).is_file() || h.strip_prefix(NONE) == Some(w) && !x.join(at).is_file());
@@ -132,7 +144,6 @@ fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
     for at in have.keys().filter(|a| !want.contains_key(*a)) { let p = x.join(at); if p.is_file() { std::fs::remove_file(p).map_err(e)?; } }
     // from here on the list isn't true until everything is written
     if list.is_file() { std::fs::write(&list, serde_json::to_vec(&have.iter().filter(|(a, w)| want.get(*a).is_some_and(|n| n == w.trim_start_matches(NONE))).collect::<BTreeMap<_, _>>()).unwrap()).map_err(e)?; }
-    let mut by = BTreeMap::<&str, Vec<(u32, &str)>>::new(); for (k, t) in &d.words { if let Some((f, id)) = k.split_once('/') && let Ok(id) = u32::from_str_radix(id, 16) { by.entry(f).or_default().push((id, t)); } }
     let made: Vec<Result<(String, String), String>> = want.par_iter().map(|(at, w)| {
         if good(at, w) { return Ok((at.clone(), have[at].clone())); }
         if let Some(p) = tunes.get(at) { put(at, &song(p)?)?; }
@@ -140,6 +151,8 @@ fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
         else if Some(at) == voices { put(at, &crate::effects::apply(read(&base(at))?, &d.effects)?)?; }
         else if ui.contains(&at) {
             let mut a = Archive::parse(&read(&base(at))?)?; let mut hit = false;
+            // a language's own words come after those for all
+            let mut by = BTreeMap::<&str, Vec<(u32, &str)>>::new(); for (f, id, _, t) in words_for(tongue_of(at).unwrap()) { by.entry(f).or_default().push((id, t)); }
             for (f, l) in &by { let path = format!("message/{f}.bmg"); let Some(b) = a.get(&path) else { continue }; let mut m = mkw_formats::bmg::Bmg::parse(b)?; let mut now = false;
                 for (id, t) in l { if m.get(*id).is_some_and(|x| x != *t) { m.set(*id, t); now = true; } } if now { a.set(&path, m.write()); hit = true; } }
             if hit { put(at, &mkw_formats::archive::yaz0_pack(&a.write(), 16))?; } else if let Some(p) = from.get(at) { put(at, &read(p)?)?; } else { let p = x.join(at); if p.is_file() { std::fs::remove_file(p).map_err(e)?; } return Ok((at.clone(), format!("{NONE}{w}"))); }
@@ -292,7 +305,7 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), 
     for (m, k) in [(tags, 1), (makers, 2), (az.into_iter().map(|(c, v)| (c.to_string(), v)).collect(), 3)] { for (t, mut v) in m { v.dedup(); if k != 2 || v.len() > 1 { by_name(&mut v); groups.push((t, k, v)); } } }
 
     let l = letters(rows.iter().flat_map(|r| r.e.name.chars().chain(r.e.by.chars())).chain(tagged.iter().flat_map(|t| t.chars())).chain(groups.iter().flat_map(|g| g.0.chars())).chain(words::WORDS.iter().flat_map(|w| w.chars())));
-    let mut out = vec![0u8; 22 * 4];
+    let mut out = vec![0u8; 25 * 4];
     let put = |out: &mut Vec<u8>, i: usize, v: u32| out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
     let mut seen = HashMap::<String, u32>::new();
     let mut text = |out: &mut Vec<u8>, s: &str| -> u32 {
@@ -329,6 +342,7 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), 
     out.resize(out.len().next_multiple_of(32), 0);
     let (screen, track) = match d.start { _ if rows.is_empty() || o.live && !o.race => (1, 0), Start::Browser => (0, 0), Start::Title => (1, 0), Start::Track(i) => (2, i.min(rows.len() as u32 - 1)) };
     for (i, v) in [(0, 0x4D4B_5753), (1, 1), (2, rows.len() as u32), (3, groups.len() as u32), (4, l.rows.len() as u32), (11, l.pic.w), (12, l.pic.h), (13, screen), (14, track), (15, o.character), (16, o.vehicle), (17, o.cc), (18, o.cpus), (19, o.level), (20, o.items), (21, o.auto_drift as u32)] { put(&mut out, i, v); }
+    let (ghost, size) = (out.len() as u32, o.ghost.len() as u32); out.extend(&o.ghost); out.resize(out.len().next_multiple_of(32), 0); for (i, v) in [(1, 2), (22, o.way as u32), (23, ghost), (24, size)] { put(&mut out, i, v); }
     let mut signs: Vec<_> = l.of.iter().collect(); signs.sort_by_key(|x| x.1); Ok((out, signs.into_iter().map(|x| *x.0).collect()))
 }
 /// The code below the game that loads the engine, and the cut in memory that makes room for it.
@@ -561,4 +575,18 @@ pub fn slot_name(s: u8) -> &'static str { SLOTS.get(s as usize).map_or("Automati
 #[cfg(test)]
 mod script_tests {
     #[test] fn look_alike_letters_follow_their_word() { use super::one_script as f; assert_eq!(f("Κу\u{431}\u{3BF}к One"), "Кубок One"); assert_eq!(f("Midnight Zoo & Möwe"), "Midnight Zoo & Möwe"); assert_eq!(f("Rainbow Cup"), "Rainbow Cup"); assert_eq!(f("Oδός"), "Οδός"); }
+}
+#[cfg(test)]
+mod tongue_tests {
+    use super::*;
+    #[test]
+    fn words_reach_every_language_or_only_one() {
+        assert_eq!(tongue_of("Scene/UI/Race_Q.szs"), Some('Q')); assert_eq!(tongue_of("Scene/UI/Race.szs"), None); assert_eq!(word_of("Common/7D1@M"), Some(("Common", 0x7D1, Some('M')))); assert_eq!(word_of("Common/7D1"), Some(("Common", 0x7D1, None)));
+        let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game"); if !game.is_dir() { return; } let l = tongues(&game.join("files")); if l.len() < 2 { return; }
+        let out = std::env::temp_dir().join(format!("mkw-tongues-{}", std::process::id())); std::fs::create_dir_all(&out).unwrap(); let id = crate::texts::read(&game.join("files/Scene/UI"), l[0]).unwrap().iter().find(|t| t.file == "Common" && t.text == "Luigi Circuit").unwrap().id; let key = word_key("Common", id);
+        let mut d = Dist::default(); d.words.insert(key.clone(), "Everywhere".into()); d.words.insert(format!("{key}@{}", l[1]), "Only here".into()); changes(&d, &game, &out).unwrap();
+        let says = |c: char| crate::texts::read(&out.join("x/Scene/UI"), c).unwrap().into_iter().find(|t| t.file == "Common" && t.id == id).map(|t| t.text); for c in &l { assert_eq!(says(*c).as_deref(), Some(if *c == l[1] { "Only here" } else { "Everywhere" }), "{c}"); }
+        // one language alone leaves the others as they were
+        d.words.remove(&key); changes(&d, &game, &out).unwrap(); assert_eq!(says(l[0]), None); assert_eq!(says(l[1]).as_deref(), Some("Only here")); std::fs::remove_dir_all(&out).unwrap();
+    }
 }

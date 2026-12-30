@@ -42,6 +42,7 @@ impl Change {
 /// Where the game's own file is, and the one the distribution uses. `None` where it uses the game's.
 pub struct Sides { pub game: PathBuf, pub new: BTreeMap<String, PathBuf> }
 impl Sides {
+    fn tongue(&self) -> char { dist::tongue(&self.game) }
     pub fn of(d: &Dist, game: &Path) -> Self {
         let disc = dist::disc_files(game); let mut new = BTreeMap::new();
         for m in d.mods.iter().filter(|m| !m.off) { new.extend(dist::mod_files(&m.folder, &disc)); } if d.own.is_dir() { new.extend(dist::mod_files(&d.own, &disc)); }
@@ -126,9 +127,9 @@ fn item_name(s: &str) -> String {
 /// Screens, pictures, letters out of the menu files. The same part in many files is one change.
 fn menu(s: &Sides, m: BTreeMap<String, Vec<(String, String)>>) -> Res<Vec<Change>> {
     let mut out = vec![]; // changed in this menu file, or in the one of its language
-    let known = |f: &str, p: &str| m.get(p).is_some_and(|l| l.iter().any(|x| x.0 == f || x.0 == tongue(f))); let order = |l: &[(String, String)]| { let mut l = l.to_vec(); l.sort_by_key(|p| crate::menus::FILES.iter().position(|f| p.0.contains(&format!("/{f}"))).unwrap_or(99)); l };
+    let known = |f: &str, p: &str| m.get(p).is_some_and(|l| l.iter().any(|x| x.0 == f || x.0 == tongue(f, s.tongue()))); let order = |l: &[(String, String)]| { let mut l = l.to_vec(); l.sort_by_key(|p| crate::menus::FILES.iter().position(|f| p.0.contains(&format!("/{f}"))).unwrap_or(99)); l };
     // a screen has changed when its own file, its layout, a movement or a picture of the layout has
-    let files: BTreeSet<&String> = m.values().flatten().map(|x| &x.0).filter(|f| !f.ends_with("_U.szs") && !f.ends_with("Font.szs")).collect(); let mut screens: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new(); let mut used = BTreeSet::new();
+    let files: BTreeSet<&String> = m.values().flatten().map(|x| &x.0).filter(|f| dist::tongue_of(f).is_none() && !f.ends_with("Font.szs")).collect(); let mut screens: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new(); let mut used = BTreeSet::new();
     let found: Vec<(String, Vec<(String, String)>, Vec<String>)> = files.into_par_iter().filter_map(|f| {
         let a = s.archive(f, true).ok()?; let mut l = vec![]; let mut u = vec![];
         for e in a.entries.iter().filter(|e| e.path.ends_with(".brctr")) { let Some(c) = e.data.as_ref().and_then(|d| mkw_models::layout::Control::parse(d).ok()) else { continue }; let dir = e.path.split('/').next().unwrap_or(""); let lay = format!("{dir}/blyt/{}.brlyt", c.layout);
@@ -147,7 +148,7 @@ fn menu(s: &Sides, m: BTreeMap<String, Vec<(String, String)>>) -> Res<Vec<Change
     Ok(out)
 }
 /// The file of a menu's language, which holds words and pictures with words on them.
-fn tongue(f: &str) -> String { f.replace(".szs", "_U.szs") }
+fn tongue(f: &str, c: char) -> String { f.replace(".szs", &format!("_{c}.szs")) }
 fn wave_bytes(b: &Brsar, id: Id) -> Option<Vec<u8>> { b.stored(id).ok() }
 /// Recordings that aren't the same, by the sound that plays them.
 fn sounds(s: &Sides) -> Res<Vec<Change>> {
@@ -157,9 +158,9 @@ fn sounds(s: &Sides) -> Res<Vec<Change>> {
 /// Every message that says something else, as "file/number", old and new.
 pub fn words_differ(old: &Bmg, new: &Bmg) -> Vec<(u32, Option<String>, Option<String>)> { let o: HashMap<u32, &Option<String>> = old.list.iter().map(|m| (m.id, &m.text)).collect(); new.list.iter().filter(|m| o.get(&m.id).is_none_or(|t| **t != m.text)).map(|m| (m.id, o.get(&m.id).and_then(|t| (*t).clone()), m.text.clone())).collect() }
 fn texts(d: &Dist, s: &Sides, out: &mut Vec<Change>) -> Res<()> {
-    let mut l: BTreeMap<String, (String, String, String)> = BTreeMap::new();
-    for at in s.new.keys().filter(|a| a.starts_with("Scene/UI/") && a.ends_with("_U.szs")) { let (Ok(a), Ok(b)) = (s.archive(at, false), s.archive(at, true)) else { continue }; for e in b.entries.iter().filter(|e| e.path.ends_with(".bmg")) { let (Some(n), Some(o)) = (&e.data, a.get(&e.path)) else { continue }; if n[..] == *o { continue; } let (Ok(o), Ok(n)) = (Bmg::parse(o), Bmg::parse(n)) else { continue }; let f = e.path.rsplit('/').next().unwrap().trim_end_matches(".bmg"); for (id, a, b) in words_differ(&o, &n) { l.entry(dist::word_key(f, id)).or_insert((at.clone(), a.unwrap_or_default(), b.unwrap_or_default())); } } }
-    if !d.words.is_empty() { let all: HashMap<String, String> = crate::texts::read(&s.game.join("Scene/UI"))?.into_iter().map(|t| (dist::word_key(&t.file, t.id), t.text)).collect(); for (k, t) in &d.words { let was = all.get(k).cloned().unwrap_or_default(); if was != *t { l.insert(k.clone(), ("Scene/UI".into(), was, t.clone())); } else { l.remove(k); } } }
+    let mut l: BTreeMap<String, (String, String, String)> = BTreeMap::new(); let main = s.tongue(); let mut files: Vec<(&String, char)> = s.new.keys().filter_map(|a| Some((a, dist::tongue_of(a)?))).collect(); files.sort_by_key(|x| x.1 != main);
+    for (at, c) in files { let (Ok(a), Ok(b)) = (s.archive(at, false), s.archive(at, true)) else { continue }; for e in b.entries.iter().filter(|e| e.path.ends_with(".bmg")) { let (Some(n), Some(o)) = (&e.data, a.get(&e.path)) else { continue }; if n[..] == *o { continue; } let (Ok(o), Ok(n)) = (Bmg::parse(o), Bmg::parse(n)) else { continue }; let f = e.path.rsplit('/').next().unwrap().trim_end_matches(".bmg"); for (id, a, b) in words_differ(&o, &n) { let k = dist::word_key(f, id); let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default()); if c == main { l.entry(k).or_insert((at.clone(), a, b)); } else if l.get(&k).is_none_or(|m| m.2 != b) { l.entry(format!("{k}@{c}")).or_insert((at.clone(), a, b)); } } } }
+    if !d.words.is_empty() { let mut all: HashMap<char, HashMap<String, String>> = HashMap::new(); for (k, t) in &d.words { let (k0, c) = k.split_once('@').map_or((k.as_str(), main), |(k, c)| (k, c.chars().next().unwrap_or(main))); if !all.contains_key(&c) { all.insert(c, crate::texts::read(&s.game.join("Scene/UI"), c)?.into_iter().map(|t| (dist::word_key(&t.file, t.id), t.text)).collect()); } let k = &if c == main { k0.to_owned() } else { k.clone() }; let was = all[&c].get(k0).cloned().unwrap_or_default(); if was != *t { l.insert(k.clone(), ("Scene/UI".into(), was, t.clone())); } else { l.remove(k); } } }
     for (k, (at, a, b)) in l { let p = mkw_formats::bmg::plain(&b); let mut c = Change::new(Kind::Text, p.lines().next().unwrap_or("").chars().take(60).collect::<String>(), vec![(at, k)]); (c.before, c.after) = (a, b); out.push(c); } Ok(())
 }
 /// The three files of numbers in the shared archive, compared with what the distribution's own rules make of them.
@@ -233,18 +234,18 @@ pub fn restore(l: &[Change], d: &mut Dist, game: &Path) -> Res<Undone> {
     let s = Sides::of(d, game); let mut by: BTreeMap<String, BTreeSet<String>> = BTreeMap::new(); let mut whole = BTreeSet::new();
     for c in l { for (at, part) in &c.places { match c.kind {
         Kind::Song => { let n = at.rsplit('/').next().unwrap(); d.songs.retain(|k, _| !k.eq_ignore_ascii_case(n)); whole.insert(at.clone()); } Kind::Sound => { d.effects.remove(part); by.entry(at.clone()).or_default().insert(part.clone()); }
-        Kind::Text => { d.words.remove(part); for f in s.new.keys().filter(|f| f.starts_with("Scene/UI/") && f.ends_with("_U.szs")) { by.entry(f.clone()).or_default().insert(part.clone()); } }
+        Kind::Text => { let only = dist::word_of(part).and_then(|w| w.2); d.words.remove(part); if only.is_none() { d.words.remove(&format!("{part}@{}", s.tongue())); } for f in s.new.keys().filter(|f| dist::tongue_of(f).is_some_and(|c| only.is_none_or(|o| o == c))) { by.entry(f.clone()).or_default().insert(part.clone()); } }
         Kind::Rule => { d.rules.retain(|k, _| k != part && !k.starts_with(&format!("{part}/")) && !(k == "all" && part.starts_with('v'))); by.entry(at.clone()).or_default().insert(["kartParam.bin", "driverParam.bin", "ItemSlot.bin"][match part.as_bytes().first() { Some(b'v') => 0, Some(b'c') => 1, _ => 2 }].into()); }
         Kind::Code | Kind::Colour => { for k in part.split(',') { d.code.remove(k); } } _ if part.is_empty() => { whole.insert(at.clone()); }
         Kind::Screen if part.ends_with(".brctr") => { by.entry(at.clone()).or_default().insert(part.clone()); if let Ok(a) = s.archive(at, true) && let Some(k) = a.get(part).and_then(|b| mkw_models::layout::Control::parse(b).ok()) { let dir = part.split('/').next().unwrap_or(""); let e = by.get_mut(at).unwrap(); let lay = format!("{dir}/blyt/{}.brlyt", k.layout); for g in &k.moves { for m in &g.list { e.insert(format!("{dir}/anim/{}", m.1)); } }
             // a layout that belongs to the game brings its pictures and movements along
-            if let Some(x) = s.archive(at, false).ok().and_then(|a| mkw_models::layout::Layout::parse(a.get(&lay)?).ok()) { for p in &x.pics { e.insert(format!("{dir}/timg/{p}")); } } e.insert(lay); let e = e.clone(); if s.new.contains_key(&tongue(at)) { by.entry(tongue(at)).or_default().extend(e); } } }
+            if let Some(x) = s.archive(at, false).ok().and_then(|a| mkw_models::layout::Layout::parse(a.get(&lay)?).ok()) { for p in &x.pics { e.insert(format!("{dir}/timg/{p}")); } } e.insert(lay); let e = e.clone(); if s.new.contains_key(&tongue(at, s.tongue())) { by.entry(tongue(at, s.tongue())).or_default().extend(e); } } }
         _ => { by.entry(at.clone()).or_default().insert(part.clone()); } } } }
     let mut out: Undone = whole.into_iter().filter(|w| s.new.contains_key(w)).map(|w| { let b = if from_mod(d, &s, &w) { std::fs::read(s.game.join(&w)).ok() } else { None }; (w, b) }).collect();
     let made: Vec<Res<Option<(String, Option<Vec<u8>>)>>> = by.into_par_iter().filter(|(at, _)| s.new.contains_key(at)).map(|(at, parts)| {
         if at.ends_with(".brsar") { let old = Brsar::parse(s.read(&at, false)?)?; let mut new = Brsar::parse(s.read(&at, true)?)?; for p in parts { if let Some((a, b)) = p.split_once('/') && let (Ok(a), Ok(b)) = (a.parse(), b.parse()) { new.copy_from(&old, (a, b))?; } } return Ok(Some((at, (new.data != old.data).then_some(new.data)))); }
         let old = s.archive(&at, false)?; let mut new = s.archive(&at, true)?;
-        for p in parts { if let Some((f, id)) = p.split_once('/').filter(|_| at.ends_with("_U.szs") && !p.contains('.')) { let path = format!("message/{f}.bmg"); let id = u32::from_str_radix(id, 16).unwrap_or(0); if let (Some(o), Some(n)) = (old.get(&path).and_then(|b| Bmg::parse(b).ok()), new.get(&path).and_then(|b| Bmg::parse(b).ok())) { let mut n = n; if let Some(t) = o.get(id) { n.set(id, t); let same = words_differ(&o, &n).is_empty() && n.list.len() == o.list.len(); new.set(&path, if same { old.get(&path).unwrap().to_vec() } else { n.write() }); } } continue; }
+        for p in parts { if let Some((f, id, _)) = dist::word_of(&p).filter(|_| dist::tongue_of(&at).is_some() && !p.contains('.')) { let path = format!("message/{f}.bmg"); if let (Some(o), Some(n)) = (old.get(&path).and_then(|b| Bmg::parse(b).ok()), new.get(&path).and_then(|b| Bmg::parse(b).ok())) { let mut n = n; if let Some(t) = o.get(id) { n.set(id, t); let same = words_differ(&o, &n).is_empty() && n.list.len() == o.list.len(); new.set(&path, if same { old.get(&path).unwrap().to_vec() } else { n.write() }); } } continue; }
             match old.get(&p) { Some(b) => { let b = b.to_vec(); new.set(&p, b); } None => new.entries.retain(|e| !e.path.eq_ignore_ascii_case(&p)) } }
         let same = { let l = |a: &Archive| a.entries.iter().filter_map(|e| Some((e.path.to_lowercase(), e.data.clone()?))).collect::<BTreeMap<_, _>>(); l(&old) == l(&new) };
         if same && !from_mod(d, &s, &at) { return Ok(Some((at, None))); } let b = if same { s.read(&at, false)? } else { yaz0_pack(&new.write(), 32) }; Ok(Some((at, Some(b))))

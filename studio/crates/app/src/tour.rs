@@ -331,6 +331,32 @@ impl Tour {
             713 => { a.files.choose("driver_model.brres"); a.frame_file(); let b = a.files.bounds(); self.ok(&format!("bounds {b:?}"), true); self.wait = 20; }
             714 => self.snap(ctx, "97-driver"),
             715 => { self.ok("finished", true); self.end(ctx); }
+            // the newer tools, on one course
+            900 => { if a.course.is_none() { if self.start.elapsed().as_secs() < 15 { self.n = 900; } return; } a.page = Page::Files; a.files_kind(0); a.open_file("Race/Kart/mdf_kart-mr.szs"); self.wait = 20; }
+            901 => { let n = a.motions_at(ctx, "throw_b", "arm_r1", 11.); self.ok(&format!("{} movements, {} bones", n.0, n.1), n == (17, 15)); self.wait = 20; }
+            902 => { self.snap(ctx, "100-movement"); }
+            903 => { let was = a.course.as_ref().unwrap().bytes(); self.was = was; a.files_kind(3); a.open_file(crate::files::TRACK); a.files.choose("course_model.brres"); a.frame_file(); self.ok("the open track's own files", a.files.bad.is_none() && a.files.open_parts() > 3); self.wait = 20; }
+            904 => { self.snap(ctx, "101-track-files"); }
+            905 => { a.page = Page::Track; a.set_lens(Lens::Shape); a.craft_hand(crate::sculpt::Hand::Road); let c = a.course.as_ref().unwrap(); let l: Vec<glam::Vec3> = c.lap.iter().step_by((c.lap.len() / 14).max(1)).take(5).map(|p| *p + glam::Vec3::Y * 900.).collect(); a.road.road.stops = l.iter().map(|p| crate::road::Stop { at: *p, width: 0., tilt: 0., jump: false }).collect(); a.road.sel = Some(1); a.panes[0].pos = l[0] + glam::Vec3::new(0., 5000., 7000.); let d = l[2] - a.panes[0].pos; a.panes[0].yaw = f32::atan2(-d.x, -d.z); a.panes[0].pitch = -0.45; self.wait = 20; }
+            906 => { self.snap(ctx, "102-road-plan"); }
+            907 => { a.build_road(ctx); let n = a.course.as_ref().unwrap().undo.len(); self.ok(&format!("built the road ({n} steps to undo, {:?})", a.toast.as_ref().map(|t| &t.0)), a.course.as_ref().unwrap().bytes() != self.was); self.wait = 25; }
+            908 => { self.snap(ctx, "103-road"); }
+            909 => { a.step(ctx, true); let c = a.course.as_ref().unwrap(); self.ok("undo takes the road away", c.bytes() == self.was); }
+            910 => { a.craft_hand(crate::sculpt::Hand::Sculpt); self.mouse(view, false); self.wait = 15; }
+            911 => { self.mouse(view, true); self.mouse(view + vec2(60., 10.), true); self.wait = 10; }
+            912 => { self.mouse(view + vec2(120., 20.), true); self.mouse(view + vec2(120., 20.), false); self.wait = 25; }
+            913 => { self.snap(ctx, "104-sculpt"); let c = a.course.as_ref().unwrap(); let u = c.undo.last().map(|u| u.0.clone()); let good = c.bytes() != self.was; self.ok(&format!("sculpted with the mouse: {u:?}"), good); if good { a.step(ctx, true); } }
+            914 => { a.craft_hand(crate::sculpt::Hand::Sheet); self.wait = 15; }
+            915 => { self.snap(ctx, "105-ground"); a.craft_hand(crate::sculpt::Hand::Pick); a.set_lens(Lens::Look); self.mouse(view + vec2(0., 120.), true); self.mouse(view + vec2(0., 120.), false); self.wait = 20; }
+            916 => { let g = a.mat.clone(); self.ok(&format!("material {g:?}"), g.is_some()); self.snap(ctx, "106-material"); }
+            917 => { a.open_map(); self.wait = 20; }
+            918 => { self.snap(ctx, "107-map"); }
+            919 => { a.sketch.open = false; a.set_lens(Lens::Cameras); self.wait = 20; }
+            920 => { self.snap(ctx, "108-opening"); }
+            921 => { a.page = Page::Live; a.live.tab = crate::live::Tab::Ghosts; self.wait = 20; }
+            922 => { let f = a.set.game.join("files/Race/TimeAttack/ghost1/ghost1_comp_01.rkg"); a.open_ghost(ctx, &f); self.wait = 30; }
+            923 => { self.ok("a staff ghost opens", a.ghosts.open.is_some()); self.snap(ctx, "110-ghost"); }
+            924 => { self.ok("finished", true); self.end(ctx); }
             // racing in the window, with a controller that isn't there
             800 => { self.ok(&format!("a real controller is seen: {}", { a.live.pads.read(); a.live.pads.here() }), true); if let Some(p) = std::env::var_os("MKW_STUDIO_TOUR_DIST") { a.open_dist(p.into()); } (a.set.play.character, a.set.play.vehicle, a.set.triggers) = (0, 19, false); a.page = Page::Live; self.wait = 90; }
             801 => { self.ok(&format!("{} pictures of drivers and vehicles, {:?}", a.garage.faces.iter().flatten().count(), a.garage.names.iter().step_by(7).collect::<Vec<_>>()), a.garage.faces.iter().flatten().count() == 60); self.snap(ctx, "80-garage"); }
@@ -355,7 +381,7 @@ impl Tour {
             820 => { self.ok("the race waited while another page was open", !a.live.hud.driving(3)); a.live.garage = true; self.wait = 30; }
             821 => { self.snap(ctx, "85-change-driver"); }
             822 => { a.live_go(crate::live::SCREENS[7]); if a.live.drive.is_none() { a.live_start(ctx); } a.live.pads.fake = Some(pad(0, 0, 0, 0)); self.start = std::time::Instant::now(); }
-            823 => { if (a.live.trip.is_some() || a.live.drive.is_none()) && self.start.elapsed().as_secs() < 50 { self.n = 823; self.wait = 3; return; } self.ok(&format!("from a race to a menu in {:.1}s", self.start.elapsed().as_secs_f32()), a.live.section == Some(0x48)); a.live.menus = true; self.wait = 20; }
+            823 => { if (a.live.trip.is_some() || a.live.drive.is_none()) && self.start.elapsed().as_secs() < 50 { self.n = 823; self.wait = 3; return; } self.ok(&format!("from a race to a menu in {:.1}s", self.start.elapsed().as_secs_f32()), a.live.section == Some(0x48)); a.live.tab = crate::live::Tab::Menus; self.wait = 20; }
             824 => self.snap(ctx, "86-menu"),
             825 => { a.live_stop(); self.ok("finished", true); self.end(ctx); }
             // the live game: every screen that can be gone to

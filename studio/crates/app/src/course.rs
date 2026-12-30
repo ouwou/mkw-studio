@@ -72,6 +72,10 @@ impl Course {
         self.redo.clear();
         self.saved = false;
     }
+    /// Everything in the track as it is now.
+    pub fn whole(&self) -> Archive { let mut a = (*self.doc.files).clone(); a.set("course.kmp", self.doc.kmp.write()); a.set("course.kcl", (*self.doc.kcl).clone()); a }
+    /// What was done since it was last saved, in a few words.
+    pub fn doings(&self) -> String { let from = self.saved_at.unwrap_or(0).min(self.undo.len()); let mut l: Vec<&str> = vec![]; for (n, _) in self.undo[from..].iter().rev() { if !l.contains(&&**n) { l.push(n); } } let more = l.len().saturating_sub(3); let mut s = l.into_iter().take(3).collect::<Vec<_>>().join(", "); if more > 0 { s += &format!(" and {more} more"); } let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }
     pub fn now_saved(&mut self) { (self.saved, self.saved_at) = (true, Some(self.undo.len())); }
     pub fn step(&mut self, back: bool) -> Option<String> {
         let (a, b) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
@@ -213,7 +217,7 @@ impl Course {
         Some(Pick { row: at, ..p })
     }
     /// Keeps every number that points at a row right after one was added or removed.
-    fn renumber(&mut self, tag: Tag, at: usize, by: i32) {
+    pub fn renumber(&mut self, tag: Tag, at: usize, by: i32) {
         let fix = |v: i32| if v < 0 { v } else if by < 0 && v == at as i32 { -1 } else if v > at as i32 || (by > 0 && v == at as i32) { v + by } else { v };
         let k = &mut self.doc.kmp;
         let byte = |b: &mut u8, none: u8| if *b != 255 { let n = fix(*b as i32); *b = if n < 0 { none } else { n as u8 } };
@@ -248,6 +252,8 @@ impl Course {
             b"CAME" => {
                 k.rows_mut(b"CAME").iter_mut().for_each(|r| byte(&mut r[1], 255));
                 k.rows_mut(b"AREA").iter_mut().for_each(|r| byte(&mut r[2], 255));
+                // the first camera of the opening, and the one behind the course menu
+                if by < 0 && let Some(s) = k.sections.iter_mut().find(|s| &s.tag == b"CAME") { let mut b = s.extra.to_be_bytes(); b.iter_mut().for_each(|x| byte(x, 0)); s.extra = u16::from_be_bytes(b); }
             }
             _ => {}
         }
@@ -269,7 +275,7 @@ pub fn in_common(n: &str) -> bool {
 pub fn group_of(t: Tag) -> Option<Tag> {
     match &t { b"ENPT" => Some(*b"ENPH"), b"ITPT" => Some(*b"ITPH"), b"CKPT" => Some(*b"CKPH"), _ => None }
 }
-fn at_of(p: Pick) -> Option<usize> {
+pub fn at_of(p: Pick) -> Option<usize> {
     Some(match &p.tag { b"GOBJ" | b"AREA" => 4, b"POTI" => 4 + p.pt * 16, b"CAME" => [12, 44, 56][p.pt.min(2)], b"STGI" | b"CKPT" | b"ENPH" | b"ITPH" | b"CKPH" => return None, _ => 0 })
 }
 pub fn turn(p: Vec3, deg: Vec3, s: Vec3) -> Mat4 {

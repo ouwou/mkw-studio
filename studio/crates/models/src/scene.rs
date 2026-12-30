@@ -31,6 +31,8 @@ impl Scene {
         let (lo, hi) = self.parts.iter().flat_map(|p| p.tris.iter().flatten()).fold((Vec3::MAX, Vec3::MIN), |a, v| f(a, v.pos));
         if lo.x > hi.x { (Vec3::ZERO, Vec3::ZERO) } else { (lo, hi) }
     }
+    /// Makes everything bigger or smaller, but no bone: only their distances change.
+    pub fn resize(&mut self, k: f32) { self.transform(Mat4::from_scale(Vec3::splat(k))); for j in &mut self.joints { j.world *= Mat4::from_scale(Vec3::splat(1. / k)); } }
     pub fn transform(&mut self, m: Mat4) {
         let n = m.inverse().transpose();
         let flip = m.determinant() < 0.;

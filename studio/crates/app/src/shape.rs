@@ -61,7 +61,19 @@ impl Mesh {
     pub fn piece(&self, p: u32) -> impl Iterator<Item = u32> + '_ { self.faces.iter().enumerate().filter(move |f| f.1.piece == p).map(|f| f.0 as u32) }
     pub fn of_mat(&self, m: usize) -> impl Iterator<Item = u32> + '_ { self.faces.iter().enumerate().filter(move |f| self.mat[f.1.obj as usize] == Some(m)).map(|f| f.0 as u32) }
     pub fn hit(&self, o: Vec3, d: Vec3, roof: f32) -> Option<(f32, u32)> { self.faces.par_iter().enumerate().filter_map(|(i, f)| Some((crate::view::hit(o, d, f.p)?, i as u32))).filter(|(t, _)| (o + d * *t).y < roof).min_by(|a, b| a.0.total_cmp(&b.0)) }
-    fn save(mut self, c: &mut Course) -> Res<()> {
+    /// Cuts faces near a brush finer, then moves every corner up and tints it as `f` answers. True if anything changed.
+    pub fn bend(&mut self, near: &(dyn Fn(Vec3, Vec3) -> bool + Sync), long: f32, f: &(dyn Fn(Vec3) -> (f32, f32) + Sync), tint: [u8; 3]) -> Res<bool> {
+        let place = &self.place; let new: Vec<Option<Geo>> = self.geos.par_iter().map(|g| {
+            let at = |v: &Corner| place.get(v.node as usize).copied().unwrap_or(Mat4::IDENTITY); let mut l = vec![]; let mut any = false;
+            for t in &g.tris { let p = [0, 1, 2].map(|k| at(&t[k]).transform_point3(t[k].pos)); if !(near(p[0], p[1]) || near(p[1], p[2]) || near(p[2], p[0])) { l.push(*t); continue; } let from = l.len(); if t.iter().any(|v| v.node != t[0].node) { l.push(*t); } else { let m = at(&t[0]); finer(*t, &|v| m.transform_point3(v.pos), &between, near, long, &mut l); }
+                for t in &mut l[from..] { for v in t.iter_mut() { let m = at(v); let p = m.transform_point3(v.pos); let (up, paint) = f(p); if paint > 0. && g.colours > 0 { any = true; for k in 0..3 { v.col[0][k] = (v.col[0][k] as f32 + (tint[k] as f32 - v.col[0][k] as f32) * paint).round() as u8; } } if up == 0. { continue; } any = true;
+                    // the slope of the change turns the light along
+                    let e = 8.; let slope = |d: Vec3| (f(p + d * e).0 - f(p - d * e).0) / (2. * e); let n = m.transform_vector3(v.nrm); let n = n - vec3(slope(Vec3::X), 0., slope(Vec3::Z)) * n.y; let back = m.inverse(); v.pos = back.transform_point3(p + Vec3::Y * up); v.nrm = back.transform_vector3(n).normalize_or(v.nrm); } } }
+            any.then(|| Geo { tris: l, ..g.clone() })
+        }).collect();
+        let mut any = false; for (o, g) in new.into_iter().enumerate() { if let Some(g) = g { any = true; let n = self.mdl.objs[o].name.clone(); self.mdl.set_geo(Some(o), &n, &g)?; self.geos[o] = g; } } Ok(any)
+    }
+    pub fn save(mut self, c: &mut Course) -> Res<()> {
         self.mdl.tidy();
         let made = self.mdl.write();
         self.bres.put(MODELS, &self.mdl.name.clone(), Some(&made))?;
@@ -124,14 +136,14 @@ impl Pull {
     }
 }
 /// Cuts faces near a pull finer, so the land bends instead of tilting in big plates.
-fn finer<T: Copy>(t: [T; 3], pos: &dyn Fn(&T) -> Vec3, mid: &dyn Fn(&T, &T) -> T, pull: &Pull, long: f32, o: &mut Vec<[T; 3]>) {
+pub fn finer<T: Copy>(t: [T; 3], pos: &dyn Fn(&T) -> Vec3, mid: &dyn Fn(&T, &T) -> T, near: &dyn Fn(Vec3, Vec3) -> bool, long: f32, o: &mut Vec<[T; 3]>) {
     let p = [pos(&t[0]), pos(&t[1]), pos(&t[2])];
-    let k = (0..3).filter(|k| { let (a, b) = (p[*k], p[(k + 1) % 3]); a.distance(b) > long && (pull.near(a, b)) }).max_by(|a, b| p[*a].distance_squared(p[(a + 1) % 3]).total_cmp(&p[*b].distance_squared(p[(b + 1) % 3])));
+    let k = (0..3).filter(|k| { let (a, b) = (p[*k], p[(k + 1) % 3]); a.distance(b) > long && near(a, b) }).max_by(|a, b| p[*a].distance_squared(p[(a + 1) % 3]).total_cmp(&p[*b].distance_squared(p[(b + 1) % 3])));
     let Some(k) = k else { o.push(t); return };
     let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]); let m = mid(&a, &b);
-    finer([a, m, c], pos, mid, pull, long, o); finer([m, b, c], pos, mid, pull, long, o);
+    finer([a, m, c], pos, mid, near, long, o); finer([m, b, c], pos, mid, near, long, o);
 }
-fn ground_of(c: &Course) -> Vec<([[f32; 3]; 3], u16)> { c.tris.iter().zip(&c.flags).map(|(t, f)| (t.map(|p| p.to_array()), *f)).collect() }
+pub fn ground_of(c: &Course) -> Vec<([[f32; 3]; 3], u16)> { c.tris.iter().zip(&c.flags).map(|(t, f)| (t.map(|p| p.to_array()), *f)).collect() }
 /// Puts new ground into the track. Answers where each triangle went.
 pub fn set_ground(c: &mut Course, t: &[([[f32; 3]; 3], u16)]) -> Res<Vec<Option<usize>>> {
     if t.is_empty() { return Err("The track would have no ground left. Keep at least one solid piece.".into()); }
@@ -140,7 +152,7 @@ pub fn set_ground(c: &mut Course, t: &[([[f32; 3]; 3], u16)]) -> Res<Vec<Option<
     Ok(b.at)
 }
 /// Runs a change as one step; if it can't be done, nothing is changed.
-fn step<T>(c: &mut Course, name: String, f: impl FnOnce(&mut Course) -> Res<T>) -> Res<T> {
+pub fn step<T>(c: &mut Course, name: String, f: impl FnOnce(&mut Course) -> Res<T>) -> Res<T> {
     let old = c.doc.clone(); let models = c.models.clone();
     c.mark(name);
     let r = f(c);
@@ -181,7 +193,7 @@ pub fn change(c: &mut Course, m: Mesh, s: &Chosen, by: &Move, w: &With, what: &s
                     let mut l = vec![];
                     for (i, t) in g.tris.iter().enumerate() {
                         let on = on.contains(&(i as u32));
-                        if on || t.iter().any(|v| v.node != t[0].node) { l.push(*t); } else { let at = place.get(t[0].node as usize).copied().unwrap_or(Mat4::IDENTITY); finer(*t, &|v| at.transform_point3(v.pos), &between, &pull, long, &mut l); }
+                        if on || t.iter().any(|v| v.node != t[0].node) { l.push(*t); } else { let at = place.get(t[0].node as usize).copied().unwrap_or(Mat4::IDENTITY); finer(*t, &|v| at.transform_point3(v.pos), &between, &|a, b| pull.near(a, b), long, &mut l); }
                         full.resize(l.len(), on);
                     }
                     g.tris = l;
@@ -210,7 +222,7 @@ pub fn change(c: &mut Course, m: Mesh, s: &Chosen, by: &Move, w: &With, what: &s
             let mut t = ground_of(c); let mut own: Vec<Option<usize>> = (0..t.len()).map(|i| s.ground.contains(&(i as u32)).then_some(i)).collect();
             if w.soft > 0. {
                 let mut l = vec![]; let mut o = vec![];
-                for (i, (q, f)) in t.iter().enumerate() { let q = q.map(Vec3::from); if own[i].is_some() { l.push((q, *f)); } else { let mut n = vec![]; finer(q, &|v| *v, &|a, b| (*a + *b) / 2., &pull, long, &mut n); l.extend(n.into_iter().map(|q| (q, *f))); } o.resize(l.len(), own[i]); }
+                for (i, (q, f)) in t.iter().enumerate() { let q = q.map(Vec3::from); if own[i].is_some() { l.push((q, *f)); } else { let mut n = vec![]; finer(q, &|v| *v, &|a, b| (*a + *b) / 2., &|a, b| pull.near(a, b), long, &mut n); l.extend(n.into_iter().map(|q| (q, *f))); } o.resize(l.len(), own[i]); }
                 t = l.into_iter().map(|(q, f)| (q.map(|p| p.to_array()), f)).collect(); own = o;
             }
             t.par_iter_mut().enumerate().for_each(|(i, t)| { let full = own[i].is_some(); for p in &mut t.0 { let q = Vec3::from(*p); let k = if full { 1. } else { pull.at(q) }; if k > 0. { *p = q.lerp(go.transform_point3(q), k).to_array(); } } if full && flip { t.0.swap(1, 2); } });
@@ -324,7 +336,7 @@ pub fn add(c: &mut Course, m: Mesh, mut s: Scene, at: Mat4, solid: &maker::Order
     s.transform(at);
     step(c, format!("add {what}"), |c| {
         let mut m = m;
-        let new = maker::solid(&s, solid).0;
+        let new = maker::solid(&s, solid).0; s.parts.retain(|p| !s.mats[p.mat].name.starts_with("collision_"));
         // everything hangs on the first bone
         if let Some(b) = m.place.first().filter(|b| **b != Mat4::IDENTITY) { s.transform(b.inverse()); }
         let made = s.fill(&mut m.mdl, &mut m.bres, 256, &|_| None)?;
@@ -336,7 +348,7 @@ pub fn add(c: &mut Course, m: Mesh, mut s: Scene, at: Mat4, solid: &maker::Order
         Ok((m, Chosen { faces, ground }))
     })
 }
-pub const BLOCKS: [(&str, &str); 9] = [("Box", "A plain block: a platform, a house, a wall"), ("Floor", "A flat piece of road or land"), ("Ramp", "Goes up towards the back"), ("Wall", "Thin and tall"), ("Pillar", "Round and tall"), ("Half pipe", "A gutter karts can ride up"), ("Tunnel", "An arch to drive through"), ("Ring", "A flat ring of road"), ("Hill", "A soft round hill")];
+pub const BLOCKS: [(&str, &str); 17] = [("Box", "A plain block: a platform, a house, a wall"), ("Floor", "A flat piece of road or land"), ("Ramp", "Goes up towards the back"), ("Wall", "Thin and tall"), ("Pillar", "Round and tall"), ("Half pipe", "A gutter karts can ride up"), ("Tunnel", "An arch to drive through"), ("Ring", "A flat ring of road"), ("Hill", "A soft round hill"), ("Stairs", "Steps up towards the back, with a smooth ground to drive on"), ("Bend", "A quarter turn of road to the left"), ("Spiral", "A road that winds up once around"), ("Cone", "Round, with a point"), ("Ball", "Round all over"), ("Roof", "Two slopes that meet on top"), ("Bowl", "A round dip with a high rim"), ("Arch", "A gate to drive through, with two feet")];
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Block { pub kind: String, /** Width, height and length. */ pub size: Vec3, /** One of the painted pictures. */ pub look: String, /** Surface number, or -1 for something karts pass through. */ pub surface: i32 }
@@ -376,9 +388,32 @@ pub fn block(b: &Block) -> Res<(Scene, maker::Order)> {
             for (k, q) in [(1., [v(1., 0., 1.), v(1., 0., -1.), v(1., 1., -1.), v(1., 1., -1.)]), (-1., [v(-1., 0., -1.), v(-1., 0., 1.), v(-1., 1., -1.), v(-1., 1., -1.)])] { _ = k; s.quad("piece", m, q, q.map(|p| vec2(p.z, -p.y) / tile), [200, 200, 200, 255]); }
         }
         "Ring" => { let n = 40; let w = (h.x * 0.3).min(1500.); for k in 0..n { let a = |k: usize| (k as f32 / n as f32 * std::f32::consts::TAU).sin_cos(); let (p, q) = (a(k), a(k + 1)); let at = |t: (f32, f32), o: f32| vec3(t.0 * (h.x - o), 0., t.1 * (h.z - o)); let l = h.x * std::f32::consts::TAU / n as f32; s.quad("piece", m, [at(p, 0.), at(q, 0.), at(q, w), at(p, w)], [vec2(0., k as f32 * l), vec2(0., (k + 1) as f32 * l), vec2(w, (k + 1) as f32 * l), vec2(w, k as f32 * l)].map(|u| u / tile), [255; 4]); } }
+        "Stairs" => {
+            let n = (z.y / 150.).round().clamp(2., 60.) as usize; let (up, deep) = (z.y / n as f32, z.z / n as f32);
+            for i in 0..n { let (y, b) = (i as f32 * up, h.z - i as f32 * deep); s.quad("piece", m, [vec3(-h.x, y, b), vec3(h.x, y, b), vec3(h.x, y + up, b), vec3(-h.x, y + up, b)], [vec2(0., 0.), vec2(z.x, 0.), vec2(z.x, up), vec2(0., up)].map(|u| u / tile), [205, 205, 205, 255]); s.quad("piece", m, [vec3(-h.x, y + up, b), vec3(h.x, y + up, b), vec3(h.x, y + up, b - deep), vec3(-h.x, y + up, b - deep)], [vec2(0., 0.), vec2(z.x, 0.), vec2(z.x, deep), vec2(0., deep)].map(|u| u / tile), [255; 4]);
+                for d in [1., -1.] { let mut q = [vec3(d * h.x, 0., b), vec3(d * h.x, 0., b - deep), vec3(d * h.x, y + up, b - deep), vec3(d * h.x, y + up, b)]; if d < 0. { q.reverse(); } s.quad("piece", m, q, q.map(|p| vec2(p.z, -p.y) / tile), [215, 215, 215, 255]); } }
+            s.quad("piece", m, [vec3(h.x, 0., -h.z), vec3(-h.x, 0., -h.z), vec3(-h.x, z.y, -h.z), vec3(h.x, z.y, -h.z)], [vec2(0., 0.), vec2(z.x, 0.), vec2(z.x, z.y), vec2(0., z.y)].map(|u| u / tile), [215, 215, 215, 255]);
+        }
+        "Bend" | "Spiral" => {
+            // the inner side is a third of the width away from the middle
+            let (n, turns, up) = if kind == "Bend" { (16, 0.25, 0.) } else { (64, 1., z.y) }; let (far, close) = if kind == "Bend" { (z.x, z.x * 0.35) } else { (h.x, h.x * 0.45) }; let deep = if kind == "Bend" { z.z / z.x } else { z.z / z.x };
+            let at = |i: usize, r: f32| { let t = i as f32 / n as f32; let (b, a) = (t * turns * std::f32::consts::TAU).sin_cos(); vec3(a * r, t * up, -b * r * deep) }; let slab = 120f32.min(z.y); let low = |p: Vec3| p - Vec3::Y * if kind == "Bend" { 0. } else { slab }; let l = far * turns * std::f32::consts::TAU / n as f32;
+            for i in 0..n { let (a, b, c, d) = (at(i, close), at(i, far), at(i + 1, far), at(i + 1, close)); let v = i as f32 * l; s.quad("piece", m, [a, b, c, d], [vec2(0., v), vec2(far - close, v), vec2(far - close, v + l), vec2(0., v + l)].map(|u| u / tile), [255; 4]); if kind == "Spiral" { for q in [[low(b), low(c), c, b], [low(d), low(a), a, d], [low(b), low(a), low(d), low(c)]] { s.quad("piece", m, q, [vec2(0., 0.), vec2(l, 0.), vec2(l, slab), vec2(0., slab)].map(|u| u / tile), [195, 195, 195, 255]); } } }
+        }
+        "Cone" => s.column("piece", m, Mat4::from_scale(vec3(1., 1., z.z / z.x)), h.x, 1., z.y, 20, tile),
+        "Ball" => { let (n, k) = (20, 10); let at = |i: usize, j: usize| { let (a, b) = (i as f32 / n as f32 * std::f32::consts::TAU, (j as f32 / k as f32 - 0.5) * std::f32::consts::PI); vec3(a.sin() * b.cos() * h.x, h.y + b.sin() * h.y, a.cos() * b.cos() * h.z) }; for i in 0..n { for j in 0..k { s.quad("piece", m, [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b)| vec2((i + a) as f32 / n as f32 * h.x * 6., -((j + b) as f32) / k as f32 * h.y * 3.) / tile), [255; 4]); } } }
+        "Roof" => {
+            let top = |zz: f32| vec3(0., z.y, zz); let slope = (h.x * h.x + z.y * z.y).sqrt(); let uv = [vec2(0., 0.), vec2(z.z, 0.), vec2(z.z, -slope), vec2(0., -slope)].map(|u| u / tile);
+            s.quad("piece", m, [vec3(h.x, 0., h.z), vec3(h.x, 0., -h.z), top(-h.z), top(h.z)], uv, [255; 4]); s.quad("piece", m, [vec3(-h.x, 0., -h.z), vec3(-h.x, 0., h.z), top(h.z), top(-h.z)], uv, [235, 235, 235, 255]);
+            for d in [1., -1.] { let q = [vec3(-h.x * d, 0., h.z * d), vec3(h.x * d, 0., h.z * d), top(h.z * d), top(h.z * d)]; s.quad("piece", m, q, q.map(|p| vec2(p.x, -p.y) / tile), [205, 205, 205, 255]); }
+        }
+        "Bowl" => { let (n, k) = (32, 10); let at = |i: usize, j: usize| { let a = i as f32 / n as f32 * std::f32::consts::TAU; let r = j as f32 / k as f32; vec3(a.sin() * r * h.x, r * r * z.y, a.cos() * r * h.z) }; for i in 0..n { for j in 0..k { let q = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)]; s.quad("piece", m, q, q.map(|p| vec2(p.x, p.z) / tile), [255; 4]); } } }
+        "Arch" => { let foot = (z.x * 0.12).clamp(60., 600.); for d in [-1., 1.] { s.cube("piece", m, Mat4::from_translation(vec3(d * (h.x - foot / 2.), h.y, 0.)), vec3(foot, z.y, z.z), tile); } let beam = (z.y * 0.2).clamp(60., 700.); s.cube("piece", m, Mat4::from_translation(vec3(0., z.y - beam / 2., 0.)), vec3(z.x - foot * 2., beam, z.z), tile); }
         _ => { let n = 16; let at = |x: usize, y: usize| { let (u, v) = (x as f32 / n as f32 * 2. - 1., y as f32 / n as f32 * 2. - 1.); vec3(u * h.x, weight((u * u + v * v).sqrt(), 1.) * z.y, v * h.z) }; for x in 0..n { for y in 0..n { let q = [at(x, y), at(x, y + 1), at(x + 1, y + 1), at(x + 1, y)]; s.quad("piece", m, q, q.map(|p| vec2(p.x, p.z) / tile), [255; 4]); } } }
     }
-    let o = maker::Order { surfaces: s.mats.iter().map(|m| (m.name.clone(), b.surface)).collect(), ..Default::default() };
+    let mut o = maker::Order { surfaces: s.mats.iter().map(|m| (m.name.clone(), b.surface)).collect(), ..Default::default() };
+    // steps would stop every wheel: karts feel a slope instead
+    if kind == "Stairs" && b.surface >= 0 { o.surfaces.insert(s.mats[m].name.clone(), maker::NOTHING); let g = s.mat(Mat::plain("collision_stairs", [1.; 4])); o.surfaces.insert("collision_stairs".into(), b.surface); let v = |x: f32, y: f32, zz: f32| vec3(x * h.x, y * z.y, zz * h.z); let uv = [Vec2::ZERO; 4]; for q in [[v(-1., 0., 1.), v(1., 0., 1.), v(1., 1., -1.), v(-1., 1., -1.)], [v(1., 0., -1.), v(-1., 0., -1.), v(-1., 1., -1.), v(1., 1., -1.)], [v(1., 0., 1.), v(1., 0., -1.), v(1., 1., -1.), v(1., 1., -1.)], [v(-1., 0., -1.), v(-1., 0., 1.), v(-1., 1., -1.), v(-1., 1., -1.)]] { s.quad("collision_stairs", g, q, uv, [255; 4]); } }
     Ok((s, o))
 }
 /// Draws the small map anew from the ground.
@@ -405,7 +440,7 @@ mod tests {
             let m = mesh(&c, "course_model.brres").unwrap(); let (floor, solid) = (m.faces.len(), c.tris.len());
             let (m, on) = add(&mut c, m, s, Mat4::from_translation(vec3(20000., 500., 0.)), &o, kind).unwrap();
             assert!(!on.faces.is_empty() && !on.ground.is_empty(), "{kind}");
-            assert_eq!(under(&m, &c, &on.faces).len(), on.ground.len(), "{kind}");
+            if kind != "Stairs" { assert_eq!(under(&m, &c, &on.faces).len(), on.ground.len(), "{kind}"); }
             let was = bounds(&m, &c, &on).unwrap(); let n = on.faces.len();
             let (m, on) = change(&mut c, m, &on, &Move { by: vec3(0., 1000., 300.), turn: vec3(0., 90., 0.), ..Default::default() }, &With::default(), "move").unwrap();
             let now = bounds(&m, &c, &on).unwrap();

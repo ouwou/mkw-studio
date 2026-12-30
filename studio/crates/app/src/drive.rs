@@ -45,7 +45,7 @@ pub struct Shown { pub layout: String, pub panes: Vec<(String, [[f32; 2]; 4])> }
 pub struct Racer { pub place: u8, pub progress: f32, pub lap: u16, pub at: [f32; 3], pub speed: f32 }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct State { pub race: bool, /** Seconds since the start signal, below zero in the countdown. */ pub time: f32, pub racers: Vec<Racer> }
-pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, was: HashMap<usize, ([f32; 3], f32)>, snapped: Option<Instant>, /** A license is chosen: most menus show its Mii and crash without one. */ pub licensed: bool }
+pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, /** Where player 1 has been since the start signal: seconds and place. */ pub trail: Vec<(f32, [f32; 3])>, was: HashMap<usize, ([f32; 3], f32)>, snapped: Option<Instant>, /** A license is chosen: most menus show its Mii and crash without one. */ pub licensed: bool }
 // only ever used from one thread at a time
 unsafe impl Send for Drive {}
 impl Drive {
@@ -68,7 +68,7 @@ impl Drive {
             CreateProcessW(PCWSTR::null(), Some(PWSTR(line.as_mut_ptr())), None, None, false, CREATE_SUSPENDED, None, PCWSTR::null(), &si, &mut pi).map_err(w)?;
             // it goes when the studio goes
             _ = AssignProcessToJobObject(job, pi.hProcess); ResumeThread(pi.hThread); _ = CloseHandle(pi.hThread);
-            Ok(Self { proc: pi.hProcess, job, desk, pad, stop, met, user: user.into(), m1: 0, m2: 0, started: Instant::now(), was: HashMap::new(), snapped: None, licensed: false })
+            Ok(Self { proc: pi.hProcess, job, desk, pad, stop, met, user: user.into(), m1: 0, m2: 0, started: Instant::now(), trail: vec![], was: HashMap::new(), snapped: None, licensed: false })
         }
     }
     pub fn running(&self) -> bool { unsafe { WaitForSingleObject(self.proc, 0).0 == 258 } }
@@ -133,6 +133,8 @@ impl Drive {
         let base = m.BaseAddress as u64; if m.State == MEM_COMMIT && m.Type == MEM_MAPPED { if m.RegionSize == 0x200_0000 && self.m1 == 0 && self.raw(base, 3).is_some_and(|b| b == b"RMC") { self.m1 = base; } else if m.RegionSize == 0x400_0000 && self.m2 == 0 { self.m2 = base; } } at = base + m.RegionSize as u64; if at == 0 { break; } } } }
     /// Reads the console's memory, for those who know where to look.
     pub fn memory(&mut self, at: u32, n: usize) -> Option<Vec<u8>> { if self.m1 == 0 { self.find(); } if self.m1 == 0 { return None; } match at { 0x8000_0000..0x8200_0000 => self.raw(self.m1 + (at - 0x8000_0000) as u64, n), 0x9000_0000..0x9400_0000 if self.m2 > 0 => self.raw(self.m2 + (at - 0x9000_0000) as u64, n), _ => None } }
+    /// The player's own finished run, which the game writes down after a time trial.
+    pub fn own_ghost(&mut self) -> Option<mkw_formats::ghost::Ghost> { let at = self.word(0x809B_8F68); if at == 0 { return None; } let (race, new) = (self.word(at + 0xC0C), self.word(at + 0x17FC)); if race == new { return None; } mkw_formats::ghost::Ghost::parse(&self.memory(new, mkw_formats::ghost::ROOM)?).ok().filter(|g| g.time() > 0 && !g.frames.is_empty()) }
     fn word(&mut self, at: u32) -> u32 { self.memory(at, 4).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap())) }
     fn floats<const N: usize>(&mut self, at: u32) -> [f32; N] { self.memory(at, N * 4).map_or([0.; N], |b| std::array::from_fn(|i| f32::from_be_bytes(b[i * 4..i * 4 + 4].try_into().unwrap()))) }
     /// Who is where in the race that's going on.
@@ -142,6 +144,7 @@ impl Drive {
         for i in 0..12 { let p = self.word(list + i * 4); let mut b = self.word(karts + i * 4); for o in [0, 8, 0x90, 4] { if b == 0 { break; } b = self.word(b + o); } if p == 0 || b == 0 { continue; }
             let at: [f32; 3] = self.floats(b + 0x68); let [progress] = self.floats(p + 0xC); let (lap, place) = ((self.word(p + 0x24) >> 16) as u16, (self.word(p + 0x20) >> 24) as u8); if !at.iter().all(|v| v.is_finite()) || !(0. ..50.).contains(&progress) { continue; }
             let speed = self.was.insert(l.len(), (at, now)).map_or(0., |(w, t)| if now - t < 0.02 { 0. } else { (0..3).map(|k| (at[k] - w[k]).powi(2)).sum::<f32>().sqrt() / (now - t) }); l.push(Racer { place, progress, lap, at, speed }); }
+        if let Some(r) = l.first() { if self.trail.last().is_some_and(|x| x.0 > time + 0.01) { self.trail.clear(); } if time >= 0. && self.trail.last().is_none_or(|x| time > x.0) && self.trail.len() < 60_000 { self.trail.push((time, r.at)); } }
         State { race: true, time, racers: l }
     }
 }

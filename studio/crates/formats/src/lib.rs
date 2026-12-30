@@ -2,6 +2,7 @@
 pub mod archive;
 pub mod bmg;
 pub mod breff;
+pub mod ghost;
 pub mod brsar;
 pub mod brstm;
 pub mod kcl;

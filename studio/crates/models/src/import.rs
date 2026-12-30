@@ -5,6 +5,7 @@ use std::path::Path;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use serde_json::{Value, json};
 
+use crate::anim::{Curve, Motion};
 use crate::brres::Res;
 use crate::mdl::Paint;
 use crate::scene::*;
@@ -61,6 +62,23 @@ fn beside(uri: &str, dir: &Path) -> Res<Vec<u8>> {
 }
 struct Gltf { j: Value, bufs: Vec<Vec<u8>> }
 impl Gltf {
+    fn open(raw: &[u8], dir: &Path) -> Res<Self> {
+        let word = |at: usize| raw.get(at..at + 4).map_or(0, |x| u32::from_le_bytes(x.try_into().unwrap()) as usize);
+        let (mut text, mut own) = (raw, None);
+        if raw.starts_with(b"glTF") {
+            let n = word(12);
+            text = raw.get(20..20 + n).ok_or("The 3D file is cut short.")?;
+            let b = 20 + n;
+            own = raw.get(b + 8..(b + 8 + word(b)).min(raw.len())).map(<[u8]>::to_vec);
+        }
+        let j: Value = serde_json::from_slice(text).map_err(|e| format!("This glTF file can't be read: {e}"))?;
+        for e in j["extensionsRequired"].as_array().into_iter().flatten().filter_map(|e| e.as_str()) {
+            if e.contains("draco") || e.contains("meshopt") { return Err("This file is packed with mesh compression. Export it again with compression switched off.".into()); }
+        }
+        let mut bufs = vec![];
+        for b in j["buffers"].as_array().into_iter().flatten() { bufs.push(match b["uri"].as_str() { Some(u) => beside(u, dir)?, None => own.take().unwrap_or_default() }); }
+        Ok(Self { j, bufs })
+    }
     fn n(v: &Value) -> Option<usize> { v.as_u64().map(|x| x as usize) }
     fn view(&self, i: usize) -> Option<(&[u8], usize)> {
         let v = &self.j["bufferViews"][i];
@@ -100,22 +118,46 @@ impl Gltf {
         Mat4::from_scale_rotation_translation(Vec3::from_slice(&s), Quat::from_slice(&r).normalize(), Vec3::from_slice(&t))
     }
 }
+/// One node of a file: where it sits, and where it sat when a body was hung on it.
+pub struct Knot { pub name: String, pub parent: Option<usize>, pub rest: (Vec3, Quat, Vec3), pub bind: Option<Mat4> }
+/// What happens to one node over time. `kind` 0 size, 1 turn, 2 place; `way` 0 straight, 1 jumps, 2 curves.
+pub struct Go { pub node: usize, pub kind: usize, pub way: u8, pub times: Vec<f32>, pub values: Vec<[f32; 4]> }
+pub struct Clip { pub name: String, pub length: f32, pub ways: Vec<Go> }
+/// Every animation of a file.
+pub struct Takes { pub nodes: Vec<Knot>, pub clips: Vec<Clip>, order: Vec<usize> }
+impl Go {
+    fn at(&self, t: f32) -> [f32; 4] {
+        let n = self.times.len(); let v = |i: usize| if self.way == 2 { self.values[i * 3 + 1] } else { self.values[i] }; let i = self.times.partition_point(|x| *x <= t); if i == 0 { return v(0); } if i >= n { return v(n - 1); }
+        let (a, b) = (i - 1, i); let d = self.times[b] - self.times[a]; let k = if d > 0. { (t - self.times[a]) / d } else { 0. }; let (x, y) = (v(a), v(b));
+        match self.way { 1 => x, 2 => { let (m, o) = (self.values[a * 3 + 2], self.values[b * 3]); let (k2, k3) = (k * k, k * k * k); let r: [f32; 4] = std::array::from_fn(|i| (2. * k3 - 3. * k2 + 1.) * x[i] + d * (k3 - 2. * k2 + k) * m[i] + (3. * k2 - 2. * k3) * y[i] + d * (k3 - k2) * o[i]); r }
+            _ if self.kind == 1 => Quat::from_array(x).normalize().slerp(Quat::from_array(y).normalize(), k).to_array(), _ => std::array::from_fn(|i| x[i] + (y[i] - x[i]) * k) }
+    }
+}
+impl Takes {
+    /// Where every node is at a moment of an animation, or at rest.
+    pub fn world(&self, clip: Option<usize>, t: f32) -> Vec<Mat4> {
+        let mut l: Vec<_> = self.nodes.iter().map(|n| n.rest).collect(); for g in clip.into_iter().flat_map(|c| &self.clips[c].ways) { let v = g.at(t); let r = &mut l[g.node]; match g.kind { 0 => r.0 = Vec3::new(v[0], v[1], v[2]), 1 => r.1 = Quat::from_array(v).normalize(), _ => r.2 = Vec3::new(v[0], v[1], v[2]) } }
+        let mut w = vec![Mat4::IDENTITY; l.len()]; for i in &self.order { let (s, r, t) = l[*i]; let m = Mat4::from_scale_rotation_translation(s, r, t); w[*i] = self.nodes[*i].parent.map_or(m, |p| w[p] * m); } w
+    }
+}
+/// Reads the animations of a .glb or .gltf file.
+pub fn takes(raw: &[u8], dir: &Path) -> Res<Takes> {
+    let g = Gltf::open(raw, dir)?; let j = &g.j; let l = j["nodes"].as_array().cloned().unwrap_or_default(); let mut nodes: Vec<Knot> = l.iter().enumerate().map(|(i, n)| { let (s, r, t) = Gltf::place(n).to_scale_rotation_translation(); Knot { name: n["name"].as_str().map_or(format!("node_{i}"), String::from), parent: None, rest: (s, r.normalize(), t), bind: None } }).collect();
+    for (i, n) in l.iter().enumerate() { for c in n["children"].as_array().into_iter().flatten().filter_map(Gltf::n) { if c < nodes.len() && c != i { nodes[c].parent = Some(i); } } }
+    let mut order = vec![]; let mut todo: Vec<usize> = (0..nodes.len()).filter(|i| nodes[*i].parent.is_none()).collect(); while let Some(i) = todo.pop() { order.push(i); todo.extend((0..nodes.len()).filter(|k| nodes[*k].parent == Some(i))); }
+    for k in j["skins"].as_array().into_iter().flatten() { let Some(m) = Gltf::n(&k["inverseBindMatrices"]) else { continue }; for (n, m) in k["joints"].as_array().into_iter().flatten().filter_map(Gltf::n).zip(g.rows(m)?) { if let Some(n) = nodes.get_mut(n) { let m = Mat4::from_cols_array(&m); if m.determinant().abs() > 1e-20 { n.bind = Some(m.inverse()); } } } }
+    let mut clips = vec![]; for (i, a) in j["animations"].as_array().into_iter().flatten().enumerate() {
+        let mut ways = vec![]; for c in a["channels"].as_array().into_iter().flatten() {
+            let Some(node) = Gltf::n(&c["target"]["node"]).filter(|n| *n < nodes.len()) else { continue }; let kind = match c["target"]["path"].as_str() { Some("scale") => 0, Some("rotation") => 1, Some("translation") => 2, _ => continue }; let Some(s) = Gltf::n(&c["sampler"]).map(|s| &a["samplers"][s]) else { continue }; let (Some(i), Some(o)) = (Gltf::n(&s["input"]), Gltf::n(&s["output"])) else { continue };
+            let times: Vec<f32> = g.rows(i)?.iter().map(|r| r[0]).collect(); let values: Vec<[f32; 4]> = g.rows(o)?.iter().map(|r| [r[0], r[1], r[2], r[3]]).collect(); let way = match s["interpolation"].as_str() { Some("STEP") => 1, Some("CUBICSPLINE") => 2, _ => 0 }; if times.is_empty() || values.len() < times.len() * if way == 2 { 3 } else { 1 } { continue; } ways.push(Go { node, kind, way, times, values });
+        }
+        // some programs start later than zero
+        let from = ways.iter().map(|w| w.times[0]).fold(f32::MAX, f32::min); if ways.is_empty() { continue; } for w in &mut ways { for t in &mut w.times { *t -= from; } } let length = ways.iter().map(|w| *w.times.last().unwrap()).fold(0., f32::max); clips.push(Clip { name: a["name"].as_str().map_or(format!("move{}", i + 1), String::from), length, ways });
+    }
+    Ok(Takes { nodes, clips, order })
+}
 pub fn gltf(raw: &[u8], dir: &Path) -> Res<Scene> {
-    let word = |at: usize| raw.get(at..at + 4).map_or(0, |x| u32::from_le_bytes(x.try_into().unwrap()) as usize);
-    let (mut text, mut own) = (raw, None);
-    if raw.starts_with(b"glTF") {
-        let n = word(12);
-        text = raw.get(20..20 + n).ok_or("The 3D file is cut short.")?;
-        let b = 20 + n;
-        own = raw.get(b + 8..(b + 8 + word(b)).min(raw.len())).map(<[u8]>::to_vec);
-    }
-    let j: Value = serde_json::from_slice(text).map_err(|e| format!("This glTF file can't be read: {e}"))?;
-    for e in j["extensionsRequired"].as_array().into_iter().flatten().filter_map(|e| e.as_str()) {
-        if e.contains("draco") || e.contains("meshopt") { return Err("This file is packed with mesh compression. Export it again with compression switched off.".into()); }
-    }
-    let mut bufs = vec![];
-    for b in j["buffers"].as_array().into_iter().flatten() { bufs.push(match b["uri"].as_str() { Some(u) => beside(u, dir)?, None => own.take().unwrap_or_default() }); }
-    let g = Gltf { j, bufs };
+    let g = Gltf::open(raw, dir)?;
     let j = &g.j;
     let mut s = Scene::default();
     let mut seen = std::collections::HashSet::new();
@@ -275,7 +317,9 @@ fn mtl(text: &str, dir: &Path, s: &mut Scene) {
 
 // ---- writing
 /// A .glb any 3D program opens: shapes, pictures, point colours and bones.
-pub fn write_glb(s: &Scene) -> Res<Vec<u8>> {
+pub fn write_glb(s: &Scene) -> Res<Vec<u8>> { write_moving(s, &[], 1.) }
+/// The same with movements. `size` is how much the scene was made smaller or bigger before.
+pub fn write_moving(s: &Scene, moves: &[Motion], size: f32) -> Res<Vec<u8>> {
     let (mut bin, mut views, mut acc) = (Vec::<u8>::new(), vec![], vec![]);
     let mut store = |bin: &mut Vec<u8>, b: &[u8]| { while bin.len() % 4 != 0 { bin.push(0); } let at = bin.len(); bin.extend(b); views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": b.len()})); views.len() - 1 };
     let mut images = vec![];
@@ -335,6 +379,16 @@ pub fn write_glb(s: &Scene) -> Res<Vec<u8>> {
         let inv = store(&mut bin, &flat(&mut s.joints.iter().flat_map(|x| x.world.inverse().to_cols_array())));
         let a = j["accessors"].as_array_mut().unwrap(); a.push(json!({"bufferView": inv, "componentType": 5126, "type": "MAT4", "count": s.joints.len()}));
         let a = a.len() - 1;
+        let mut all = vec![]; for m in moves {
+            let n = m.frames as usize; let mut time = |bin: &mut Vec<u8>, j: &mut Value, t: Vec<f32>| { let v = store(bin, &flat(&mut t.iter().copied())); let a = j["accessors"].as_array_mut().unwrap(); a.push(json!({"bufferView": v, "componentType": 5126, "type": "SCALAR", "count": t.len(), "min": [t[0]], "max": [t[t.len() - 1]]})); a.len() - 1 };
+            let (each, ends) = (time(&mut bin, &mut j, (0..=n).map(|f| f as f32 / 60.).collect()), time(&mut bin, &mut j, vec![0., n.max(1) as f32 / 60.])); let (mut ch, mut sm) = (vec![], vec![]);
+            for t in &m.tracks { let Some(i) = s.joints.iter().position(|x| x.name == t.bone) else { continue }; for (g, c) in t.curves.iter().enumerate() { let Some(c) = c else { continue };
+                let still = c.iter().all(|c| matches!(c, Curve::Fixed(_))); let at: Vec<f32> = if still { vec![0., n as f32] } else { (0..=n).map(|f| f as f32).collect() }; let mut was = Quat::IDENTITY;
+                let v: Vec<f32> = at.iter().flat_map(|f| { let v = Vec3::new(c[0].at(*f), c[1].at(*f), c[2].at(*f)); match g { 1 => { let r = v * (std::f32::consts::PI / 180.); let mut q = Quat::from_euler(glam::EulerRot::ZYX, r.z, r.y, r.x); if q.dot(was) < 0. { q = -q; } was = q; q.to_array().to_vec() } 2 => (v * size).to_array().to_vec(), _ => v.to_array().to_vec() } }).collect();
+                let o = store(&mut bin, &flat(&mut v.iter().copied())); let a = j["accessors"].as_array_mut().unwrap(); a.push(json!({"bufferView": o, "componentType": 5126, "type": if g == 1 { "VEC4" } else { "VEC3" }, "count": at.len()})); sm.push(json!({"input": if still { ends } else { each }, "output": a.len() - 1, "interpolation": "LINEAR"})); ch.push(json!({"sampler": sm.len() - 1, "target": {"node": i, "path": (["scale", "rotation", "translation"][g])}})); } }
+            if !ch.is_empty() { all.push(json!({"name": m.name, "channels": ch, "samplers": sm})); }
+        }
+        if !all.is_empty() { j["animations"] = json!(all); }
         j["skins"] = json!([{"joints": (0..s.joints.len()).collect::<Vec<_>>(), "inverseBindMatrices": a}]);
     }
     if !images.is_empty() { j["images"] = json!(images); j["textures"] = json!(textures); }

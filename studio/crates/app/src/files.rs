@@ -14,6 +14,8 @@ use crate::theme::{icon as ic, *};
 use crate::{App, Page};
 
 pub const CODES: [&str; 24] = ["mr", "bpc", "wl", "kp", "bds", "ka", "bmr", "lg", "ko", "dk", "ys", "wr", "blg", "kk", "nk", "ds", "pc", "ca", "dd", "kt", "jr", "bk", "fk", "rs"];
+/// Stands for the open track instead of a file of the disc.
+pub const TRACK: &str = "track:";
 const KINDS: [(&str, &str); 8] = [("Karts and bikes", "Every character on every vehicle, as seen in races"), ("Characters in menus", "The models on the selection screens"), ("Menus and pictures", "Everything drawn on the screen: icons, buttons, course pictures"), ("Courses", "The game's own tracks"), ("Objects and items", "Shared by all races"), ("Ceremonies and rest", "Trophies, credits and other scenes"), ("Particles", "Drift sparks, boosts, dust, explosions and everything else all races share"), ("Videos", "The title, the menus' moving pictures and the endings")];
 /// One file inside the open archive.
 struct Part { path: String, model: Option<(usize, Arc<Model>)>, pics: Vec<(String, u32, u32)>, bad: Option<String>, hidden: bool }
@@ -29,7 +31,13 @@ pub struct Files {
     pick: Option<(usize, String)>,
     shift: [f32; 3],
 }
-impl Files { pub fn at(&self) -> Option<String> { self.open.as_ref().map(|o| o.at.clone()) } }
+impl Files {
+    /// The model file that's looked at: the shown one with the most bones.
+    pub fn seen(&self) -> Option<(&str, &str, &[u8])> { let o = self.open.as_ref()?; let x = o.parts.iter().filter(|p| p.path.ends_with(".brres")).filter_map(|p| Some((!p.hidden, p.model.as_ref()?.1.bones.len(), p))).filter(|x| x.1 > 0).max_by_key(|x| (x.0, x.1))?.2; Some((&o.at, &x.path, o.file.get(&x.path)?)) }
+    /// Changes how a model of that file is drawn, not the file.
+    pub fn wear(&mut self, model: &str, f: impl Fn(&Model) -> Model) { let Some(path) = self.seen().map(|x| x.1.to_owned()) else { return }; if let (Some(o), Some(g)) = (&mut self.open, &mut self.gpu) && let Some((i, m)) = o.parts.iter_mut().find(|p| p.path == path && p.model.as_ref().is_some_and(|m| m.1.name == model)).and_then(|p| p.model.as_mut()) { *m = Arc::new(f(m)); g.swap_model(*i, m.clone()); } }
+    pub fn open_parts(&self) -> usize { self.open.as_ref().map_or(0, |o| o.parts.len()) }
+    pub fn at(&self) -> Option<String> { self.open.as_ref().map(|o| o.at.clone()) } }
 /// What a file on the disc is, in words, and which group it belongs to.
 pub fn describe(at: &str) -> Option<(usize, String)> {
     let (dir, file) = at.rsplit_once('/')?;
@@ -89,11 +97,11 @@ impl App {
     pub fn file_source(&self, at: &str) -> (PathBuf, bool) { source(&self.set, self.cups.open.as_ref().map(|o| &o.1), at) }
     pub fn files_kind(&mut self, k: usize) { self.files.kind = k; }
     pub fn open_file(&mut self, at: &str) {
-        let (from, own) = self.file_source(at);
+        let track = (at == TRACK).then(|| self.course.as_ref().map(|c| (*c.doc.files).clone())).flatten(); let (from, own) = self.file_source(at);
         let f = &mut self.files;
         f.pics.clear();
         f.bad = None;
-        let file = match std::fs::read(&from).map_err(|e| e.to_string()).and_then(|b| Archive::parse(&b)) { Ok(a) => a, Err(e) => { f.bad = Some(e); f.open = None; return; } };
+        let file = match track.map_or_else(|| std::fs::read(&from).map_err(|e| e.to_string()).and_then(|b| Archive::parse(&b)), Ok) { Ok(a) => a, Err(e) => { f.bad = Some(e); f.open = None; return; } };
         if f.gpu.is_none() { f.gpu = Some(Renderer::new(&self.rs.device, &self.rs.queue)); }
         let g = f.gpu.as_mut().unwrap();
         g.clear();
@@ -138,6 +146,7 @@ impl App {
     }
     /// Writes one changed part into the distribution's own copy of the archive.
     pub fn change_part(&mut self, ctx: &egui::Context, path: &str, data: Vec<u8>) {
+        if self.files.at().as_deref() == Some(TRACK) { if self.course.is_some() { self.swap(ctx, path, data); let f = &self.files; let see = (f.yaw, f.pitch, f.zoom, f.spin, f.open.as_ref().map(|o| o.parts.iter().map(|p| p.hidden).collect::<Vec<_>>())); self.open_file(TRACK); let f = &mut self.files; (f.yaw, f.pitch, f.zoom, f.spin) = (see.0, see.1, see.2, see.3); if let (Some(o), Some(h)) = (&mut f.open, see.4) && h.len() == o.parts.len() { o.parts.iter_mut().zip(h).for_each(|(p, h)| p.hidden = h); } } return; }
         if self.cups.open.is_none() { self.look_for_dists(); }
         if self.cups.open.is_none() { self.new_dist("My Distribution"); }
         let Some(o) = &mut self.files.open else { return };
@@ -218,7 +227,7 @@ impl App {
             if !self.menu.off { side(ui, &mut |ui| self.menu_side(ui, &ctx)); mid.show(ui, |ui| self.menu_view(ui, &ctx)); if self.menu.off && let Some(at) = self.files.at() { self.open_file(&at); } return; }
             egui::Panel::top("menu way").show_separator_line(false).frame(egui::Frame::new().fill(q.back).inner_margin(10)).show(ui, |ui| ui.horizontal(|ui| { if ui.selectable_label(false, "Screens").on_hover_text("See and change the screens as the game draws them").clicked() { self.menu.off = false; self.menu.forget_font(); } _ = ui.selectable_label(true, "Pictures"); }));
         }
-        if self.files.open.is_some() { egui::Panel::right("parts").default_size(380.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| self.parts_side(ui, &ctx)); }
+        if self.files.open.is_some() { egui::Panel::right("parts").default_size(380.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| self.parts_side(ui, &ctx)); self.motions_line(ui, &ctx); }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| self.file_view(ui, &ctx));
     }
     fn file_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -246,7 +255,7 @@ impl App {
         }
         let (low, high) = (o.min, o.max);
         let resp = ui.allocate_rect(r, Sense::click_and_drag());
-        let f = &mut self.files;
+        let moment = self.motions_time(ctx).unwrap_or(self.time); let f = &mut self.files;
         if resp.dragged() { let d = resp.drag_delta(); f.yaw -= d.x * 0.01; f.pitch = (f.pitch + d.y * 0.01).clamp(-1.5, 1.5); f.spin = false; }
         if resp.hovered() { f.zoom = (f.zoom * (1. - ctx.input(|i| i.smooth_scroll_delta.y) * 0.002)).clamp(0.1, 6.); }
         if resp.double_clicked() { f.spin = !f.spin; }
@@ -259,26 +268,25 @@ impl App {
         let bg = if is_light() { [0.8, 0.82, 0.86, 1.] } else { [0.1, 0.11, 0.13, 1.] };
         let v = View { clip: Mat4::perspective_infinite_reverse_rh(0.75, r.width() / r.height().max(1.), big * 0.01) * Mat4::look_to_rh(eye, -back, Vec3::Y), look, eye, style: Style::Rendered, cut: 1e9, back: bg };
         let ppp = ctx.pixels_per_point();
-        let (tex, fresh) = f.gpu.as_mut().unwrap().draw(0, [(r.width() * ppp) as u32, (r.height() * ppp) as u32], &v, &items, &[], &[], self.time);
+        let (tex, fresh) = f.gpu.as_mut().unwrap().draw(0, [(r.width() * ppp) as u32, (r.height() * ppp) as u32], &v, &items, &[], &[], moment);
         if fresh || f.tex.is_none() {
             let tv = tex.create_view(&Default::default());
             let mut er = self.rs.renderer.write();
             match f.tex { Some(id) => er.update_egui_texture_from_wgpu_texture(&self.rs.device, &tv, wgpu::FilterMode::Linear, id), None => f.tex = Some(er.register_native_texture(&self.rs.device, &tv, wgpu::FilterMode::Linear)) }
         }
-        ui.painter().image(f.tex.unwrap(), r, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE);
+        ui.painter().image(f.tex.unwrap(), r, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE); let click = resp.clicked().then(|| resp.interact_pointer_pos()).flatten(); self.motions_over(ui, r, v.clip, click);
         ui.painter().text(r.left_bottom() + vec2(16., -16.), Align2::LEFT_BOTTOM, "Drag to turn, scroll to zoom, double-click to spin", body(12.5), q.dim);
     }
     fn parts_side(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let Some(o) = &mut self.files.open else { return };
         let at = o.at.clone();
         let (mut whole, mut reset, mut frame, mut swap, mut pick, mut alone, mut out) = (false, false, false, None, None, None, None);
-        title(ui, &describe(&at).map_or(at.clone(), |x| x.1));
-        note(ui, match &self.cups.open { Some((_, d)) => if o.own { format!("Changed in {}", d.name) } else { format!("Changes go into {}", d.name) }, None => "Your first change makes a distribution".into() });
-        ui.horizontal(|ui| {
+        let track = at == TRACK; title(ui, &if track { self.course.as_ref().map_or("No track".into(), |c| c.name.clone()) } else { describe(&at).map_or(at.clone(), |x| x.1) });
+        if track { note(ui, "The files of the open track. Changes go into it and can be undone there"); } else { note(ui, match &self.cups.open { Some((_, d)) => if o.own { format!("Changed in {}", d.name) } else { format!("Changes go into {}", d.name) }, None => "Your first change makes a distribution".into() }); ui.horizontal(|ui| {
             whole = ui.button(format!("{}  Replace all", ic::SWAP)).on_hover_text("Use a finished .szs made by someone else, such as a custom character").clicked();
             if o.own { reset = ui.button(format!("{}  Undo changes", ic::ARROW_COUNTER_CLOCKWISE)).on_hover_text("Goes back to the original of this file").clicked(); }
-        });
-        self.actor_ui(ui, ctx, &at);
+        }); }
+        self.actor_ui(ui, ctx, &at); self.motions_side(ui, ctx);
         let Some(o) = &self.files.open else { return };
         let picked = self.files.pick.clone();
         let mut show = vec![];
@@ -335,7 +343,7 @@ impl App {
         if let Some(i) = alone && let Some(o) = &mut self.files.open { o.parts.iter_mut().enumerate().for_each(|(k, x)| x.hidden = k != i); frame = true; }
         if frame { let (y, z, s) = (self.files.yaw, self.files.pitch, self.files.spin); self.frame_file(); (self.files.yaw, self.files.pitch, self.files.spin) = (y, z, s); }
         if let Some(path) = out && let Some(p) = rfd::FileDialog::new().add_filter("glTF", &["glb"]).set_file_name(path.rsplit('/').next().unwrap_or(&path).replace(".brres", ".glb")).save_file() {
-            let r = std::fs::read(self.file_source(&at).0).map_err(|e| e.to_string()).and_then(|b| Archive::parse(&b)).and_then(|a| crate::reshape::to_glb(a.get(&path).ok_or("It isn't there any more")?)).and_then(|b| crate::vfs::write_safely(&p, &b));
+            let r = self.files.open.as_ref().map(|o| o.file.clone()).ok_or(String::new()).and_then(|a| crate::reshape::to_glb(a.get(&path).ok_or("It isn't there any more")?)).and_then(|b| crate::vfs::write_safely(&p, &b));
             self.say(ctx, r.map_or_else(|e| e, |()| format!("Saved {}", p.display())));
         }
         if let Some(path) = swap && let Some(p) = rfd::FileDialog::new().add_filter("Models", &["brres"]).pick_file() {

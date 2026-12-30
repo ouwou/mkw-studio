@@ -22,6 +22,9 @@ const INPUT: u32 = 0x809B_8F4C;
 const SYSTEM: u32 = 0x8038_1C80;
 const TITLE: u32 = 0x3F;
 const VS: u32 = 0x20;
+const TRIAL: u32 = 0x1F;
+/// Looking at a ghost, as the game does it from its own menu.
+const WATCH: u32 = 0x33;
 const PIC: (u32, u32) = (320, 176);
 const PIC_SIZE: u32 = PIC.0 * PIC.1 / 2;
 const SLOTS: usize = 8;
@@ -92,6 +95,7 @@ pub extern "C" fn start() -> u32 {
     hook(0, &[0x8024_33FC], frame as *const () as u32, 1);
     hook(1, &[0x8009_1014, 0x8009_126C, 0x8015_E238, 0x8022_2460, 0x8052_64A0], find_file as *const () as u32, 1);
     hook(2, &[0x8060_49D0], input as *const () as u32, 1);
+    hook(5, &[0x8060_4654, 0x8060_4A14], pads as *const () as u32, 1);
     // the first instruction moves into a small bridge, so the original can still be called
     for (i, (a, f)) in [(0x8060_4BA4u32, change as *const () as u32), (0x8060_4C30, go as *const () as u32)].into_iter().enumerate() {
         let b = BRIDGES + i as u32 * 8;
@@ -102,11 +106,13 @@ pub extern "C" fn start() -> u32 {
     }
     let (screen, track) = s.pack.start();
     match screen {
-        2 => { s.track = track; s.ours = true; race(); s.moving = 0; VS }
+        2 => { s.track = track; s.ours = true; race(); s.moving = 0; way() }
         1 => TITLE,
         _ => { s.open = true; TITLE }
     }
 }
+/// The screen a race of the wanted kind belongs to.
+fn way() -> u32 { match s().pack.mode() { 0 => VS, 3 => WATCH, _ => TRIAL } }
 /// Writes who races, and where, into the game's race settings (the menu's copy and the live one).
 fn race() {
     let s = s();
@@ -115,7 +121,8 @@ fn race() {
     let c = s.set[0];
     for base in [at + 0xC10, at + 0x20] {
         let laps = s.pack.laps(s.track).clamp(1, 9);
-        for (o, v) in [(0xB48, s.pack.slot(s.track)), (0xB4C, s.set[2].min(2)), (0xB50, 1), (0xB54, 0), (0xB58, 0), (0xB5C, s.set[4]), (0xB60, s.set[5]), (0xB64, 0x00FF_FFFF), (0xB6C, laps << 16), (0xB70, (s.set[2] == 3) as u32)] { poke(base + o, v); }
+        let mode = s.pack.mode();
+        for (o, v) in [(0xB48, s.pack.slot(s.track)), (0xB4C, if mode > 0 { 2 } else { s.set[2].min(2) }), (0xB50, if mode == 0 { 1 } else { 2 }), (0xB54, 0), (0xB58, 0), (0xB5C, s.set[4]), (0xB60, s.set[5]), (0xB64, 0x00FF_FFFF), (0xB6C, laps << 16), (0xB70, (s.set[2] == 3) as u32)] { poke(base + o, v); }
         let mut next = 0;
         for i in 0..12 {
             let who = if i == 0 { c } else { if next == c { next += 1; } next += 1; next - 1 };
@@ -123,8 +130,28 @@ fn race() {
             let p = base + 8 + 0xF0 * i;
             poke(p + 8, ride);
             poke(p + 12, who);
-            poke(p + 16, if i == 0 { 0 } else if i <= s.set[3] { 1 } else { 5 });
+            poke(p + 16, if i == 0 { 0 } else if mode == 0 && i <= s.set[3] { 1 } else { 5 });
         }
+        if mode > 1 {
+            // the ghost is the first racer if it's only watched, else the second; its driver and vehicle come from its file
+            let (g, p) = (s.pack.ghost().0, base + 8 + 0xF0 * (3 - mode));
+            poke(p + 8, r32(g + 8) >> 26);
+            poke(p + 12, r32(g + 8) >> 20 & 63);
+            poke(p + 16, 3);
+        }
+    }
+    if s.pack.mode() > 1 {
+        // the race's ghost is in one of two places; the player's own goes to the other one
+        let (from, size) = s.pack.ghost();
+        // it must fill its place and end with a checksum, or the game sends the ghost away
+        let seal: extern "C" fn(u32) = unsafe { transmute(0x8051_7DC8usize) };
+        for to in [at + 0x23F0, at + 0x4BF0] {
+            for i in 0..0x2800 / 4 { poke(to + 4 * i, if i < size / 4 { r32(from + 4 * i) } else { 0 }); }
+            poke(to + 4, r32(to + 4) & !0xFC | s.pack.slot(s.track) << 2);
+            seal(to);
+        }
+        poke(at + 0xC0C, at + 0x23F0);
+        poke(at + 0x17FC, at + 0x23F0);
     }
     let pad = r32(r32(INPUT) + 8);
     if pad != 0 { unsafe { ((pad + 0x51) as *mut u8).write_volatile(s.drift as u8) } }
@@ -173,9 +200,22 @@ extern "C" fn go(m: u32, wait: u32, colour: u32) {
     if s().open && !s().own && s().moving == 0 { return; }
     call(1, m, wait, colour)
 }
-extern "C" fn input(pads: u32) {
+/// The game's own look at the controllers.
+extern "C" fn pads(at: u32) {
     let f: extern "C" fn(u32) = unsafe { transmute(0x805E_AEE4usize) };
-    f(pads);
+    f(at);
+    if screen() != WATCH { return; }
+    // whoever only watches never picked up a controller, and the game would ask for it
+    if r32(at + 4) == 0 { poke(at + 4, r32(at + 8)); }
+    if r32(at + 0xC) == 3 { poke(at + 0xC, 0); }
+    // signing in late put the real controller where the ghost's own had been
+    let (all, ghost) = (r32(INPUT), r32(INPUT) + 0x3E60);
+    if r32(ghost + 0x90) != 0 && r32(all + 8) != ghost { poke(all + 8, ghost); }
+    let ask = r32(r32(r32(SECTION_MGR)) + 0x380);
+    if ask != 0 { poke(ask + 0x4B8, r32(at + 4)); }
+}
+extern "C" fn input(at: u32) {
+    pads(at);
     let s = s();
     let at = r32(INPUT);
     let k = r16(at + 0x60) as u32;
@@ -246,7 +286,7 @@ fn think() {
         race();
         (s.ours, s.own) = (true, true);
         let m = r32(SECTION_MGR);
-        change_raw(m, VS);
+        change_raw(m, way());
         (s.own, s.open) = (false, false);
     }
 }
@@ -426,9 +466,10 @@ extern "C" fn frame(to: u32, clear: u32) {
     if asked != 0 && s.moving == 0 && screen() != !0 {
         let id = asked & 0xFF;
         poke(ask, 0);
-        (s.open, s.ours) = (false, id == VS);
+        let track = matches!(id, VS | TRIAL | WATCH);
+        (s.open, s.ours) = (false, track);
         // the same race again: the last track, with the settings as they were
-        if id == VS { race(); }
+        if track { race(); }
         if id == TITLE && screen() == TITLE { s.open = true; } else { s.own = true; change_raw(r32(SECTION_MGR), id); s.own = false; }
     }
     if s.open && s.moving == 0 && screen() == TITLE {

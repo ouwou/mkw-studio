@@ -1,7 +1,8 @@
 //! The file the studio writes: track names, groups, fixed texts and the font.
 //!
 //! Header (big-endian words): "MKWS", version, tracks, groups, glyphs, offsets of tracks, groups, members, words, glyphs,
-//! font picture, font width, font height, start screen, start track, options (6 words).
+//! font picture, font width, font height, start screen, start track, options (7 words), way to play
+//! (0 race, 1 time trial, 2 against the ghost, 3 watch the ghost), offset and size of the ghost.
 use crate::gfx::Tex;
 pub const TRACK: u32 = 24;
 pub const GROUP: u32 = 16;
@@ -13,7 +14,7 @@ pub fn r16(a: u32) -> u16 { unsafe { *(a as *const u16) } }
 pub fn r8(a: u32) -> u8 { unsafe { *(a as *const u8) } }
 impl Pack {
     fn h(self, i: u32) -> u32 { r32(self.0 + 4 * i) }
-    pub fn ok(self) -> bool { self.h(0) == 0x4D4B_5753 && self.h(1) == 1 }
+    pub fn ok(self) -> bool { self.h(0) == 0x4D4B_5753 && self.h(1) == 2 }
     pub fn groups(self) -> u32 { self.h(3) }
     /// name, maker, tags (text addresses), slot, laps, flags
     pub fn track(self, i: u32) -> u32 { self.0 + self.h(5) + i * TRACK }
@@ -36,4 +37,6 @@ impl Pack {
     pub fn font(self) -> Tex { Tex { addr: self.0 + self.h(10), w: self.h(11), h: self.h(12), fmt: 0 } }
     pub fn start(self) -> (u32, u32) { (self.h(13), self.h(14)) }
     pub fn option(self, i: u32) -> u32 { self.h(15 + i) }
+    pub fn mode(self) -> u32 { self.h(22) }
+    pub fn ghost(self) -> (u32, u32) { (self.0 + self.h(23), self.h(24)) }
 }

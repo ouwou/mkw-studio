@@ -11,7 +11,9 @@ use crate::{course::{Course, set_common}, dist::Dist, drive::Drive, menus::Menu,
 
 mod data;
 mod game;
+mod ghosts;
 mod mods;
+mod motions;
 mod play;
 mod shape;
 mod track;
@@ -80,14 +82,14 @@ pub fn part<T>(l: Vec<T>, a: A, most: usize) -> (Vec<T>, Value) { let (all, from
 pub fn fits(find: Option<&str>, text: &str) -> bool { let t = text.to_lowercase(); find.is_none_or(|f| f.to_lowercase().split_whitespace().all(|w| t.contains(w))) }
 
 pub struct Tool { pub name: &'static str, pub about: &'static str, /** Name, kind and help. A kind that ends in ! is needed. */ pub args: &'static [(&'static str, &'static str, &'static str)], pub reads: bool, pub run: fn(&mut Desk, A) -> Res<Out> }
-fn all() -> impl Iterator<Item = &'static Tool> { track::TOOLS.iter().chain(data::TOOLS).chain(shape::TOOLS).chain(game::TOOLS).chain(mods::TOOLS).chain(play::TOOLS) }
+fn all() -> impl Iterator<Item = &'static Tool> { track::TOOLS.iter().chain(data::TOOLS).chain(shape::TOOLS).chain(game::TOOLS).chain(mods::TOOLS).chain(motions::TOOLS).chain(play::TOOLS).chain(ghosts::TOOLS) }
 fn schema(t: &Tool) -> Value {
     let mut p = Map::new(); let mut need = vec![];
     for (n, k, h) in t.args {
         if k.ends_with('!') { need.push(*n); }
         let mut v = match k.trim_end_matches('!') {
             "vec" => json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}), "vecs" => json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}),
-            "texts" => json!({"type": "array", "items": {"type": "string"}}), "numbers_" => json!({"type": "array", "items": {"type": "number"}}), "numbers" => json!({"type": "array", "items": {"type": "integer"}}), "objects" => json!({"type": "array", "items": {"type": "object"}}), "any" => json!({}),
+            "texts" => json!({"type": "array", "items": {"type": "string"}}), "numbers_" => json!({"type": "array", "items": {"type": "number"}}), "numbers" => json!({"type": "array", "items": {"type": "integer"}}), "objects" => json!({"type": "array", "items": {"type": "object"}}), "any" => json!({}), "list" => json!({"type": "array", "items": {}}),
             k if k.contains('|') => json!({"type": "string", "enum": k.split('|').collect::<Vec<_>>()}), k => json!({"type": k}),
         };
         v["description"] = (*h).into(); p.insert((*n).into(), v);

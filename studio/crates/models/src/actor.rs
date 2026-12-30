@@ -152,7 +152,7 @@ pub fn wear(b: &mut Brres, model: &str, s: &Scene, most: u32, keep: &dyn Fn(&str
     // a lone bone may not sit at zero
     if alone { let w = m.world()[0]; for v in s.parts.iter_mut().flat_map(|p| p.tris.iter_mut().flatten()) { v.bones = [(0, 1.), (0, 0.), (0, 0.), (0, 0.)]; } _ = w; }
     s.fill(&mut m, b, most, &|i| if alone { Some(0) } else { names.get(i).copied().flatten() })?;
-    m.tidy();
+    m.spare.clear(); m.tidy();
     let made = m.write();
     b.put(MODELS, model, Some(&made))?;
     // pictures nobody wears any more only cost memory; numbered ones belong to blinking eyes

@@ -4,13 +4,20 @@ mod course;
 mod shape;
 mod actors;
 mod reshape;
+mod road;
+mod matter;
+mod sculpt;
 mod create;
 mod files;
 mod film;
 mod letters;
 mod menus;
+mod minimap;
 mod screens;
+mod ghosts;
 mod guide;
+mod history;
+mod intro;
 mod jobs;
 mod cups;
 mod dist;
@@ -23,6 +30,7 @@ mod share;
 mod live;
 mod maker;
 mod mcp;
+mod motions;
 mod moves;
 mod packs;
 mod panels;
@@ -52,9 +60,9 @@ use theme::{icon as ic, *};
 use view::{Drag, GRIDS, Pane, Proj};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Lens { Objects, Race, Shape, Surface, Cameras, Look, Files, Track }
+pub enum Lens { Objects, Race, Shape, Surface, Cameras, Look, Files, Track, History }
 impl Lens {
-    pub const ALL: [Self; 8] = [Self::Objects, Self::Race, Self::Shape, Self::Surface, Self::Cameras, Self::Look, Self::Files, Self::Track];
+    pub const ALL: [Self; 9] = [Self::Objects, Self::Race, Self::Shape, Self::Surface, Self::Cameras, Self::Look, Self::Files, Self::Track, Self::History];
     pub fn info(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Objects => ("Objects", ic::SHAPES, "Item boxes, hazards, crowds, scenery"),
@@ -64,6 +72,7 @@ impl Lens {
             Self::Cameras => ("Cameras", ic::VIDEO_CAMERA, "Intro and replay cameras, areas and routes"),
             Self::Look => ("Look", ic::PALETTE, "Pictures on the models"),
             Self::Files => ("Files", ic::FILES, "Everything packed inside this track"),
+            Self::History => ("History", ic::CLOCK_COUNTER_CLOCKWISE, "Every saved version, and what changed since"),
             Self::Track => ("Track", ic::SLIDERS_HORIZONTAL, "Laps, speed, lens flare and a health check"),
         }
     }
@@ -138,7 +147,7 @@ pub struct App {
     pub rules_dirty: bool,
     pub texts: texts::Texts,
     pub play_at: Option<Pos2>,
-    pub make: create::Create, pub shape: reshape::Reshape, pub actors: actors::Actors, pub letters: letters::Letters, pub films: film::Films, pub menu: screens::Screens, pub live: live::Live, pub garage: race::Garage, pub toast_later: Option<String>, pub changes: changes::Changes,
+    pub make: create::Create, pub shape: reshape::Reshape, pub actors: actors::Actors, pub letters: letters::Letters, pub films: film::Films, pub menu: screens::Screens, pub live: live::Live, pub garage: race::Garage, pub toast_later: Option<String>, pub changes: changes::Changes, pub past: history::Past, pub flight: intro::Timeline, pub ghosts: ghosts::Ghosts, pub sketch: minimap::Sketch, pub road: road::Draft, pub craft: sculpt::Craft, pub matter: matter::Draft, pub motions: motions::Motions,
 }
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -153,7 +162,7 @@ impl App {
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
             maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
             brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
-            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), garage: Default::default(), toast_later: None, game: Default::default(), first: Default::default(), ready: false, cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), live: Default::default(), changes: Default::default(), play_at: None, set,
+            parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), garage: Default::default(), toast_later: None, game: Default::default(), first: Default::default(), ready: false, cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), live: Default::default(), changes: Default::default(), past: Default::default(), flight: Default::default(), ghosts: Default::default(), sketch: Default::default(), road: Default::default(), matter: Default::default(), motions: Default::default(), craft: Default::default(), play_at: None, set,
         };
         s.start_up(&cc.egui_ctx);
         s
@@ -228,7 +237,8 @@ impl App {
         // the first save keeps the file as it was
         let old = to.with_extension("szs.original");
         if to.is_file() && !old.exists() && let Err(e) = std::fs::copy(&to, &old) { return self.say(ctx, format!("Couldn't keep a copy of the original, so nothing was saved: {e}")); }
-        let msg = match vfs::write_safely(&to, &c.bytes()) { Ok(()) => { c.now_saved(); c.name = library::label(&to); c.path = to; format!("Saved {}", c.name) } Err(e) => e };
+        let before = std::fs::read(&to).ok(); let what = c.doings();
+        let msg = match vfs::write_safely(&to, &c.bytes()) { Ok(()) => { history::saved(&self.set.library, &to, before.as_deref(), &c.whole(), &what); c.now_saved(); c.name = library::label(&to); c.path = to; format!("Saved {}", c.name) } Err(e) => e };
         self.say(ctx, msg);
         self.lib.refresh(ctx, &self.set.library.clone(), &self.set.sources);
     }
@@ -244,6 +254,7 @@ impl App {
         self.say(ctx, format!("{} {n}", if back { "Undid:" } else { "Redid:" }));
     }
     pub fn set_lens(&mut self, l: Lens) {
+        if self.lens == Lens::Cameras && l != self.lens { self.stop_following(); }
         (self.lens, self.placing, self.drag, self.adding) = (l, None, None, false);
         self.sel.clear();
         self.find.clear();
@@ -286,6 +297,7 @@ impl App {
         if self.course.is_none() || self.page != Page::Track { return; }
         if self.fly { if ctx.input(|i| i.key_pressed(Key::Z) || i.key_pressed(Key::Escape)) { self.set_fly(ctx, false); } return; }
         if ctx.text_edit_focused() { return; }
+        if self.lens == Lens::Shape { self.craft_keys(ctx); }
         let cmd = egui::Modifiers::COMMAND;
         let hit = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
         if hit(cmd | egui::Modifiers::SHIFT, Key::Z) || hit(cmd, Key::Y) { self.step(ctx, false); }
@@ -296,14 +308,14 @@ impl App {
         for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4].into_iter().enumerate() { if hit(egui::Modifiers::ALT, k) { (self.count, self.maxed, self.active) = (n + 1, None, 0); } }
         if ctx.input(|i| i.modifiers.any()) { return; }
         let key = |k| ctx.input(|i| i.key_pressed(k));
-        for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8].into_iter().enumerate() { if key(k) { self.set_lens(Lens::ALL[n]); } }
+        for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].into_iter().enumerate() { if key(k) { self.set_lens(Lens::ALL[n]); } }
         if key(Key::Z) { self.set_fly(ctx, true); }
         if key(Key::G) { self.snap = !self.snap; }
         if key(Key::OpenBracket) { self.grid = self.grid.saturating_sub(1); }
         if key(Key::CloseBracket) { self.grid = (self.grid + 1).min(GRIDS.len() - 1); }
-        if key(Key::Space) { self.maxed = if self.maxed.is_some() { None } else { self.hovered }; }
+        if self.lens == Lens::Cameras { self.flight_keys(ctx); } else if key(Key::Space) { self.maxed = if self.maxed.is_some() { None } else { self.hovered }; }
         if key(Key::F) && let Some(p) = self.sel_pos() { self.focus(p, 2500.); }
-        if key(Key::Delete) { self.delete(ctx); }
+        if key(Key::Delete) && !(self.lens == Lens::Cameras && self.sel.is_empty() && self.drop_moment(ctx)) { self.delete(ctx); }
         if key(Key::Escape) { if self.placing.take().is_none() { if self.adding { self.adding = false } else { self.sel.clear(); self.shape.on = Default::default(); self.shape.by = Default::default(); } } self.drag = None; }
     }
     fn top(&mut self, ui: &mut Ui) {
@@ -483,11 +495,11 @@ impl eframe::App for App {
         if self.page == Page::Make { self.make_page(ui); } else if self.page == Page::Library { self.library_page(ui); } else if self.page == Page::Cups { self.cups_page(ui); } else if self.page == Page::Changes { self.changes_page(ui); } else if self.page == Page::Live { self.live_page(ui); } else if self.page == Page::Files { self.files_page(ui); } else if self.page == Page::Rules { self.rules_page(ui); } else if self.page == Page::Sound { self.sound_page(ui); } else if self.page == Page::Text { self.text_page(ui); } else if self.page == Page::Guide { self.guide_page(ui); } else if self.course.is_none() {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| if let Some(j) = &self.open_job { ui.centered_and_justified(|ui| ui.label(dim(&j.name))); } else { self.welcome(ui) });
         } else {
-            egui::Panel::bottom("lap").exact_size(104.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(12, 8))).show(ui, |ui| self.lap_strip(ui));
+            egui::Panel::bottom("lap").exact_size(104.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(12, 8))).show(ui, |ui| if self.lens == Lens::Cameras { self.flight_strip(ui) } else { self.lap_strip(ui) });
             egui::Panel::left("rail").exact_size(80.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(8, 6))).show(ui, |ui| self.rail(ui));
             egui::Panel::left("list").default_size(282.).size_range(220.0..=420.0).show_separator_line(false).frame(side(Margin { left: 6, right: 10, top: 6, bottom: 0 })).show(ui, |ui| self.left(ui));
             egui::Panel::right("facts").default_size(330.).size_range(270.0..=480.0).show_separator_line(false).frame(side(Margin { left: 14, right: 12, top: 6, bottom: 0 })).show(ui, |ui| self.right(ui));
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| if self.stage_open && self.lens == Lens::Look { self.stage_view(ui) } else { self.views(ui) });
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| if self.stage_open && self.lens == Lens::Look { self.stage_view(ui) } else if self.sketch.open && self.lens == Lens::Look { self.sketch_view(ui) } else { self.views(ui) });
             // water and boost panels move
             if ctx.input(|i| i.focused) || self.tour.is_some() { ctx.request_repaint(); }
         }

@@ -68,11 +68,13 @@ pub fn under(l: &[Shown], at: [f32; 2]) -> Option<(usize, usize)> {
     let size = |c: &[[f32; 2]; 4]| ((c[1][0] - c[0][0]).hypot(c[1][1] - c[0][1])) * ((c[2][0] - c[1][0]).hypot(c[2][1] - c[1][1]));
     l.iter().enumerate().flat_map(|(i, s)| s.panes.iter().enumerate().map(move |(k, p)| (i, k, &p.1))).filter(|x| inside(x.2)).min_by(|a, b| size(a.2).total_cmp(&size(b.2))).map(|x| (x.0, x.1))
 }
+#[derive(Default, Clone, Copy, PartialEq)]
+pub enum Tab { #[default] Race, Menus, Ghosts }
 #[derive(Default)]
 pub struct Live {
     pub drive: Option<Drive>, job: Option<Job<Res<PathBuf>>>, at: std::sync::Arc<dist::Progress>, tex: Option<egui::TextureHandle>, pub shown: Vec<Shown>, looked: f64, picking: bool, narrow: bool, quiet: bool,
     pub trip: Option<Trip>, pub section: Option<u32>, pub seen: bool, pub chosen: Option<(String, String)>, since: Option<Instant>, saved: bool, pub fps: f32, /** The way there failed once, and the game was started anew for it. */ again: bool, /** The entry of the list gone to last; several share a number. */ place: &'static str,
-    pub race: Option<Race>, pub hud: Hud, pub pads: Pads, /** Who drives is being chosen over the running game. */ pub garage: bool, /** The list on the left: menus instead of tracks. */ pub menus: bool, pub find: String, pub full: bool, pub was_full: bool, /** Since when another page is open, and whether the race has to be paused for it. */ left: Option<(Instant, bool)>,
+    pub race: Option<Race>, pub hud: Hud, pub pads: Pads, /** Who drives is being chosen over the running game. */ pub garage: bool, /** The list on the left. */ pub tab: Tab, pub find: String, pub full: bool, pub was_full: bool, /** Since when another page is open, and whether the race has to be paused for it. */ left: Option<(Instant, bool)>,
 }
 impl Live { pub fn job_idle(&self) -> bool { self.job.is_none() } }
 /// A folder of its own for the game's settings and saves, with a copy of the player's save so that everything they unlocked is there.
@@ -101,7 +103,7 @@ impl App {
         let mut d = d; let race = self.live.race.is_some(); if race { match self.race_entry() { Ok(e) => { let n = d.cups.iter().map(|c| c.tracks.len()).sum::<usize>(); d.cups.push(dist::Cup { name: "Live".into(), tracks: vec![e] }); d.start = dist::Start::Track(n as u32); } Err(e) => { self.live.race = None; return self.say(ctx, e); } } }
         let l = &mut self.live; l.drive = None; l.seen = false; l.garage = false; l.hud = Default::default(); l.shown.clear(); if race { l.trip = None; } else if l.trip.is_none() { l.trip = l.section.and_then(|s| here(s, l.place)).map(Trip::new); } else if let Some(t) = &l.trip { l.trip = Some(Trip::new(t.to)); } l.section = None; l.at = Default::default(); let at = l.at.clone();
         let (game, pics) = (self.set.game.clone(), self.set.library.join("previews")); let out = std::path::absolute(self.set.output.join(dist::folder(&d.name))).unwrap_or_default();
-        let o = play::Options { pad: play::Pad::GameCube, live: true, race, cpus: if race && self.live.race.as_ref().is_some_and(|r| r.at.is_some()) { 0 } else { self.set.play.cpus }, ..self.set.play.clone() };
+        let o = play::Options { pad: play::Pad::GameCube, live: true, race, cpus: if race && self.live.race.as_ref().is_some_and(|r| r.at.is_some()) { 0 } else { self.set.play.cpus }, ..self.set.play.clone() }; let mut o = o; if let Some(r) = &self.live.race { (o.way, o.ghost) = (r.way, r.ghost.clone()); if r.way == play::Way::Watch && let Some(g) = &self.ghosts.watched { (o.character, o.vehicle) = (g.character().min(23), g.vehicle().min(35)); } self.ghosts.kept = false; }
         self.live.job = Some(Job::start(ctx, "Getting the game ready", move || dist::build(&d, &game, &pics, &out, &o, &at).map(|b| b.start)));
     }
     pub fn live_stop(&mut self) { let l = &mut self.live; l.drive = None; l.hud = Default::default(); l.garage = false; l.section = None; l.seen = false; l.shown.clear(); l.trip = None; }
@@ -127,7 +129,7 @@ impl App {
             let i = egui::ColorImage::from_rgba_unmultiplied([608, 456], &b); match &mut l.tex { Some(t) => t.set_partial([0, 0], i, egui::TextureOptions::LINEAR), None => l.tex = Some(ctx.load_texture("live", i, egui::TextureOptions::LINEAR)) }
         }
         l.fps = l.fps * 0.95 + 0.05 / ctx.input(|i| i.stable_dt).max(0.001);
-        let laps = l.race.as_ref().map_or(0, |r| r.laps); if l.race.is_some() { l.hud.take(&d.state()); }
+        let laps = l.race.as_ref().map_or(0, |r| r.laps); if l.race.is_some() { l.hud.take(&d.state()); } let over = l.race.as_ref().is_some_and(|r| r.way != play::Way::Race && l.hud.lap > r.laps as u16);
         let g = l.pads.read().filter(|_| l.pads.fake.is_some() || ctx.input(|i| i.focused)); l.pads.note(g); let again = l.race.is_some() && l.pads.now & 0x20 > 0; let gas = self.set.triggers && l.hud.driving(laps); let (mut on, mut stick) = if l.garage { ([0; 2], [0.; 2]) } else { held(ctx, keys, g, gas) }; let up = l.since.map_or(0., |s| s.elapsed().as_secs_f32());
         // the very first start makes a save file, which wants to be agreed to
         if !l.saved { if up < 45. && (up * 2.) as u32 % 3 == 0 { on[1] |= 0x40; } let f = home(&self.set).join("Wii/title/00010004/524d4345/data/rksys.dat"); anew = std::fs::metadata(f).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))); }
@@ -138,7 +140,7 @@ impl App {
         // some screens leave the game in a state it doesn't come out of; a new start takes three seconds
         if anew || lost { return self.live_start(ctx); } if again { return self.race_again(ctx); } if late { return self.say(ctx, "The race hasn't begun after 45 seconds. This track may be more than the game can take"); } if stuck { return self.say(ctx, "The game doesn't open this screen just now"); }
         if now - l.looked < 0.12 { return; } l.looked = now; l.section = d.section();
-        l.shown = d.shown();
+        l.shown = d.shown(); if over && !self.ghosts.kept { self.keep_run(ctx); }
     }
     /// Opens the part of the menu that was clicked in the editor.
     pub fn live_edit(&mut self, layout: &str, pane: &str) -> bool {
@@ -148,15 +150,16 @@ impl App {
     pub fn live_page(&mut self, ui: &mut Ui) {
         let q = p(); let ctx = ui.ctx().clone(); let mut go = None;
         egui::Panel::left("live screens").default_size(270.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| {
-            ui.horizontal(|ui| for (k, n) in [(false, "Race"), (true, "Menus")] { if ui.selectable_label(self.live.menus == k, egui::RichText::new(n).font(bold(16.))).clicked() { self.live.menus = k; } }); ui.add_space(6.);
-            if !self.live.menus { return self.race_list(ui); } note(ui, "Pick a screen to go straight there."); ui.add_space(4.);
+            ui.horizontal(|ui| for (k, n) in [(Tab::Race, "Race"), (Tab::Ghosts, "Ghosts"), (Tab::Menus, "Menus")] { if ui.selectable_label(self.live.tab == k, egui::RichText::new(n).font(bold(16.))).clicked() { self.live.tab = k; } }); ui.add_space(6.);
+            match self.live.tab { Tab::Race => return self.race_list(ui), Tab::Ghosts => return self.ghost_list(ui), Tab::Menus => {} } note(ui, "Pick a screen to go straight there."); ui.add_space(4.);
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| { let mut group = ""; for s in SCREENS { if s.group != group { group = s.group; head(ui, group); } if item(ui, ic::MONITOR_PLAY, q.accent, s.name, if self.live.trip.as_ref().is_some_and(|t| t.to == s) { "..." } else { "" }, self.live.section.and_then(|n| here(n, self.live.place)) == Some(s)).clicked() { go = Some(s); } } });
         });
         if let Some(n) = go { self.live_go(n); if self.live.drive.is_none() { self.live_start(&ctx); } }
-        egui::Panel::right("live side").default_size(300.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| self.live_side(ui, &ctx));
+        egui::Panel::right("live side").default_size(300.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| if self.ghost_shown() { self.ghost_side(ui, &ctx) } else { self.live_side(ui, &ctx) });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back).inner_margin(14)).show(ui, |ui| self.live_view(ui, &ctx));
     }
     fn live_side(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if self.live.tab == Tab::Ghosts && self.ghosts.open.is_some() && wide(ui, &format!("{}  Back to the ghost", ic::GHOST)).clicked() { self.ghosts.game = false; }
         title(ui, "The game"); let name = self.cups.open.as_ref().map(|o| o.1.name.clone());
         note(ui, match &name { Some(n) => format!("Mario Kart Wii with {n}, as it really is. Nobody sees it but you, and it closes with the studio."), None => "Mario Kart Wii as it came. Open a distribution to see yours.".into() }); ui.add_space(6.);
         if self.live.drive.is_none() {}
@@ -179,6 +182,7 @@ impl App {
     /// Nothing but the game.
     pub fn live_full(&mut self, ui: &mut Ui, ctx: &egui::Context) { self.live_view(ui, ctx); if ctx.input(|i| i.pointer.time_since_last_movement()) > 2. { ctx.set_cursor_icon(egui::CursorIcon::None); } else { ui.painter().text(ui.max_rect().right_top() + vec2(-16., 14.), Align2::RIGHT_TOP, "Esc leaves the full screen", body(14.), Color32::WHITE); } }
     fn live_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if self.ghost_shown() { if self.live.drive.is_some() { let d = self.live.hud.driving(self.live.race.as_ref().map_or(0, |r| r.laps)); if d { if let Some(g) = &self.live.drive { g.pad(bits("Start"), [0.; 2]); } } else { self.live_tick(ctx, false); } } return self.ghost_view(ui, ctx); }
         if self.live.job.is_none() && (self.live.drive.is_none() || self.live.garage) {
             if self.live.drive.is_some() { self.live_tick(ctx, false); } else { let l = &mut self.live; let g = l.pads.read().filter(|_| l.pads.fake.is_some() || ctx.input(|i| i.focused)); l.pads.note(g); ctx.request_repaint_after(std::time::Duration::from_millis(30)); }
             let b = self.live.pads.now; if b > 0 { self.cast_pad(b); } return self.garage_page(ui);

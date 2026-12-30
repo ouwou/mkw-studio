@@ -58,7 +58,7 @@ fn h(b: &[u8], at: usize) -> Res<u16> { b.get(at..at + 2).map(|x| u16::from_be_b
 struct Listed { name: String, by: String, tags: String, slot: u8, laps: u8, flags: u8, file: u16, song: u16 }
 /// Reads the table of tracks back. Its texts are numbers of pictures; `signs` says which letter each one is.
 fn table(b: &[u8], signs: Option<Vec<char>>) -> Res<(Vec<Listed>, Vec<(String, Vec<u16>)>, Start)> {
-    if !b.starts_with(b"MKWS") || w(b, 4)? != 1 { return Err("Its list of tracks is of another version".into()); }
+    if !b.starts_with(b"MKWS") || !(1..=2).contains(&w(b, 4)?) { return Err("Its list of tracks is of another version".into()); }
     let guessed = signs.is_none(); let signs = match signs { Some(s) => s, None => dist::signs_of(b)? }; let text = |at: usize| -> Res<String> { let n = h(b, at)? as usize; (0..n.min(200)).map(|i| Ok(signs.get(h(b, at + 2 + i * 2)? as usize).copied().unwrap_or('?'))).collect::<Res<String>>().map(|t| if guessed { dist::one_script(&t) } else { t }) };
     let (n, g, t, gs, m) = (w(b, 8)?, w(b, 12)?, w(b, 20)?, w(b, 24)?, w(b, 28)?); if n > 9999 || g > 60000 { return Err("Its list of tracks is damaged".into()); }
     let l = (0..n).map(|i| { let a = t + i * 24; let b4 = b.get(a + 12..a + 15).ok_or("The list of tracks is cut short")?; Ok(Listed { name: text(w(b, a)?)?, by: text(w(b, a + 4)?)?, tags: text(w(b, a + 8)?)?, slot: b4[0], laps: b4[1], flags: b4[2], file: h(b, a + 16)?, song: h(b, a + 18)? }) }).collect::<Res<Vec<_>>>()?;
@@ -104,21 +104,26 @@ pub fn open(from: &Path, library: &Path, game: &Path, p: &Progress) -> Res<Opene
 fn count(d: &Path) -> usize { std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| if e.path().is_dir() { count(&e.path()) } else { 1 }).sum() }
 /// Changed texts and numbers out of the copied files, so they show up in the editors for them.
 fn recover(d: &mut Dist, game: &Path) -> Res<()> {
-    let disc = dist::disc_files(game); let ui: Vec<String> = disc.values().filter(|a| a.starts_with("Scene/UI/") && a.ends_with("_U.szs") && d.own.join(a).is_file()).cloned().collect(); let read = |p: PathBuf| -> Res<Archive> { Archive::parse(&std::fs::read(&p).map_err(why(&p))?) };
+    for c in dist::tongues(&game.join("files")) { recover_words(d, game, c)?; } let read = |p: PathBuf| -> Res<Archive> { Archive::parse(&std::fs::read(&p).map_err(why(&p))?) };
+    let at = "Race/Common.szs"; if d.own.join(at).is_file() && let (Ok(o), Ok(mut n)) = (read(game.join("files").join(at)), read(d.own.join(at))) && let Some(r) = rules_back(&o, &n) && !r.is_empty() { for f in ["kartParam.bin", "driverParam.bin", "ItemSlot.bin"] { if let Some(b) = o.get(f) { n.set(f, b.to_vec()); } } settle(&d.own, at, &o, &n)?; d.rules = r; } Ok(())
+}
+/// The changed texts of one language.
+fn recover_words(d: &mut Dist, game: &Path, c: char) -> Res<()> {
+    let disc = dist::disc_files(game); let ui: Vec<String> = disc.values().filter(|a| dist::tongue_of(a) == Some(c) && d.own.join(a).is_file()).cloned().collect(); let read = |p: PathBuf| -> Res<Archive> { Archive::parse(&std::fs::read(&p).map_err(why(&p))?) };
     // the same message is in many files: only one that says the same everywhere is taken
     let l: Vec<(String, Archive, Archive)> = ui.into_par_iter().filter_map(|a| Some((a.clone(), read(game.join("files").join(&a)).ok()?, read(d.own.join(&a)).ok()?))).collect(); let mut said: HashMap<String, Option<String>> = HashMap::new();
     let all = |a: &Archive| -> Vec<(String, Bmg)> { a.entries.iter().filter(|e| e.path.ends_with(".bmg")).filter_map(|e| Some((e.path.clone(), Bmg::parse(e.data.as_ref()?).ok()?))).collect() }; let stem = |p: &str| p.rsplit('/').next().unwrap().trim_end_matches(".bmg").to_owned();
     for (_, o, n) in &l { let o: HashMap<String, Bmg> = all(o).into_iter().collect(); for (p, n) in all(n) { let Some(o) = o.get(&p) else { continue }; for (id, was, now) in words_differ(o, &n) { let v = match (was, now) { (Some(_), Some(t)) => Some(t), _ => None }; said.entry(dist::word_key(&stem(&p), id)).and_modify(|s| if *s != v { *s = None; }).or_insert(v); } } }
     // a changed word has to be changed in every copy, or the ones the mod left alone would change too
     for (a, o, n) in &l { _ = a; let n: HashMap<String, Bmg> = all(n).into_iter().collect(); for (p, o) in all(o) { let f = stem(&p); for m in &o.list { let k = dist::word_key(&f, m.id); if let Some(Some(t)) = said.get(&k) && n.get(&p).is_some_and(|n| n.get(m.id) != Some(t.as_str())) { said.insert(k, None); } } } }
-    let had: BTreeSet<&String> = l.iter().map(|x| &x.0).collect(); for a in disc.values().filter(|a| a.starts_with("Scene/UI/") && a.ends_with("_U.szs") && !had.contains(a)) { let Ok(o) = read(game.join("files").join(a)) else { continue }; for (p, o) in all(&o) { let f = stem(&p); for m in &o.list { let k = dist::word_key(&f, m.id); if said.get(&k).is_some_and(|s| s.is_some() && s.as_deref() != m.text.as_deref()) { said.insert(k, None); } } } }
+    let had: BTreeSet<&String> = l.iter().map(|x| &x.0).collect(); for a in disc.values().filter(|a| dist::tongue_of(a) == Some(c) && !had.contains(a)) { let Ok(o) = read(game.join("files").join(a)) else { continue }; for (p, o) in all(&o) { let f = stem(&p); for m in &o.list { let k = dist::word_key(&f, m.id); if said.get(&k).is_some_and(|s| s.is_some() && s.as_deref() != m.text.as_deref()) { said.insert(k, None); } } } }
     l.into_par_iter().map(|(at, o, mut n)| {
         let mut hit = false; for (p, was) in all(&o) { let f = stem(&p); let Some(mut now) = n.get(&p).and_then(|b| Bmg::parse(b).ok()) else { continue }; let mut any = false; for (id, a, _) in words_differ(&was, &now) { if let (Some(Some(_)), Some(a)) = (said.get(&dist::word_key(&f, id)), a) { now.set(id, &a); any = true; } }
             if any { hit = true; let same = words_differ(&was, &now).is_empty() && now.list.len() == was.list.len(); n.set(&p, if same { o.get(&p).unwrap().to_vec() } else { now.write() }); } }
         if hit { settle(&d.own, &at, &o, &n)?; } Ok(())
     }).collect::<Res<Vec<()>>>()?;
-    d.words = said.into_iter().filter_map(|(k, v)| Some((k, v?))).collect();
-    let at = "Race/Common.szs"; if d.own.join(at).is_file() && let (Ok(o), Ok(mut n)) = (read(game.join("files").join(at)), read(d.own.join(at))) && let Some(r) = rules_back(&o, &n) && !r.is_empty() { for f in ["kartParam.bin", "driverParam.bin", "ItemSlot.bin"] { if let Some(b) = o.get(f) { n.set(f, b.to_vec()); } } settle(&d.own, at, &o, &n)?; d.rules = r; } Ok(())
+    // only for this language, as it was in the files
+    d.words.extend(said.into_iter().filter_map(|(k, v)| Some((format!("{k}@{c}"), v?)))); Ok(())
 }
 /// Writes a changed file, or takes it away when nothing in it differs from the game's any more.
 fn settle(own: &Path, at: &str, old: &Archive, new: &Archive) -> Res<()> { let l = |a: &Archive| a.entries.iter().filter_map(|e| Some((e.path.to_lowercase(), e.data.clone()?))).collect::<BTreeMap<_, _>>(); let p = own.join(at); if l(old) == l(new) { std::fs::remove_file(&p).map_err(why(&p)) } else { crate::vfs::write_safely(&p, &yaz0_pack(&new.write(), 32)) } }

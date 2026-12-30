@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const NOTHING: i32 = -1;
 /// Leave it to the studio: ground where one can stand, wall where it's steep.
 pub const AUTO: i32 = -2;
-const WALL: u16 = 12;
+pub const WALL: u16 = 12;
 const FALL: u16 = 16;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

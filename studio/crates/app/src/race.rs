@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::XboxController::{XINPUT_GAMEPAD, XINPUT_STATE, XI
 use crate::dist::{self, Dist, Entry};
 use crate::drive::{BUTTONS, State};
 use crate::jobs::{Job, finished};
-use crate::play::{CHARACTERS, VEHICLES};
+use crate::play::{CHARACTERS, VEHICLES, Way};
 use crate::theme::{icon as ic, *};
 use crate::{App, Page};
 
@@ -21,7 +21,7 @@ pub const TESTED: &str = "Live track.szs";
 #[derive(Clone, PartialEq)]
 pub enum From { /** The track that is open in the editor, unsaved changes included. */ Open, Entry(Entry) }
 #[derive(Clone, PartialEq)]
-pub struct Race { pub from: From, pub name: String, /** Starts here instead of on the line. */ pub at: Option<(Vec3, f32)>, pub laps: u8 }
+pub struct Race { pub from: From, pub name: String, /** Starts here instead of on the line. */ pub at: Option<(Vec3, f32)>, pub laps: u8, pub way: Way, /** What the game gets of the ghost, for the ways that need one. */ pub ghost: Vec<u8> }
 /// What is known of the race that's going on.
 #[derive(Default)]
 pub struct Hud { /** The countdown has begun. */ pub begun: bool, told: bool, pub time: f32, pub place: u8, pub of: usize, pub lap: u16, pub speed: f32, pub at: Vec3, pub yaw: f32, moved: Option<Instant>, /** Asked for the race again inside the running game. */ pub again: Option<Instant>, /** The old race is still there. */ old: bool, /** The page was just come back to: a held trigger shouldn't end the pause. */ pub back: Option<Instant> }
@@ -63,7 +63,7 @@ const ICONS: [&str; 24] = ["mario", "baby_peach", "waluigi", "koopa", "baby_dais
 /// Pictures and names of who can drive and in what, as the open distribution has them.
 pub struct Cast { mark: String, faces: Vec<Option<egui::ColorImage>>, names: Vec<String> }
 fn cast(set: &crate::settings::Settings, d: Option<&Dist>, had: &str) -> Res<Option<Cast>> {
-    let at = |a: &str| crate::files::source(set, d, a).0; let (pics, words) = (at("Scene/UI/MenuSingle.szs"), at("Scene/UI/MenuSingle_U.szs")); let own = |i: usize| { let end = dist::word_key("", name_id(i)); d.and_then(|d| d.words.iter().find(|w| w.0.ends_with(&end)).map(|w| w.1)) };
+    let at = |a: &str| crate::files::source(set, d, a).0; let (pics, words) = (at("Scene/UI/MenuSingle.szs"), at(&format!("Scene/UI/MenuSingle_{}.szs", dist::tongue(&set.files())))); let own = |i: usize| { let end = dist::word_key("", name_id(i)); d.and_then(|d| d.words.iter().find(|w| w.0.split('@').next().unwrap().ends_with(&end) && dist::word_of(w.0).is_some_and(|x| x.2.is_none_or(|t| t == dist::tongue(&set.files())))).map(|w| w.1)) };
     let mark = format!("{}{}{:?}", dist::stamp(&pics), dist::stamp(&words), (0..60).map(own).collect::<Vec<_>>()); if mark == had { return Ok(None); }
     let open = |p: &PathBuf| Archive::parse(&std::fs::read(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string()); let a = open(&pics)?; let w = open(&words).ok().and_then(|a| a.entries.iter().filter(|e| e.path.ends_with(".bmg")).filter_map(|e| Bmg::parse(e.data.as_ref()?).ok()).find(|b| b.get(name_id(0)).is_some()));
     let find = |n: String| a.entries.iter().find(|e| e.path.rsplit('/').next() == Some(&n)).and_then(|e| tpl::get(e.data.as_ref()?, 0).ok()).map(|i| egui::ColorImage::from_rgba_unmultiplied([i.w as usize, i.h as usize], &i.rgba));
@@ -115,7 +115,7 @@ impl App {
     /// Races in the studio's own window.
     pub fn race_live(&mut self, ctx: &egui::Context, from: From, at: Option<(Vec3, f32)>) {
         let name = match &from { From::Open => { let Some(c) = &self.course else { return self.say(ctx, "Open a track first") }; c.name.clone() } From::Entry(e) => e.name.clone() };
-        self.page = Page::Live; self.live.race = Some(Race { from, name, at, laps: 0 }); self.live.trip = None; self.live_start(ctx);
+        self.page = Page::Live; self.ghosts.game = false; self.live.race = Some(Race { from, name, at, laps: 0, way: Way::Race, ghost: vec![] }); self.live.trip = None; self.live_start(ctx);
     }
     /// The track as the game gets it, written down when it isn't the file as it is.
     pub fn race_entry(&mut self) -> Res<Entry> {
@@ -128,7 +128,7 @@ impl App {
         } Ok(e)
     }
     /// The same race from the start, without starting the game anew when it can do so itself.
-    pub fn race_again(&mut self, ctx: &egui::Context) { let l = &mut self.live; if l.race.is_none() { return; } let ok = l.hud.begun && l.drive.as_mut().is_some_and(|d| d.go(0x20)); if ok { l.hud = Hud { again: Some(Instant::now()), old: true, ..Default::default() }; } else { self.live_start(ctx); } }
+    pub fn race_again(&mut self, ctx: &egui::Context) { self.ghosts.kept = false; let l = &mut self.live; let Some(r) = &l.race else { return }; let to = match r.way { Way::Race => 0x20, Way::Watch => 0x33, _ => 0x1F }; let ok = l.hud.begun && l.drive.as_mut().is_some_and(|d| d.go(to)); if ok { l.hud = Hud { again: Some(Instant::now()), old: true, ..Default::default() }; } else { self.live_start(ctx); } }
     /// The tracks that can be raced on.
     pub fn race_list(&mut self, ui: &mut Ui) {
         let q = p(); let ctx = ui.ctx().clone(); let mut go: Option<(From, Option<(Vec3, f32)>)> = None; let find = &mut self.live.find; ui.add(egui::TextEdit::singleline(find).hint_text("Find a track").desired_width(f32::INFINITY)); let want = find.to_lowercase(); let fits = |n: &str| want.is_empty() || n.to_lowercase().contains(&want);
@@ -152,6 +152,7 @@ impl App {
                     ui.label(RichText::new(self.driver_line()).font(bold(17.))); if what.is_some() { ui.label(dim(format!("on {name}"))); } ui.add_space(6.);
                     let b = |t: String, c: Color32, w: Color32| egui::Button::new(RichText::new(t).font(bold(17.)).color(w)).fill(c).min_size(vec2(230., 46.)).corner_radius(10);
                     let pad = self.live.pads.now; if let Some((f, a)) = what && (ui.add(b(format!("{}  Race", ic::FLAG_CHECKERED), q.go, Color32::from_rgb(6, 32, 16))).clicked() || pad & 0x1000 > 0) { self.live.garage = false; self.race_live(&ctx, f, a); }
+                    let trial = match &self.live.race { Some(r) if r.at.is_none() => Some(r.from.clone()), None if self.course.is_some() => Some(From::Open), _ => None }; if let Some(f) = trial && ui.add(b(format!("{}  Time trial", ic::TIMER), q.raised, q.text)).on_hover_text("Alone, with three mushrooms. The run is kept as a ghost when you finish").clicked() { self.live.garage = false; self.time_trial(&ctx, f); }
                     if running { if ui.add(b("Back to the game".into(), q.raised, q.text)).clicked() || pad & 0x2000 > 0 { self.live.garage = false; } } else if ui.add(b(format!("{}  Look through the menus", ic::MONITOR_PLAY), q.raised, q.text)).clicked() { self.live.race = None; self.live.garage = false; self.live_start(&ctx); }
                     ui.add_space(6.); note(ui, if self.live.pads.here() { "On the controller: the cross picks the character, the shoulder buttons the vehicle, A starts." } else { "Plug in an Xbox controller, or drive with the keys." });
                 }); });
@@ -165,6 +166,7 @@ impl App {
         if wide(ui, &format!("{}  Race again", ic::ARROW_COUNTER_CLOCKWISE)).on_hover_text("The View button on the controller does this too").clicked() { self.race_again(ctx); }
         if wide(ui, &format!("{}  Start with my changes   F5", ic::ARROWS_CLOCKWISE)).on_hover_text("Starts the game again with everything as it is in the editor now").clicked() { self.live_start(ctx); }
         if begun && wide(ui, &format!("{}  Always start here", ic::MAP_PIN)).on_hover_text("Races begin at the place you're at now, without opponents, to try one corner over and over").clicked() { if let Some(r) = &mut self.live.race { r.at = Some((at + Vec3::Y * 60., yaw)); } self.live_start(ctx); }
+        if matches!(r.way, Way::Trial | Way::Against) { note(ui, if self.ghosts.kept { "Your run is kept: see Ghosts." } else { "Finish, and your run is kept as a ghost." }); }
         if r.at.is_some() && wide(ui, &format!("{}  Start on the line again", ic::FLAG_CHECKERED)).clicked() { if let Some(r) = &mut self.live.race { r.at = None; } self.live_start(ctx); }
         if begun && r.from == From::Open && wide(ui, &format!("{}  Show this place in the editor", ic::CROSSHAIR)).clicked() { self.page = Page::Track; self.focus(at, 2500.); }
     }

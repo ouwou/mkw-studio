@@ -49,9 +49,9 @@ pub struct TintTrack { pub material: String, pub target: usize, pub mask: u32, p
 pub struct Tint { pub name: String, pub frames: u16, pub repeats: bool, pub tracks: Vec<TintTrack> }
 /// Curves of one bone: scale, turn, place. None keeps what the model has.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MoveTrack { pub bone: String, pub curves: [Option<[Curve; 3]>; 3] }
+pub struct MoveTrack { pub bone: String, pub curves: [Option<[Curve; 3]>; 3], /** How sizes pass on to other bones, as the file says it. */ pub rule: u32 }
 #[derive(Clone, Debug, PartialEq)]
-pub struct Motion { pub name: String, pub frames: u16, pub tracks: Vec<MoveTrack> }
+pub struct Motion { pub name: String, pub frames: u16, pub repeats: bool, pub rule: u32, pub tracks: Vec<MoveTrack> }
 
 /// Where in its loop an animation is. One that runs once is shown again after a short rest.
 pub fn frame(time: f32, frames: u16) -> f32 { (time * 60.) % (frames.max(1) as f32) }
@@ -171,7 +171,7 @@ fn packed(b: B, d: usize, kind: u32, frames: usize) -> Res<Curve> {
         }
     }
 }
-fn motion(b: B, a: usize, name: &str) -> Res<Motion> {
+pub(crate) fn motion(b: B, a: usize, name: &str) -> Res<Motion> {
     let s = if b.u32(a + 8)? >= 5 { 0x20 } else { 0x1C };
     let frames = b.u16(a + s)? as u16;
     let mut tracks = vec![];
@@ -189,14 +189,14 @@ fn motion(b: B, a: usize, name: &str) -> Res<Motion> {
             Ok(Some(l.try_into().unwrap()))
         };
         let curves = [part(22, 4, 13, c >> 25 & 3)?, part(23, 5, 16, c >> 27 & 7)?, part(24, 6, 19, c >> 30 & 3)?];
-        // some parts are there only as "nothing special"
-        let rest = |i: usize, x: &Option<[Curve; 3]>| x.is_none() && match i { 0 => c >> 7 & 1 == 0 && c >> 3 & 1 == 1, 1 => c >> 8 & 1 == 0 && c >> 2 & 1 == 1, _ => c >> 9 & 1 == 0 && c >> 2 & 1 == 1 };
+        // a part that's neither here nor the model's own is there as "nothing special"
+        let rest = |i: usize, x: &Option<[Curve; 3]>| x.is_none() && c >> (7 + i) & 1 == 0;
         let plain = |v: f32| Some([Curve::Fixed(v), Curve::Fixed(v), Curve::Fixed(v)]);
         let [x, y, z] = curves;
         let (rx, ry, rz) = (rest(0, &x), rest(1, &y), rest(2, &z));
-        tracks.push(MoveTrack { bone, curves: [if rx { plain(1.) } else { x }, if ry { plain(0.) } else { y }, if rz { plain(0.) } else { z }] });
+        tracks.push(MoveTrack { bone, curves: [if rx { plain(1.) } else { x }, if ry { plain(0.) } else { y }, if rz { plain(0.) } else { z }], rule: c & 0x1C00 });
     }
-    Ok(Motion { name: name.into(), frames, tracks })
+    Ok(Motion { name: name.into(), frames, repeats: b.u32(a + s + 4)? & 1 == 1, rule: b.u32(a + s + 8)?, tracks })
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Anims { pub slides: Vec<Slide>, pub swaps: Vec<Swap>, pub tints: Vec<Tint>, pub motion: Option<Motion> }
@@ -282,9 +282,10 @@ pub fn tree(names: &[String]) -> Vec<(u16, usize, usize)> {
 pub(crate) fn begin(magic: &[u8; 4], version: usize) -> Out { let mut o = Out { b: magic.to_vec(), names: vec![] }; o.u32(0); o.u32(version); o.u32(0); o }
 /// Data, then where its names go.
 pub struct Made { data: Vec<u8>, names: Vec<(usize, usize, String)> }
+impl Made { pub fn size(&self) -> usize { self.data.len() } }
 pub(crate) fn done(mut o: Out) -> Made { while o.b.len() % 4 != 0 { o.b.push(0); } let n = o.here(); o.put(4, n); Made { data: o.b, names: o.names } }
 fn groups<T>(l: &[T], name: impl Fn(&T) -> &String) -> Vec<String> { let mut v: Vec<String> = vec![]; for x in l { if !v.contains(name(x)) { v.push(name(x).clone()); } } v }
-fn keys(o: &mut Out, k: &[Key]) {
+pub(crate) fn keys(o: &mut Out, k: &[Key]) {
     o.u16(k.len()); o.u16(0);
     let long = k.last().map_or(1., |x| x.at) - k.first().map_or(0., |x| x.at);
     o.f32(1. / long.max(1.));
