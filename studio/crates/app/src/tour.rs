@@ -284,8 +284,8 @@ impl Tour {
             }
             206 => self.snap(ctx, "51-ramp"),
             207 => { let was = a.shape_box().unwrap(); a.shape.by.by.y = 700.; a.shape.by.turn.y = 90.; let t = std::time::Instant::now(); a.shape_commit(ctx); self.log += &format!("moving took {:.2}s\n", t.elapsed().as_secs_f32()); let now = a.shape_box(); self.ok("it moved up", now.is_some_and(|n| ((n.0.y + n.1.y) - (was.0.y + was.1.y) - 1400.).abs() < 5.)); }
-            208 => { let n = a.shape.on.faces.len(); a.shape_copy(ctx); self.ok("copied", a.shape.on.faces.len() == n); a.shape_delete(ctx); self.ok("deleted", a.shape.on.is_empty()); }
-            209 => { for _ in 0..4 { a.step(ctx, true); } let same = a.course.as_ref().unwrap().bytes() == self.was; self.ok("undo brings back the same file", same); self.wait = 8; }
+            208 => { let n = a.shape.on.faces.len(); a.shape_copy(ctx); self.ok("copied", a.shape.on.faces.len() == n); a.shape_lift(ctx); a.shape_delete(ctx); self.ok("deleted", a.shape.on.is_empty()); a.shape_put(ctx); self.ok("put in again from the clipboard", a.shape.on.faces.len() == n && !a.shape.on.ground.is_empty()); }
+            209 => { for _ in 0..5 { a.step(ctx, true); } let same = a.course.as_ref().unwrap().bytes() == self.was; self.ok("undo brings back the same file", same); self.wait = 8; }
             210 => { let f = a.shape.mesh.as_ref().and_then(|m| m.as_ref().ok()).and_then(|m| { let at = a.course.as_ref().unwrap().lap.first().copied().unwrap_or_default() + glam::vec3(0., 0., 0.); (0..m.faces.len() as u32).min_by(|x, y| { let d = |i: u32| m.faces[i as usize].p[0].distance(at); d(*x).total_cmp(&d(*y)) }) }); if let Some(f) = f { a.choose([f].into(), false); a.shape.with.soft = 5000.; a.shape.by.by.y = 2500.; let t = std::time::Instant::now(); a.shape_commit(ctx); self.log += &format!("pulling a hill took {:.2}s\n", t.elapsed().as_secs_f32()); } self.wait = 14; }
             211 => self.snap(ctx, "52-hill"),
             212 => {

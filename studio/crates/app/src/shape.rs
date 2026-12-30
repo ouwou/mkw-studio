@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 use mkw_formats::{archive::Archive, kcl, kmp::*};
-use mkw_models::{art, brres::Brres, mdl::{Corner, Draw, Geo, MODELS, Mdl, Paint}, scene::{Mat, Point, Scene}};
+use mkw_models::{anim::Anims, art, brres::Brres, mdl::{Corner, Draw, Geo, MODELS, Mdl, Paint, bare_shader}, scene::{Mat, Point, Scene}};
 use rayon::prelude::*;
 
 use crate::course::{Course, Pick, load_model};
@@ -293,6 +293,57 @@ pub fn delete(c: &mut Course, m: Mesh, s: &Chosen, w: &With) -> Res<Mesh> {
         mesh(c, &file)
     })
 }
+/// A piece on its way from one track to another: shapes, materials and pictures as they are, and the ground karts drive on. It stands on the zero point.
+#[derive(Clone)]
+pub struct Held { shapes: Vec<(String, Geo, Draw)>, pub mats: Vec<mkw_models::mdl::MatBlock>, shaders: Vec<Vec<u8>>, from: Arc<Brres>, moves: Anims, pub ground: Vec<([[f32; 3]; 3], u16)> }
+impl Held { pub fn faces(&self) -> usize { self.shapes.iter().map(|s| s.1.tris.len()).sum() } }
+pub const PICTURES: &str = "Textures(NW4R)";
+const PALETTES: &str = "Palettes(NW4R)";
+pub fn lift(c: &Course, file: &str, s: &Chosen) -> Res<Held> {
+    let m = mesh(c, file)?; let (lo, hi) = bounds(&m, c, s).ok_or("Nothing is chosen.")?; let to = Mat4::from_translation(-((lo + hi) / 2.).with_y(lo.y)); let (mut shapes, mut worn) = (vec![], vec![]);
+    for (o, on) in with_faces(&m, s) {
+        let old = &m.geos[o as usize]; let mut g = Geo { tris: old.tris.iter().enumerate().filter(|t| on.contains(&(t.0 as u32))).map(|t| *t.1).collect(), node: Some(0), follow: 0, ..old.clone() };
+        for v in g.tris.iter_mut().flatten() { let at = to * m.place.get(v.node as usize).copied().unwrap_or(Mat4::IDENTITY); v.pos = at.transform_point3(v.pos); v.nrm = at.transform_vector3(v.nrm).normalize_or(v.nrm); v.node = 0; }
+        for d in m.mdl.draws.iter().filter(|d| d.obj == o as usize) { let k = worn.iter().position(|w| *w == d.mat).unwrap_or_else(|| { worn.push(d.mat); worn.len() - 1 }); shapes.push((m.mdl.objs[o as usize].name.clone(), g.clone(), Draw { mat: k, bone: 0, ..*d })); }
+    }
+    let mats: Vec<_> = worn.iter().enumerate().map(|(k, i)| { let mut x = m.mdl.mats[*i].clone(); x.shader = k; x }).collect(); let shaders = worn.iter().map(|i| m.mdl.shaders[m.mdl.mats[*i].shader].clone()).collect();
+    let ground = ground_of(c).into_iter().enumerate().filter(|t| s.ground.contains(&(t.0 as u32))).map(|(_, (t, f))| (t.map(|p| to.transform_point3(p.into()).to_array()), f)).collect();
+    Ok(Held { shapes, mats, shaders, moves: Anims::load(&m.bres, &m.mdl.name), from: Arc::new(m.bres), ground })
+}
+/// Puts a piece from another track in.
+pub fn put(c: &mut Course, m: Mesh, h: &Held, at: Mat4) -> Res<(Mesh, Chosen)> {
+    let file = m.file.clone(); let flip = at.determinant() < 0.;
+    step(c, "put in a piece".into(), |c| {
+        let mut m = m; let mut faces = vec![];
+        if !h.shapes.is_empty() {
+            // pictures that are here already are used, others come along, under another name if theirs is taken
+            let mut names: BTreeMap<(&str, String), String> = BTreeMap::new(); let mut bring = |bres: &mut Brres, folder: &'static str, n: &String| -> Res<String> {
+                if n.is_empty() || !h.from.list(folder).any(|f| f.name == *n) { return Ok(n.clone()); } if let Some(x) = names.get(&(folder, n.clone())) { return Ok(x.clone()); }
+                let mut new = n.clone(); let mut k = 2; while bres.list(folder).any(|f| f.name == new) && !bres.same_as(folder, &new, &h.from, n) { new = format!("{n}_{k}"); k += 1; }
+                if !bres.list(folder).any(|f| f.name == new) { let made = h.from.as_it_is(folder, n, &new).ok_or("A picture of the copied piece is damaged.")?; bres.put(folder, &new, Some(&made))?; } names.insert((folder, n.clone()), new.clone()); Ok(new)
+            };
+            let mut to = vec![]; let old = Anims::load(&m.bres, &m.mdl.name); let mut moves = old.clone();
+            for x in &h.mats {
+                let mut x = x.clone(); for l in &mut x.layers { *l = (bring(&mut m.bres, PICTURES, &l.0)?, bring(&mut m.bres, PALETTES, &l.1)?); }
+                let n = x.block.name.clone(); let mut mine = h.moves.of(&n, &n); for s in mine.swaps.iter_mut().flat_map(|s| &mut s.tracks).flat_map(|t| &mut t.steps) { (s.1, s.2) = (bring(&mut m.bres, PICTURES, &s.1)?, bring(&mut m.bres, PALETTES, &s.2)?); }
+                // the very same material may be here already, from an earlier piece
+                if let Some(i) = m.mdl.mats.iter().position(|y| (y.block.name == n || y.block.name.strip_prefix(&format!("{n}_")).is_some_and(|k| k.parse::<u32>().is_ok())) && y.layers == x.layers && y.bare() == x.bare() && bare_shader(&m.mdl.shaders[y.shader]) == bare_shader(&h.shaders[x.shader]) && moves.of(&y.block.name, &n) == mine) { to.push(i); continue; }
+                let mut k = 2; while m.mdl.mats.iter().any(|y| y.block.name == x.block.name) { x.block.name = format!("{n}_{k}"); k += 1; } m.mdl.shaders.push(h.shaders[x.shader].clone()); x.shader = m.mdl.shaders.len() - 1; mine = mine.of(&n, &x.block.name); moves.take(&m.mdl.name, &x.block.name, &mine); to.push(m.mdl.mats.len()); m.mdl.mats.push(x);
+            }
+            // everything hangs on the first bone
+            let root = m.place.first().copied().unwrap_or(Mat4::IDENTITY).inverse(); let go = root * at; let turn = go.inverse().transpose();
+            for (n, g, d) in &h.shapes {
+                let mut g = g.clone(); for t in &mut g.tris { for v in t.iter_mut() { v.pos = go.transform_point3(v.pos); v.nrm = turn.transform_vector3(v.nrm).normalize_or(v.nrm); } if flip { t.swap(1, 2); } }
+                let name = new_name(&m.mdl, n); let id = m.mdl.set_geo(None, &name, &g)?; faces.push(name); m.mdl.draws.push(Draw { mat: to[d.mat], obj: id, ..*d });
+            }
+            moves.save(&old, &mut m.bres)?;
+            m.save(c)?;
+        }
+        let mut ground = BTreeSet::new();
+        if !h.ground.is_empty() { let mut t = ground_of(c); let n = t.len(); t.extend(h.ground.iter().map(|(t, f)| { let mut t = t.map(|p| at.transform_point3(p.into()).to_array()); if flip { t.swap(1, 2); } (t, *f) })); ground = set_ground(c, &t)?[n..].iter().flatten().map(|i| *i as u32).collect(); }
+        let m = mesh(c, &file)?; let faces = (0..m.faces.len() as u32).filter(|i| faces.contains(&m.mdl.objs[m.faces[*i as usize].obj as usize].name)).collect(); Ok((m, Chosen { faces, ground }))
+    })
+}
 /// Makes the chosen faces solid with this surface, or takes their ground away.
 pub fn make_solid(c: &mut Course, m: &Mesh, s: &Chosen, flag: Option<u16>) -> Res<BTreeSet<u32>> {
     if s.is_empty() { return Err("Nothing is chosen.".into()); }
@@ -332,15 +383,16 @@ pub fn dress(c: &mut Course, m: Mesh, s: &Chosen, mat: usize) -> Res<(Mesh, Chos
 }
 /// Puts a 3D scene into the track, standing at `at`. Its solid parts become ground.
 pub fn add(c: &mut Course, m: Mesh, mut s: Scene, at: Mat4, solid: &maker::Order, what: &str) -> Res<(Mesh, Chosen)> {
+    s.transform(at); let new = maker::solid(&s, solid).0; s.parts.retain(|p| !s.mats[p.mat].name.starts_with("collision_"));
+    insert(c, m, s, new, format!("add {what}"))
+}
+fn insert(c: &mut Course, m: Mesh, mut s: Scene, new: Vec<([[f32; 3]; 3], u16)>, step_name: String) -> Res<(Mesh, Chosen)> {
     let file = m.file.clone();
-    s.transform(at);
-    step(c, format!("add {what}"), |c| {
+    step(c, step_name, |c| {
         let mut m = m;
-        let new = maker::solid(&s, solid).0; s.parts.retain(|p| !s.mats[p.mat].name.starts_with("collision_"));
         // everything hangs on the first bone
         if let Some(b) = m.place.first().filter(|b| **b != Mat4::IDENTITY) { s.transform(b.inverse()); }
-        let made = s.fill(&mut m.mdl, &mut m.bres, 256, &|_| None)?;
-        m.save(c)?;
+        let made = if s.parts.is_empty() { Default::default() } else { let made = s.fill(&mut m.mdl, &mut m.bres, 256, &|_| None)?; m.save(c)?; made };
         let mut ground = BTreeSet::new();
         if !new.is_empty() { let mut t = ground_of(c); let n = t.len(); t.extend(new); ground = set_ground(c, &t)?[n..].iter().flatten().map(|i| *i as u32).collect(); }
         let m = mesh(c, &file)?;
@@ -453,6 +505,35 @@ mod tests {
             let m = mesh(&c, "course_model.brres").unwrap(); assert_eq!((m.faces.len(), c.tris.len()), (floor, solid));
         }
         assert_eq!(c.bytes(), first);
+    }
+    #[test]
+    fn a_piece_goes_to_another_track() {
+        let (mut a, mut b) = (track(), track());
+        let (s, o) = block(&Block { kind: "Arch".into(), surface: 3, ..Default::default() }).unwrap(); let m = mesh(&a, "course_model.brres").unwrap(); let (m, on) = add(&mut a, m, s, Mat4::from_translation(vec3(900., 40., -300.)), &o, "arch").unwrap(); let was = bounds(&m, &a, &on).unwrap();
+        let h = lift(&a, "course_model.brres", &on).unwrap(); assert_eq!((h.faces(), h.ground.len()), (on.faces.len(), on.ground.len())); assert!(h.mats.len() < m.mdl.mats.len() || m.mdl.mats.len() == 1);
+        let m = mesh(&b, "course_model.brres").unwrap(); let n = m.faces.len(); let (m, twin) = put(&mut b, m, &h, Mat4::from_translation(vec3(5000., 100., 0.))).unwrap(); let now = bounds(&m, &b, &twin).unwrap();
+        assert_eq!((twin.faces.len(), twin.ground.len(), m.faces.len()), (on.faces.len(), on.ground.len(), n + on.faces.len())); assert!(((now.1 - now.0) - (was.1 - was.0)).length() < 3.); assert!((now.0.y - 100.).abs() < 2.);
+        let kinds = |c: &Course, s: &Chosen| { let mut l: Vec<u16> = s.ground.iter().map(|i| c.flags[*i as usize]).collect(); l.sort(); l }; assert_eq!(kinds(&a, &on), kinds(&b, &twin));
+    }
+    /// Everything of a real course into another one: looks, pictures and movements arrive as they were.
+    #[test]
+    fn pieces_of_real_courses_arrive_as_they_were() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game/files/Race/Course"); if !dir.exists() { return; } let file = "course_model.brres"; let mut moving = 0;
+        for (from, to) in [("water_course", "farm_course"), ("volcano_course", "castle_course"), ("rainbow_course", "boardcross_course")] {
+            let open = |n: &str| Course::open(&dir.join(format!("{n}.szs"))).unwrap(); let (a, mut b) = (open(from), open(to));
+            let m = mesh(&a, file).unwrap(); let theirs = Anims::load(&m.bres, &m.mdl.name); let sheet = |m: &Mesh, i: usize| { let x = m.mdl.matter(i).unwrap(); let t = m.bres.textures(); x.sheets.iter().map(|s| t.iter().find(|t| t.name == s.picture).map(|t| m.bres.image(t, &s.palette).unwrap().rgba)).collect::<Vec<_>>() };
+            let mut l: Vec<usize> = (0..m.mdl.mats.len()).filter(|i| m.of_mat(*i).next().is_some()).collect(); l.sort_by_key(|i| theirs.slide_of(&m.mdl.mats[*i].block.name).is_none() && theirs.swap_of(&m.mdl.mats[*i].block.name).is_none() && theirs.tint_of(&m.mdl.mats[*i].block.name).is_none()); l.truncate(12);
+            let on = Chosen { faces: l.iter().flat_map(|i| m.of_mat(*i)).collect(), ground: Default::default() }; let h = lift(&a, file, &on).unwrap(); let mut size = 0;
+            for turn in 0..2 {
+                let t = mesh(&b, file).unwrap(); let before = t.mdl.mats.len(); let (t, twin) = put(&mut b, t, &h, Mat4::from_translation(vec3(0., 9000., 0.))).unwrap(); assert_eq!(twin.faces.len(), on.faces.len(), "{from}"); let ours = Anims::load(&t.bres, &t.mdl.name);
+                if turn == 1 { assert_eq!(t.mdl.mats.len(), before, "{from}: a second time nothing new is needed"); assert!(b.doc.files.get(file).unwrap().len() < size + size / 2); continue; } size = b.doc.files.get(file).unwrap().len();
+                for (k, x) in h.mats.iter().enumerate() {
+                    let i = m.mdl.mats.iter().position(|y| y.block.name == x.block.name).unwrap(); let j = before + k; assert_eq!(sheet(&m, i), sheet(&t, j), "{from} {}", x.block.name); let (p, mut q) = (&m.mdl.mats[i], t.mdl.mats[j].clone()); assert!(q.layers.iter().zip(&p.layers).all(|(q, p)| q.0.starts_with(&p.0) && q.1.starts_with(&p.1))); q.layers = p.layers.clone(); assert_eq!(p.bare(), q.bare(), "{from} {}", x.block.name); assert_eq!(bare_shader(&m.mdl.shaders[p.shader]), bare_shader(&t.mdl.shaders[q.shader])); let new = &t.mdl.mats[j].block.name;
+                    let (p, mut q) = (theirs.of(&x.block.name, ""), ours.of(new, "")); if !p.slides.is_empty() || !p.swaps.is_empty() || !p.tints.is_empty() { moving += 1; } for (s, r) in q.swaps.iter_mut().zip(&p.swaps) { for (s, r) in s.tracks.iter_mut().flat_map(|t| &mut t.steps).zip(r.tracks.iter().flat_map(|t| &t.steps)) { assert!(s.1.starts_with(&r.1)); (s.1, s.2) = (r.1.clone(), r.2.clone()); } } assert_eq!(p, q, "{from} {}", x.block.name);
+                }
+            }
+        }
+        assert!(moving > 5, "{moving}");
     }
     #[test]
     fn things_standing_on_a_piece_go_along() {

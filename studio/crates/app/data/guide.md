@@ -202,6 +202,9 @@ Open a track and choose **Shape** (key 3). Click a piece to choose it, or drag a
 
 Every step can be undone. When you're done, **Redraw the small map** makes the map in the corner match the road again.
 
+### Taking a piece from another track
+Open the track that has it, go to **Shape**, click the piece and press **Ctrl+C**. Open your own track, look at the place where it should stand, and press **Ctrl+V**. Its pictures, how it shines and moves, and the ground karts drive on come along.
+
 ## Drawing roads and sculpting land | road street draw sculpt hill terrain brush smooth raise lower ground collision primitive
 Under **Shape**, at the top:
 - **Road**: click points on the track in driving order. *Build it* lays a road through them: seen, solid and with kerbs, walls, rails or pillars as you like. Each point has its own width and lean, and a road can end in a jump and go on at the next point.

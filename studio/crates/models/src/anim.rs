@@ -440,6 +440,8 @@ impl Anims {
     pub fn put_slide(&mut self, model: &str, material: &str, mode: u32, mut tracks: Vec<SlideTrack>, flows: &[(usize, [f32; 3])], frames: Option<u16>) -> Result<(), String> {
         let was = self.slide_of(material);
         let (length, mode) = was.map_or((0, mode), |i| (self.slides[i].frames, self.slides[i].mode));
+        // a new one is as long as asked for
+        let length = if length > 0 { length } else { frames.unwrap_or(0) };
         for s in &mut self.slides { s.tracks.retain(|t| t.material != material); }
         let bent = tracks.iter().any(|t| !flows.iter().any(|f| f.0 == t.layer));
         let rates: Vec<f32> = flows.iter().flat_map(|f| f.1).collect();
@@ -491,6 +493,27 @@ impl Anims {
         self.tints.retain(|s| !s.tracks.is_empty());
         Ok(())
     }
+    /// All movements of one material, called `new` there.
+    pub fn of(&self, material: &str, new: &str) -> Self {
+        let name = String::new; let mut o = Self::default();
+        for s in &self.slides { let tracks: Vec<_> = s.tracks.iter().filter(|t| t.material == material).map(|t| SlideTrack { material: new.into(), ..t.clone() }).collect(); if !tracks.is_empty() { o.slides.push(Slide { name: name(), tracks, ..*s }); } }
+        for s in &self.swaps { let tracks: Vec<_> = s.tracks.iter().filter(|t| t.material == material).map(|t| SwapTrack { material: new.into(), ..t.clone() }).collect(); if !tracks.is_empty() { o.swaps.push(Swap { name: name(), tracks, ..*s }); } }
+        for s in &self.tints { let tracks: Vec<_> = s.tracks.iter().filter(|t| t.material == material).map(|t| TintTrack { material: new.into(), ..t.clone() }).collect(); if !tracks.is_empty() { o.tints.push(Tint { name: name(), tracks, ..*s }); } }
+        o
+    }
+    /// Takes in movements of a material from another file. Where the game allows no further length, they are made as long as the nearest one.
+    /// False if something had to stay behind.
+    pub fn take(&mut self, model: &str, material: &str, from: &Anims) -> bool {
+        let near = |l: Vec<u16>, n: u16| l.into_iter().min_by_key(|x| x.abs_diff(n)); let mut all = true;
+        for s in &from.slides { all &= self.put_slide(model, material, s.mode, s.tracks.clone(), &[], Some(s.frames)).is_ok(); }
+        for s in &from.swaps { if self.put_swap(model, material, s.tracks.clone(), s.frames).is_err() {
+            let Some(n) = near(self.swaps.iter().map(|s| s.frames).collect(), s.frames) else { all = false; continue }; let k = n as f32 / s.frames.max(1) as f32; let mut t = s.tracks.clone(); for x in t.iter_mut().flat_map(|t| &mut t.steps) { x.0 = (x.0 * k).round(); } all &= self.put_swap(model, material, t, n).is_ok();
+        } }
+        for s in &from.tints { if self.put_tint(model, material, s.tracks.clone(), s.frames).is_err() {
+            let Some(n) = near(self.tints.iter().map(|s| s.frames).collect(), s.frames) else { all = false; continue }; let mut t = s.tracks.clone(); for t in t.iter_mut().filter(|t| t.colours.len() > 1) { let (old, more) = (t.colours.clone(), t.colours.len().saturating_sub(s.frames as usize)); let len = n as usize + more; t.colours = (0..len).map(|i| old[i * (old.len() - 1) / (len - 1).max(1)]).collect(); } all &= self.put_tint(model, material, t, n).is_ok();
+        } }
+        all
+    }
     /// Writes what differs from `old` into the file.
     pub fn save(&self, old: &Anims, b: &mut Brres) -> Res<()> {
         for s in old.slides.iter().filter(|s| !self.slides.iter().any(|x| x.name == s.name)) { b.put(SLIDES, &s.name, None)?; }
@@ -519,6 +542,14 @@ pub fn new_picture_with(name: &str, i: &crate::tex::Image, format: u32, small: b
 }
 const MARK: &[u8] = b"MKWS";
 impl Brres {
+    /// A picture or palette exactly as it is, to put into another file, there called `new`.
+    pub fn as_it_is(&self, folder: &str, name: &str, new: &str) -> Option<Made> {
+        let f = self.list(folder).find(|f| f.name == name)?; let n = B(&self.bytes).u32(f.at + 4).ok()? as usize; let mut data = self.bytes.get(f.at..f.at + n)?.to_vec(); if data.len() < 0x20 { return None; }
+        // the way back to the file around it, which is a new one now
+        data[12..16].fill(0); while data.len() % 4 != 0 { data.push(0); } Some(Made { data, names: vec![(0x14, 0, new.into())] })
+    }
+    /// Everything of a picture but its name.
+    pub fn same_as(&self, folder: &str, name: &str, o: &Brres, other: &str) -> bool { let g = |b: &Brres, n: &str| Some(b.as_it_is(folder, n, "")?.data).map(|mut d| { d[0x14..0x18].fill(0); d }); let a = g(self, name); a.is_some() && a == g(o, other) }
     /// Adds a file or puts it in place of the one with this name. What's there already stays byte for byte.
     pub fn put(&mut self, folder: &str, name: &str, made: Option<&Made>) -> Res<()> {
         let b = B(&self.bytes);

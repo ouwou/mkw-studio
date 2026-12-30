@@ -21,6 +21,13 @@ impl Block {
 }
 #[derive(Clone, Debug)]
 pub struct MatBlock { pub block: Block, pub shader: usize, /** Picture and palette of every layer. */ pub layers: Vec<(String, String)> }
+/// What a block says, without its size and the distances to other parts of the file.
+fn bare(d: &[u8], places: impl Iterator<Item = usize>) -> Vec<u8> { let mut d = d.to_vec(); for p in places { if let Some(x) = d.get_mut(p..p + 4) { x.fill(0); } } while d.last() == Some(&0) { d.pop(); } d }
+impl MatBlock {
+    pub fn bare(&self) -> Vec<u8> { let l = self.block.u32(0x30) as usize; bare(&self.block.data, [0, 4, 8, 0xC, 0x28, 0x34, 0x38].into_iter().chain((0..self.layers.len()).flat_map(|k| [0, 4, 8, 12].map(|q| l + k * 0x34 + q)))) }
+}
+/// The same for a shader.
+pub fn bare_shader(s: &[u8]) -> Vec<u8> { bare(s, [0, 4, 8].into_iter()) }
 #[derive(Clone, Debug)]
 pub struct BoneBlock { pub block: Block, pub parent: Option<usize> }
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -312,6 +312,7 @@ impl App {
         let hit = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
         if hit(cmd | egui::Modifiers::SHIFT, Key::Z) || hit(cmd, Key::Y) { self.step(ctx, false); }
         if hit(cmd, Key::Z) { self.step(ctx, true); }
+        if self.lens == Lens::Shape { let (copy, put) = ctx.input(|i| (i.events.iter().any(|e| matches!(e, egui::Event::Copy)), i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))))); if copy { self.shape_lift(ctx); } if put { self.shape_put(ctx); } }
         if hit(cmd, Key::D) { if self.lens == Lens::Shape { self.shape_copy(ctx); } else { self.duplicate(); } }
         if self.lens == Lens::Shape { if hit(cmd, Key::A) && let Some(Ok(m)) = &self.shape.mesh { let l = (0..m.faces.len() as u32).collect(); self.choose(l, false); } }
         else if hit(cmd, Key::A) { let c = self.course.as_ref().unwrap(); self.sel = view::tags(self.lens).iter().filter(|t| self.show(t)).flat_map(|t| c.picks(*t)).filter(|p| &p.tag != b"CKPT" || p.pt == 2).collect(); }

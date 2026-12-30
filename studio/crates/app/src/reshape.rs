@@ -13,8 +13,8 @@ use crate::{App, Lens, maker};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum By { #[default] Piece, Material, Face, Ground, Solid }
-pub struct Reshape { pub file: String, pub mesh: Option<Result<Mesh, String>>, pub on: Chosen, pub by: Move, pub with: With, pub pick: By, pub block: Block, pub surface: u16 }
-impl Default for Reshape { fn default() -> Self { Self { file: "course_model.brres".into(), mesh: None, on: Default::default(), by: Default::default(), with: Default::default(), pick: By::Piece, block: Default::default(), surface: 0 } } }
+pub struct Reshape { pub file: String, pub mesh: Option<Result<Mesh, String>>, pub on: Chosen, pub by: Move, pub with: With, pub pick: By, pub block: Block, pub surface: u16, /** Copied, for this track or another. */ pub held: Option<shape::Held> }
+impl Default for Reshape { fn default() -> Self { Self { file: "course_model.brres".into(), mesh: None, on: Default::default(), by: Default::default(), with: Default::default(), pick: By::Piece, block: Default::default(), surface: 0, held: None } } }
 /// A size that suits a scene: game models are in game units already, everything else is taken for metres.
 pub fn suits(s: &Scene) -> f32 { let (a, b) = s.bounds(); if (b - a).max_element() > 3000. { 1. } else { 100. } }
 /// Any game model as a .glb file for Blender and other programs.
@@ -90,6 +90,15 @@ impl App {
         let (on, w) = (self.shape.on.clone(), self.shape.with); let by = Move { by: vec3((b.x - a.x) + 200., 0., 0.), ..Default::default() };
         let r = shape::copy(self.course.as_mut().unwrap(), m, &on, &by, &w); self.shape_done(ctx, r);
     }
+    pub fn shape_lift(&mut self, ctx: &egui::Context) {
+        let Some(c) = &self.course else { return }; if self.shape.on.is_empty() { return; }
+        // the system only tells us about Ctrl+V when there is some text to paste
+        match shape::lift(c, &self.shape.file, &self.shape.on) { Ok(h) => { self.shape.held = Some(h); ctx.copy_text("A piece of a track, copied in Mario Kart Wii Studio".into()); self.say(ctx, "Copied. Ctrl+V puts it into this track or any other you open"); } Err(e) => self.say(ctx, e) }
+    }
+    pub fn shape_put(&mut self, ctx: &egui::Context) {
+        let Some(h) = self.shape.held.clone() else { return self.say(ctx, "Choose a piece and press Ctrl+C first") }; let at = self.shape_spot(); let Some(m) = self.take_mesh() else { return self.say(ctx, "This track's model can't be changed") };
+        let r = shape::put(self.course.as_mut().unwrap(), m, &h, Mat4::from_translation(at)); self.shape_done(ctx, r);
+    }
     /// Where new things go: the ground in the middle of the 3D view.
     fn shape_spot(&mut self) -> Vec3 {
         let k = self.eye_pane(); let v = &self.panes[k]; let (o, d) = (v.pos, v.forward());
@@ -130,6 +139,7 @@ impl App {
             if wide(ui, &format!("{}  Put a 3D model in", ic::CUBE)).on_hover_text(".glb, .gltf, .obj or a game model").clicked() && let Some(f) = rfd::FileDialog::new().add_filter("3D models", &["glb", "gltf", "obj", "brres", "szs"]).pick_file() {
                 match maker::open_model(&f) { Ok(mut s) => { let k = suits(&s); let (lo, hi) = s.bounds(); s.transform(Mat4::from_scale(Vec3::splat(k)) * Mat4::from_translation(-((lo + hi) / 2.).with_y(lo.y))); self.shape_add(&ctx, s, &Default::default(), "a 3D model"); } Err(e) => self.say(&ctx, e) }
             }
+            if self.shape.held.is_some() && wide(ui, &format!("{}  Put in the copied piece", ic::CLIPBOARD)).on_hover_text("Ctrl+V. It keeps its pictures and the ground karts drive on").clicked() { self.shape_put(&ctx); }
             if names.len() > 1 { head(ui, "Model"); for n in &names { if ui.selectable_label(self.shape.file == *n, match n.as_str() { "vrcorn_model.brres" => "Sky", "course_model.brres" => "Track", _ => "Shadows" }).clicked() && self.shape.file != *n { self.shape.file = n.clone(); self.forget_shape(); } } }
             head(ui, "By material");
             let Some(Ok(m)) = &self.shape.mesh else { return };
@@ -160,6 +170,7 @@ impl App {
         ui.horizontal(|ui| {
             if ui.button(format!("{}  Go to", ic::CROSSHAIR)).clicked() { let d = (b - a).length().max(2000.) * 1.2; self.focus((a + b) / 2., d); }
             if ui.button(ic::COPY).on_hover_text("Duplicate (Ctrl+D)").clicked() { self.shape_copy(&ctx); }
+            if ui.button(ic::CLIPBOARD).on_hover_text("Copy, to put it into another track (Ctrl+C, then Ctrl+V there)").clicked() { self.shape_lift(&ctx); }
             if ui.button(ic::TRASH).on_hover_text("Delete (Del)").clicked() { self.shape_delete(&ctx); }
         });
         if self.shape.on.is_empty() { return; }
