@@ -5,7 +5,7 @@ All-in-one Mario Kart Wii modding for Windows, in Rust.
 ![Editor](docs/editor.jpg)
 
 - **Tracks:** draw one or bring a 3D model, then edit its shape, surfaces, objects, paths, textures, fog and particles
-- **Distributions:** your own cups with an in-game track browser
+- **Distributions:** your own cups with an in-game track browser, or the cups of a Pulsar or LE-CODE mod
 - **The game itself:** menus, characters, karts, sounds, music, text, item odds and vehicle stats
 - **Live:** the real game runs inside the window: pick a driver, race on your track with an Xbox controller, jump to any menu and click a part to change it
 - **Changes:** open anybody's finished mod, see everything before and after, change or undo single things, pack it for a friend
@@ -23,7 +23,7 @@ All-in-one Mario Kart Wii modding for Windows, in Rust.
 Get `mkw-studio.exe` from [Releases](../../releases) and run it. The first page sets up the rest. You need:
 
 - [Dolphin](https://dolphin-emu.org/download/), a current version
-- your own American copy of the game (RMCE01), as a disc image or unpacked
+- your own copy of the game, American, European or Japanese, as a disc image or unpacked
 - Windows 10 or 11, and about 3 GB of room
 
 No game files are included.

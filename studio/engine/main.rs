@@ -1,11 +1,15 @@
 //! The studio's code inside the game: a track browser for any number of tracks, and the hooks that load them.
-//! Made for the American disc (RMCE01).
+//! Built once for every region: addresses are written as on the American disc, and `at!` turns them into this region's.
 #![no_std]
 #![no_main]
 #![allow(static_mut_refs)]
 mod gfx;
 mod pack;
+mod regions;
 mod words;
+/// 0 American, 1 European, 2 Japanese.
+const REGION: usize = if cfg!(region = "P") { 1 } else if cfg!(region = "J") { 2 } else { 0 };
+macro_rules! at { ($a:expr) => { const { regions::place($a, REGION) } } }
 use core::mem::transmute;
 use gfx::*;
 use pack::*;
@@ -16,13 +20,14 @@ use words::*;
 #[unsafe(no_mangle)] #[unsafe(link_section = ".head")]
 pub static HEAD: [u32; 4] = [0x4D4B_5745, 0, 0, 0];
 
-const SECTION_MGR: u32 = 0x809B_D508;
-const RACE: u32 = 0x809B_8F68;
-const INPUT: u32 = 0x809B_8F4C;
-const SYSTEM: u32 = 0x8038_1C80;
+const SECTION_MGR: u32 = at!(0x809B_D508);
+const RACE: u32 = at!(0x809B_8F68);
+const INPUT: u32 = at!(0x809B_8F4C);
+const SYSTEM: u32 = at!(0x8038_1C80);
 const TITLE: u32 = 0x3F;
 const VS: u32 = 0x20;
 const TRIAL: u32 = 0x1F;
+const BATTLE: u32 = 0x28;
 /// Looking at a ghost, as the game does it from its own menu.
 const WATCH: u32 = 0x33;
 const PIC: (u32, u32) = (320, 176);
@@ -30,13 +35,13 @@ const PIC_SIZE: u32 = PIC.0 * PIC.1 / 2;
 const SLOTS: usize = 8;
 
 unsafe extern "C" fn nothing(_: i32, _: u32) {}
-fn dvd_open(path: *const u8, info: *mut u32) -> bool { let f: extern "C" fn(*const u8, *mut u32) -> i32 = unsafe { transmute(0x8015_E21Cusize) }; f(path, info) != 0 }
-fn dvd_read(info: *mut u32, to: u32, n: u32) -> i32 { let f: extern "C" fn(*mut u32, u32, u32, u32, u32) -> i32 = unsafe { transmute(0x8015_E794usize) }; f(info, to, n, 0, 2) }
-fn dvd_read_later(info: *mut u32, to: u32, n: u32) { let f: extern "C" fn(*mut u32, u32, u32, u32, unsafe extern "C" fn(i32, u32), u32) -> i32 = unsafe { transmute(0x8015_E6ACusize) }; f(info, to, n, 0, nothing, 2); }
-fn dvd_entry(path: *const u8) -> i32 { let f: extern "C" fn(*const u8) -> i32 = unsafe { transmute(0x8015_DEACusize) }; f(path) }
-fn flush(a: u32, n: u32) { let f: extern "C" fn(u32, u32) = unsafe { transmute(0x801A_158Cusize) }; f(a, n) }
-fn forget(a: u32, n: u32) { let f: extern "C" fn(u32, u32) = unsafe { transmute(0x801A_1560usize) }; f(a, n) }
-fn code_changed(a: u32, n: u32) { flush(a, n); let f: extern "C" fn(u32, u32) = unsafe { transmute(0x801A_1670usize) }; f(a, n) }
+fn dvd_open(path: *const u8, info: *mut u32) -> bool { let f: extern "C" fn(*const u8, *mut u32) -> i32 = unsafe { transmute(at!(0x8015_E21C) as usize) }; f(path, info) != 0 }
+fn dvd_read(info: *mut u32, to: u32, n: u32) -> i32 { let f: extern "C" fn(*mut u32, u32, u32, u32, u32) -> i32 = unsafe { transmute(at!(0x8015_E794) as usize) }; f(info, to, n, 0, 2) }
+fn dvd_read_later(info: *mut u32, to: u32, n: u32) { let f: extern "C" fn(*mut u32, u32, u32, u32, unsafe extern "C" fn(i32, u32), u32) -> i32 = unsafe { transmute(at!(0x8015_E6AC) as usize) }; f(info, to, n, 0, nothing, 2); }
+fn dvd_entry(path: *const u8) -> i32 { let f: extern "C" fn(*const u8) -> i32 = unsafe { transmute(at!(0x8015_DEAC) as usize) }; f(path) }
+fn flush(a: u32, n: u32) { let f: extern "C" fn(u32, u32) = unsafe { transmute(at!(0x801A_158C) as usize) }; f(a, n) }
+fn forget(a: u32, n: u32) { let f: extern "C" fn(u32, u32) = unsafe { transmute(at!(0x801A_1560) as usize) }; f(a, n) }
+fn code_changed(a: u32, n: u32) { flush(a, n); let f: extern "C" fn(u32, u32) = unsafe { transmute(at!(0x801A_1670) as usize) }; f(a, n) }
 fn poke(a: u32, v: u32) { unsafe { (a as *mut u32).write_volatile(v) } }
 fn branch(from: u32, to: u32, link: u32) { poke(from, 0x4800_0000 | to.wrapping_sub(from) & 0x3FF_FFFC | link); code_changed(from, 4); }
 
@@ -92,12 +97,12 @@ pub extern "C" fn start() -> u32 {
     s.pics_at = at + size;
     for i in 0..6 { s.set[i as usize] = s.pack.option(i); }
     s.drift = s.pack.option(6);
-    hook(0, &[0x8024_33FC], frame as *const () as u32, 1);
-    hook(1, &[0x8009_1014, 0x8009_126C, 0x8015_E238, 0x8022_2460, 0x8052_64A0], find_file as *const () as u32, 1);
-    hook(2, &[0x8060_49D0], input as *const () as u32, 1);
-    hook(5, &[0x8060_4654, 0x8060_4A14], pads as *const () as u32, 1);
+    hook(0, &[at!(0x8024_33FC)], frame as *const () as u32, 1);
+    hook(1, &[at!(0x8009_1014), at!(0x8009_126C), at!(0x8015_E238), at!(0x8022_2460), at!(0x8052_64A0)], find_file as *const () as u32, 1);
+    hook(2, &[at!(0x8060_49D0)], input as *const () as u32, 1);
+    hook(5, &[at!(0x8060_4654), at!(0x8060_4A14)], pads as *const () as u32, 1);
     // the first instruction moves into a small bridge, so the original can still be called
-    for (i, (a, f)) in [(0x8060_4BA4u32, change as *const () as u32), (0x8060_4C30, go as *const () as u32)].into_iter().enumerate() {
+    for (i, (a, f)) in [(at!(0x8060_4BA4), change as *const () as u32), (at!(0x8060_4C30), go as *const () as u32)].into_iter().enumerate() {
         let b = BRIDGES + i as u32 * 8;
         poke(b, r32(a));
         branch(b + 4, a + 4, 0);
@@ -112,7 +117,9 @@ pub extern "C" fn start() -> u32 {
     }
 }
 /// The screen a race of the wanted kind belongs to.
-fn way() -> u32 { match s().pack.mode() { 0 => VS, 3 => WATCH, _ => TRIAL } }
+/// The track is an arena.
+fn arena() -> bool { s().pack.slot(s().track) > 31 }
+fn way() -> u32 { if arena() { return BATTLE; } match s().pack.mode() { 0 => VS, 3 => WATCH, _ => TRIAL } }
 /// Writes who races, and where, into the game's race settings (the menu's copy and the live one).
 fn race() {
     let s = s();
@@ -121,8 +128,9 @@ fn race() {
     let c = s.set[0];
     for base in [at + 0xC10, at + 0x20] {
         let laps = s.pack.laps(s.track).clamp(1, 9);
-        let mode = s.pack.mode();
-        for (o, v) in [(0xB48, s.pack.slot(s.track)), (0xB4C, if mode > 0 { 2 } else { s.set[2].min(2) }), (0xB50, if mode == 0 { 1 } else { 2 }), (0xB54, 0), (0xB58, 0), (0xB5C, s.set[4]), (0xB60, s.set[5]), (0xB64, 0x00FF_FFFF), (0xB6C, laps << 16), (0xB70, (s.set[2] == 3) as u32)] { poke(base + o, v); }
+        let battle = arena();
+        let mode = if battle { 0 } else { s.pack.mode() };
+        for (o, v) in [(0xB48, s.pack.slot(s.track)), (0xB4C, if mode > 0 { 2 } else { s.set[2].min(2) }), (0xB50, if battle { 3 } else if mode == 0 { 1 } else { 2 }), (0xB54, 0), (0xB58, (battle && s.pack.flags(s.track) & 8 != 0) as u32), (0xB5C, s.set[4]), (0xB60, s.set[5]), (0xB64, 0x00FF_FFFF), (0xB6C, laps << 16), (0xB70, (s.set[2] == 3) as u32)] { poke(base + o, v); }
         let mut next = 0;
         for i in 0..12 {
             let who = if i == 0 { c } else { if next == c { next += 1; } next += 1; next - 1 };
@@ -131,6 +139,8 @@ fn race() {
             poke(p + 8, ride);
             poke(p + 12, who);
             poke(p + 16, if i == 0 { 0 } else if mode == 0 && i <= s.set[3] { 1 } else { 5 });
+            // two teams in battles, none in races
+            poke(p + 0xCC, if battle { i & 1 } else { 2 });
         }
         if mode > 1 {
             // the ghost is the first racer if it's only watched, else the second; its driver and vehicle come from its file
@@ -140,11 +150,11 @@ fn race() {
             poke(p + 16, 3);
         }
     }
-    if s.pack.mode() > 1 {
+    if s.pack.mode() > 1 && !arena() {
         // the race's ghost is in one of two places; the player's own goes to the other one
         let (from, size) = s.pack.ghost();
         // it must fill its place and end with a checksum, or the game sends the ghost away
-        let seal: extern "C" fn(u32) = unsafe { transmute(0x8051_7DC8usize) };
+        let seal: extern "C" fn(u32) = unsafe { transmute(at!(0x8051_7DC8) as usize) };
         for to in [at + 0x23F0, at + 0x4BF0] {
             for i in 0..0x2800 / 4 { poke(to + 4 * i, if i < size / 4 { r32(from + 4 * i) } else { 0 }); }
             poke(to + 4, r32(to + 4) & !0xFC | s.pack.slot(s.track) << 2);
@@ -202,7 +212,7 @@ extern "C" fn go(m: u32, wait: u32, colour: u32) {
 }
 /// The game's own look at the controllers.
 extern "C" fn pads(at: u32) {
-    let f: extern "C" fn(u32) = unsafe { transmute(0x805E_AEE4usize) };
+    let f: extern "C" fn(u32) = unsafe { transmute(at!(0x805E_AEE4) as usize) };
     f(at);
     if screen() != WATCH { return; }
     // whoever only watches never picked up a controller, and the game would ask for it
@@ -476,7 +486,7 @@ extern "C" fn frame(to: u32, clear: u32) {
         think();
         if s.open { let sys = r32(SYSTEM); draw(if sys != 0 && r32(sys + 0x58) == 0 { 640. } else { 854. }); }
     } else { s.held = s.keys; }
-    let f: extern "C" fn(u32, u32) = unsafe { transmute(0x8016_FB98usize) };
+    let f: extern "C" fn(u32, u32) = unsafe { transmute(at!(0x8016_FB98) as usize) };
     f(to, clear);
 }
 #[unsafe(no_mangle)]

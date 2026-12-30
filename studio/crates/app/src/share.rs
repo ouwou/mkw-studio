@@ -38,7 +38,7 @@ fn unpack(zip: &Path, to: &Path, p: &Progress) -> Res<()> {
     } Ok(())
 }
 /// What stands between quotes after a name, in one tag.
-fn value(tag: &str, name: &str) -> Option<String> { let k = tag.find(&format!(" {name}="))? + name.len() + 2; let q = tag[k..].chars().next().filter(|c| "\"'".contains(*c))?; let r = &tag[k + 1..]; Some(r[..r.find(q)?].replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")) }
+pub fn value(tag: &str, name: &str) -> Option<String> { let k = tag.find(&format!(" {name}="))? + name.len() + 2; let q = tag[k..].chars().next().filter(|c| "\"'".contains(*c))?; let r = &tag[k + 1..]; Some(r[..r.find(q)?].replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")) }
 /// The files a Riivolution list puts on the disc: place on the disc and where it comes from.
 fn listed(xml: &Path, disc: &BTreeMap<String, String>) -> Vec<(String, PathBuf)> {
     let Ok(s) = std::fs::read_to_string(xml) else { return vec![] }; let mut out = vec![]; let mut root = String::new();
@@ -94,7 +94,7 @@ pub fn open(from: &Path, library: &Path, game: &Path, p: &Progress) -> Res<Opene
             let to = match copy(&f, "tracks", "szs", &mut used) { Ok(t) => t, Err(e) => { notes.push(format!("{} is missing: {e}", r.name)); return None; } }; let k = std::fs::read(&to).ok().and_then(|b| Archive::parse(&b).ok()).and_then(|a| Kmp::parse(a.get("course.kmp")?).ok());
             let (slot, laps) = k.map_or((r.slot, r.laps), |k| (if dist::slot_for(&k) == r.slot { AUTO } else { r.slot }, if k.rows(b"STGI").first().map_or(3, |x| x[0]).clamp(1, 9) == r.laps { 0 } else { r.laps }));
             let music = if r.flags & 1 > 0 { copy(&base.join(format!("m/{:04}.brstm", r.song)), "songs", "brstm", &mut used).ok() } else { None }; if r.flags & 3 == 1 { d.steady = true; }
-            Some(Entry { file: to, name: r.name.clone(), by: r.by.clone(), tags: r.tags.split(", ").filter(|t| !t.is_empty()).map(str::to_owned).collect(), slot, laps, music }) }).collect();
+            Some(Entry { file: to, name: r.name.clone(), by: r.by.clone(), tags: r.tags.split(", ").filter(|t| !t.is_empty()).map(str::to_owned).collect(), slot, laps, music, coins: r.flags & 8 > 0 }) }).collect();
         d.cups = rows.1.iter().map(|(n, l)| Cup { name: n.clone(), tracks: l.iter().filter_map(|i| made.get(*i as usize)?.clone()).collect() }).collect(); d.start = rows.2.clone();
         say("Finding out what was changed"); recover(&mut d, game)?;
         if let Some(c) = code.filter(|c| c.is_file()) { let large = files.keys().filter(|a| a.to_lowercase().starts_with("race/kart/")).map(|a| dist::unpacked(&own.join(a))).max().unwrap_or(0); match dist::code_back(game, &std::fs::read(&c).map_err(why(&c))?, large) { Ok(l) => d.code = l, Err(e) => notes.push(e) } }
@@ -105,7 +105,7 @@ fn count(d: &Path) -> usize { std::fs::read_dir(d).into_iter().flatten().flatten
 /// Changed texts and numbers out of the copied files, so they show up in the editors for them.
 fn recover(d: &mut Dist, game: &Path) -> Res<()> {
     for c in dist::tongues(&game.join("files")) { recover_words(d, game, c)?; } let read = |p: PathBuf| -> Res<Archive> { Archive::parse(&std::fs::read(&p).map_err(why(&p))?) };
-    let at = "Race/Common.szs"; if d.own.join(at).is_file() && let (Ok(o), Ok(mut n)) = (read(game.join("files").join(at)), read(d.own.join(at))) && let Some(r) = rules_back(&o, &n) && !r.is_empty() { for f in ["kartParam.bin", "driverParam.bin", "ItemSlot.bin"] { if let Some(b) = o.get(f) { n.set(f, b.to_vec()); } } settle(&d.own, at, &o, &n)?; d.rules = r; } Ok(())
+    let at = "Race/Common.szs"; if d.own.join(at).is_file() && let (Ok(o), Ok(mut n)) = (read(game.join("files").join(at)), read(d.own.join(at))) && let Some(r) = rules_back(&o, &n) && !r.is_empty() { for f in ["kartParam.bin", "driverParam.bin", "ItemSlot.bin", "minigame.kmg"] { if let Some(b) = o.get(f) { n.set(f, b.to_vec()); } } settle(&d.own, at, &o, &n)?; d.rules = r; } Ok(())
 }
 /// The changed texts of one language.
 fn recover_words(d: &mut Dist, game: &Path, c: char) -> Res<()> {
@@ -144,7 +144,7 @@ fn sign(l: &[(String, PathBuf)]) -> Res<String> {
 pub fn pack(d: &Dist, built: &Path, to: &Path, p: &Progress) -> Res<String> {
     let l = parts(built); if !l.iter().any(|x| x.0 == "mod.xml") { return Err("Build it first.".into()); } *p.what.lock().unwrap() = "Checking".into(); let sign = sign(&l)?; *p.what.lock().unwrap() = "Packing".into(); p.all.store(l.len(), Relaxed); p.done.store(0, Relaxed);
     let name = dist::folder(&d.name); let option = d.name.replace(['&', '<', '>', '"'], " "); let quote = |s: &str| s.replace('\'', "''");
-    let read_me = format!("{}\r\n{}\r\nVersion {sign}\r\n\r\nWhat you need\r\n- Windows, and Dolphin (dolphin-emu.org)\r\n- your own copy of Mario Kart Wii, the American one (RMCE01), as a file\r\n\r\nHow to play\r\n1. Unpack the whole folder.\r\n2. Open START.bat. The first time it asks where your game and Dolphin are.\r\n\r\nPlaying together online\r\nEverybody needs the same version of this folder ({sign}), the same game file and the same version of Dolphin. Open START.bat once, close the game, then add this folder in Dolphin (Config, Paths): the mod shows up in its list of games, and can be picked when hosting with Tools, Start NetPlay.\r\n\r\nChanging it\r\nMario Kart Wii Studio opens this folder or its .zip: drop it on the window.\r\n", d.name, if d.about.is_empty() { "A mod for Mario Kart Wii.".to_owned() } else { d.about.clone() });
+    let read_me = format!("{}\r\n{}\r\nVersion {sign}\r\n\r\nWhat you need\r\n- Windows, and Dolphin (dolphin-emu.org)\r\n- your own copy of Mario Kart Wii, the {} one ({}), as a file\r\n\r\nHow to play\r\n1. Unpack the whole folder.\r\n2. Open START.bat. The first time it asks where your game and Dolphin are.\r\n\r\nPlaying together online\r\nEverybody needs the same version of this folder ({sign}), the same game file and the same version of Dolphin. Open START.bat once, close the game, then add this folder in Dolphin (Config, Paths): the mod shows up in its list of games, and can be picked when hosting with Tools, Start NetPlay.\r\n\r\nChanging it\r\nMario Kart Wii Studio opens this folder or its .zip: drop it on the window.\r\n", d.name, if d.about.is_empty() { "A mod for Mario Kart Wii.".to_owned() } else { d.about.clone() }, crate::play::REGIONS[crate::play::region()].1, crate::play::disc());
     let extra = [("START.bat", "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0mod\\start.ps1\"\r\nif errorlevel 1 pause\r\n".as_bytes().to_vec()), ("READ ME.txt", [b"\xEF\xBB\xBF", read_me.as_bytes()].concat()), ("mod/start.ps1", [b"\xEF\xBB\xBF", START.replace("%NAME%", &quote(&d.name)).replace("%OPTION%", &quote(&option)).replace('\n', "\r\n").as_bytes()].concat())];
     let half = to.with_extension("zip.part"); let r = (|| -> Res<()> {
         let mut z = zip::ZipWriter::new(std::io::BufWriter::new(std::fs::File::create(&half).map_err(why(&half))?)); let o = |packed: bool| zip::write::SimpleFileOptions::default().large_file(false).compression_method(if packed { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated }); let bad = |e: zip::result::ZipError| format!("Couldn't write the package: {e}");
@@ -153,10 +153,50 @@ pub fn pack(d: &Dist, built: &Path, to: &Path, p: &Progress) -> Res<String> {
         z.finish().map_err(bad)?.flush().map_err(why(&half))?; std::fs::rename(&half, to).map_err(why(to))
     })(); if r.is_err() { _ = std::fs::remove_file(&half); } r.map(|()| sign)
 }
+// ---- the memory card of a real Wii
+/// A drive that can be taken out: its letter, its name, whether a Wii can read it, and the free room in bytes.
+#[derive(Clone, Debug)]
+pub struct Card { pub at: PathBuf, pub name: String, pub fits: bool, pub free: u64 }
+pub fn cards() -> Vec<Card> {
+    use windows::{Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW}, core::HSTRING}; let on = unsafe { GetLogicalDrives() };
+    (0..26u8).filter(|i| on >> i & 1 > 0).filter_map(|i| { let at = format!("{}:\\", (b'A' + i) as char); let h = HSTRING::from(at.as_str()); if unsafe { GetDriveTypeW(&h) } != 2 { return None; } let (mut n, mut f, mut free) = ([0u16; 64], [0u16; 32], 0u64); unsafe { GetVolumeInformationW(&h, Some(&mut n), None, None, None, Some(&mut f)) }.ok()?; _ = unsafe { GetDiskFreeSpaceExW(&h, Some(&mut free), None, None) }; let text = |b: &[u16]| String::from_utf16_lossy(b).trim_end_matches('\0').to_owned(); Some(Card { at: at.into(), name: text(&n), fits: text(&f).starts_with("FAT"), free }) }).collect()
+}
+/// What the studio put on a card: every file with its size and the time of the one it was copied from.
+type Stamps = BTreeMap<String, (u64, u64)>;
+pub struct OnCard { pub copied: usize, pub same: usize, pub gone: usize, pub bytes: u64, pub riivolution: bool }
+/// Puts a finished build on a memory card, for Riivolution on a Wii. A second time only what changed is copied.
+pub fn to_card(d: &Dist, built: &Path, card: &Path, p: &Progress) -> Res<OnCard> {
+    if !card.is_dir() { return Err(format!("{} isn't there.", card.display())); } let name = dist::folder(&d.name); let (home, list) = (card.join(&name), "made by the studio.json"); let was: Stamps = std::fs::read(home.join(list)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if home.is_dir() && was.is_empty() && std::fs::read_dir(&home).is_ok_and(|mut l| l.next().is_some()) { return Err(format!("There's already a folder {name} on the card that the studio didn't make. Move it away, or give the distribution another name.")); }
+    *p.what.lock().unwrap() = "Copying to the card".into(); let xml = std::fs::read_to_string(built.join("mod.xml")).map_err(|_| "Build it first.")?; let (mut xml, code) = card_list(&xml, &name)?;
+    // Riivolution may stumble over folders that aren't there
+    for d in ["t", "p", "m"] { if !built.join(d).is_dir() { xml = xml.replace(&format!("<folder disc=\"/studio/{d}\" external=\"{d}\" create=\"true\"/>"), ""); } }
+    let stamp = |f: &Path| f.metadata().map(|m| (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs()))).map_err(why(f)); let l: Vec<_> = parts(built).into_iter().filter(|x| x.0 != "mod.xml").map(|(n, f)| Ok((stamp(&f)?, n, f))).collect::<Res<_>>()?;
+    let new: Vec<_> = l.iter().filter(|(s, n, _)| was.get(n) != Some(s) || home.join(n).metadata().map_or(0, |m| m.len()) != s.0).collect(); let bytes: u64 = new.iter().map(|x| x.0.0).sum(); if let Some(c) = cards().iter().find(|c| card.starts_with(&c.at)) { if c.free < bytes + (8 << 20) { return Err(format!("The card has {} MB left; {} MB are needed.", c.free >> 20, (bytes >> 20) + 8)); } }
+    p.all.store(new.len(), Relaxed); p.done.store(0, Relaxed); std::fs::create_dir_all(card.join("riivolution")).map_err(why(card))?; std::fs::create_dir_all(&home).map_err(why(&home))?; let note = |s: &Stamps| crate::vfs::write_safely(&home.join(list), &serde_json::to_vec(s).unwrap_or_default());
+    // the list is written before anything else, so a card pulled out halfway is still known as the studio's
+    let mut now: Stamps = was.iter().filter(|(n, s)| l.iter().any(|x| x.1 == **n && x.0 == **s)).map(|(n, s)| (n.clone(), *s)).collect(); now.insert("loader.bin".into(), (0, 0)); note(&now)?;
+    for (s, n, f) in &new { let to = home.join(n); std::fs::create_dir_all(to.parent().unwrap()).map_err(why(&to))?; std::fs::copy(f, &to).map_err(why(&to))?; now.insert(n.clone(), *s); if p.done.fetch_add(1, Relaxed) % 50 == 49 { note(&now)?; } }
+    let old: Vec<&String> = was.keys().filter(|n| *n != "loader.bin" && !n.contains("..") && !l.iter().any(|x| x.1 == **n)).collect(); for n in &old { _ = std::fs::remove_file(home.join(n)); }
+    crate::vfs::write_safely(&home.join("loader.bin"), &code)?; crate::vfs::write_safely(&card.join("riivolution").join(format!("{name}.xml")), xml.as_bytes())?; note(&now)?;
+    Ok(OnCard { copied: new.len(), same: l.len() - new.len(), gone: old.len(), bytes, riivolution: ["apps/riivolution/boot.dol", "apps/riivolution/boot.elf"].iter().any(|f| card.join(f).is_file()) })
+}
+/// The list for Riivolution on a Wii: files come from a folder of the mod's own, and the long code from a file.
+fn card_list(xml: &str, name: &str) -> Res<(String, Vec<u8>)> {
+    let bad = || "The build's list is damaged. Build it again.".to_owned(); let (a, b) = xml.split_once("value=\"").ok_or_else(bad)?; let (hex, b) = b.split_once('"').ok_or_else(bad)?; let code = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).map_err(|_| bad())).collect::<Res<Vec<u8>>>()?; if code.len() < 64 { return Err(bad()); }
+    let c = crate::play::REGIONS[crate::play::region()].0; Ok((format!("{a}valuefile=\"loader.bin\"{b}").replacen("<wiidisc version=\"1\">", &format!("<wiidisc version=\"1\" root=\"/{}\">", name.replace('&', "&amp;")), 1).replacen("<id game=\"RMC\"/>", &format!("<id game=\"RMC\"><region type=\"{c}\"/></id>"), 1), code))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test] fn tags_of_lists_are_read() { assert_eq!(value("file disc=\"/a&amp;b.szs\" external='x/y'", "disc").as_deref(), Some("/a&b.szs")); assert_eq!(value("file disc=\"/a\" external='x/y'", "external").as_deref(), Some("x/y")); assert_eq!(value("file", "disc"), None); }
+    #[test] fn a_card_gets_only_what_changed() {
+        let d = std::env::temp_dir().join(format!("mkw-card-{}", std::process::id())); let (b, c) = (d.join("built"), d.join("card")); std::fs::create_dir_all(b.join("t")).unwrap(); std::fs::create_dir_all(&c).unwrap(); let put = |n: &str, x: &[u8]| std::fs::write(b.join(n), x).unwrap();
+        put("mod.xml", format!("<wiidisc version=\"1\"><id game=\"RMC\"/><patch id=\"studio\"><folder disc=\"/studio/t\" external=\"t\" create=\"true\"/><memory offset=\"0x80002A00\" value=\"{}\"/><memory offset=\"0x80007B20\" value=\"4800001C\" original=\"4181001C\"/></patch></wiidisc>", "0A".repeat(80)).as_bytes()); put("t/0001.szs", b"one"); put("t/0002.szs", b"two"); put("StaticR.rel", b"rel"); put("engine.bin", b"e"); put("pack.bin", b"p");
+        let x = Dist { name: "My Cups".into(), ..Default::default() }; let r = to_card(&x, &b, &c, &Default::default()).unwrap(); assert_eq!((r.same, r.gone, r.riivolution), (0, 0, false)); assert!(r.copied >= 2); let l = std::fs::read_to_string(c.join("riivolution/My Cups.xml")).unwrap(); assert!(l.contains("root=\"/My Cups\"") && l.contains("valuefile=\"loader.bin\"") && l.contains("value=\"4800001C\"") && l.contains("<region type=")); assert_eq!(std::fs::read(c.join("My Cups/loader.bin")).unwrap(), [10; 80]); assert_eq!(std::fs::read(c.join("My Cups/t/0001.szs")).unwrap(), b"one");
+        put("t/0001.szs", b"other"); std::fs::remove_file(b.join("t/0002.szs")).unwrap(); let r = to_card(&x, &b, &c, &Default::default()).unwrap(); assert_eq!((r.copied, r.gone), (1, 1)); assert!(!c.join("My Cups/t/0002.szs").exists()); assert_eq!(std::fs::read(c.join("My Cups/t/0001.szs")).unwrap(), b"other"); assert_eq!(to_card(&x, &b, &c, &Default::default()).unwrap().copied, 0);
+        std::fs::create_dir_all(c.join("Other")).unwrap(); std::fs::write(c.join("Other/a"), b"").unwrap(); assert!(to_card(&Dist { name: "Other".into(), ..Default::default() }, &b, &c, &Default::default()).is_err()); std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test] fn names_survive_the_list_of_tracks() { let d = Dist { name: "T".into(), cups: vec![Cup { name: "Кубок One".into(), tracks: vec![Entry { name: "Midnight Zoo & Möwe".into(), by: "Someone, Ünal".into(), tags: vec!["Fun".into(), "New".into()], slot: 3, laps: 5, ..Default::default() }] }], ..Default::default() };
         let b = dist::pack_for_test(&d); let (l, c, _) = table(&b, None).unwrap(); assert_eq!((l[0].name.as_str(), l[0].by.as_str(), l[0].tags.as_str(), l[0].slot, l[0].laps), ("Midnight Zoo & Möwe", "Someone, Ünal", "Fun, New", 3, 5)); assert_eq!(c, vec![("Кубок One".to_owned(), vec![0u16])]); }
 }

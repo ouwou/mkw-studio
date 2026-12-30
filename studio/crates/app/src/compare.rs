@@ -14,7 +14,7 @@ use crate::dist::{self, Dist};
 use crate::files::{CODES, describe};
 use crate::menus::{Look, Menu};
 use crate::play::{CHARACTERS, VEHICLES};
-use crate::rules::{ITEMS, STATS, f32_at, slots};
+use crate::rules::{ITEMS, STATS, battle_name, f32_at, i16_at, slots};
 type Res<T> = Result<T, String>;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, serde::Serialize, serde::Deserialize)]
@@ -118,7 +118,7 @@ fn codes(d: &Dist, game: &Path, out: &mut Vec<Change>) {
     if d.code.is_empty() { return; } let mut left = d.code.clone(); let css = |c: [[u8; 4]; 3]| c.iter().map(|c| format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])).collect::<Vec<_>>().join(" ");
     if let Some(own) = dist::colours_of(game) { let now = d.colours(&own); for s in 0..6 { let k: Vec<String> = (0..6).map(|w| dist::code_key(dist::COLOURS + (s * 24 + w * 4) as u32)).filter(|k| left.remove(k).is_some()).collect(); if k.is_empty() { continue; } let mut c = Change::new(Kind::Colour, format!("Menu colours: {}", dist::COLOUR_OF[s]), vec![("rel/StaticR.rel".into(), k.join(","))]); (c.before, c.after) = (css(own[s]), css(now[s])); out.push(c); } }
     let b = std::fs::read(game.join("files/rel/StaticR.rel")).unwrap_or_default();
-    for (a, v) in left { let was = u32::from_str_radix(&a, 16).ok().and_then(|a| b.get(crate::play::in_file(a)..)?.first_chunk::<4>().map(|b| u32::from_be_bytes(*b))); let mut c = Change::new(Kind::Code, format!("Code at {a}"), vec![("rel/StaticR.rel".into(), a)]); (c.before, c.after) = (was.map_or(String::new(), |w| format!("{w:08X}")), format!("{v:08X}")); out.push(c); }
+    for (a, v) in left { let was = dist::code_at(&a).ok().flatten().and_then(|a| b.get(crate::play::in_file(a)..)?.first_chunk::<4>().map(|b| u32::from_be_bytes(*b))); let mut c = Change::new(Kind::Code, format!("Code at {a}"), vec![("rel/StaticR.rel".into(), a)]); (c.before, c.after) = (was.map_or(String::new(), |w| format!("{w:08X}")), format!("{v:08X}")); out.push(c); }
 }
 fn item_name(s: &str) -> String {
     let known = [("banana", "Banana"), ("big_kinoko", "Mega mushroom"), ("bomb", "Bob-omb"), ("gesso", "Blooper"), ("itemBoxNiseRtpa", "Fake item box"), ("itembox", "Item box"), ("item_killer", "Bullet Bill, item"), ("kart_killer", "Bullet Bill, ridden"), ("jugemu", "Lakitu"), ("jugemu_lap", "Lakitu's lap sign"), ("jugemu_lapf", "Lakitu's last lap sign"), ("jugemu_signal", "Lakitu's start signal"), ("jugem_battle", "Lakitu's battle sign"), ("jugem_flag", "Lakitu's flag"), ("jugem_lamp", "Lakitu's lamp"), ("jugem_reverse", "Lakitu's wrong way sign"), ("kinoko", "Mushroom"), ("kinoko_p", "Golden mushroom"), ("koura_green", "Green shell"), ("koura_red", "Red shell"), ("togezo_koura", "Blue shell"), ("kumo", "Thunder cloud"), ("pow_bloc", "POW block"), ("pow_bloc_plane", "POW block, warning"), ("rod", "Lakitu's rod"), ("star", "Star"), ("thunder", "Lightning")];
@@ -173,6 +173,7 @@ fn round(v: f32) -> String { let s = format!("{v:.4}"); s.trim_end_matches('0').
 fn numbers(a: &Archive, b: &Archive) -> Vec<(String, String, String, String)> {
     let mut out = vec![];
     for (f, t, names) in [("kartParam.bin", 'v', &VEHICLES[..]), ("driverParam.bin", 'c', &CHARACTERS.map(|c| c.0)[..])] { let (Some(x), Some(y)) = (a.get(f), b.get(f)) else { continue }; if x == y { continue; } for (i, n) in names.iter().enumerate() { for st in STATS { let (v, w) = (f32_at(x, i, st.0), f32_at(y, i, st.0)); if v != w { out.push((format!("{t}/{i}/{}", st.0), format!("{n}: {}", st.1), round(v), round(w))); } } } }
+    if let (Some(x), Some(y)) = (a.get("minigame.kmg"), b.get("minigame.kmg")) && x != y { let l: Vec<usize> = (0x10..x.len().min(y.len())).step_by(2).filter(|o| x[*o..*o + 2] != y[*o..*o + 2]).collect(); for t in crate::rules::BATTLE { let own: Vec<usize> = l.iter().copied().filter(|o| (t.0..t.0 + 220).contains(o)).collect(); let same = |b: &[u8]| own.iter().all(|o| i16_at(b, *o) == i16_at(b, own[0])); if own.len() == 110 && same(y) { out.push((format!("b/{}", t.0), t.1.into(), if same(x) { round(i16_at(x, t.0)) } else { "different for each arena".into() }, round(i16_at(y, t.0)))); } else { for o in own { out.push((format!("b/{o}"), battle_name(o).unwrap_or_default(), round(i16_at(x, o)), round(i16_at(y, o)))); } } } for p in crate::rules::POINTS { if l.contains(&p.0) { out.push((format!("b/{}", p.0), p.1.into(), round(i16_at(x, p.0)), round(i16_at(y, p.0)))); } } }
     if let (Some(x), Some(y)) = (a.get("ItemSlot.bin").and_then(slots), b.get("ItemSlot.bin").and_then(slots)) { for (t, (x, y)) in x.iter().zip(&y).enumerate() { for (i, (x, y)) in x.iter().zip(y).enumerate() { if x != y && let Some(n) = ITEMS.get(i) { let l = |v: &Vec<u8>| v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" "); out.push((format!("i/{t}/{i}"), format!("{n}, {}", ["Grand Prix, players", "Grand Prix, computers", "VS, players", "VS, computers", "online"].get(t).unwrap_or(&"battle")), l(x), l(y))); } } } }
     out
 }
@@ -180,7 +181,8 @@ fn numbers(a: &Archive, b: &Archive) -> Vec<(String, String, String, String)> {
 pub fn rules_back(a: &Archive, b: &Archive) -> Option<BTreeMap<String, f32>> {
     let mut r = BTreeMap::new(); for (f, t, n) in [("kartParam.bin", 'v', 36), ("driverParam.bin", 'c', 24)] { let (x, y) = (a.get(f)?, b.get(f)?); if x == y { continue; } for i in 0..n { for o in (0..0x18C).step_by(4) { let (v, w) = (f32_at(x, i, o), f32_at(y, i, o)); if v.to_bits() != w.to_bits() { r.insert(format!("{t}/{i}/{o}"), w); } } } }
     let (x, y) = (slots(a.get("ItemSlot.bin")?)?, slots(b.get("ItemSlot.bin")?)?); for (t, (x, y)) in x.iter().zip(&y).enumerate() { for (i, (x, y)) in x.iter().zip(y).enumerate() { for (k, (v, w)) in x.iter().zip(y).enumerate() { if v != w { r.insert(format!("i/{t}/{i}/{k}"), *w as f32); } } } }
-    let mut c = a.clone(); crate::rules::apply(&mut c, &r).ok()?; ["kartParam.bin", "driverParam.bin", "ItemSlot.bin"].iter().all(|f| c.get(f) == b.get(f)).then_some(r)
+    if let (Some(x), Some(y)) = (a.get("minigame.kmg"), b.get("minigame.kmg")) { for o in (0x10..x.len().min(y.len())).step_by(2) { if x[o..o + 2] != y[o..o + 2] && battle_name(o).is_some() { r.insert(format!("b/{o}"), i16_at(y, o)); } } }
+    let mut c = a.clone(); crate::rules::apply(&mut c, &r).ok()?; ["kartParam.bin", "driverParam.bin", "ItemSlot.bin", "minigame.kmg"].iter().all(|f| c.get(f) == b.get(f)).then_some(r)
 }
 
 // ---- pictures of both sides
@@ -235,7 +237,7 @@ pub fn restore(l: &[Change], d: &mut Dist, game: &Path) -> Res<Undone> {
     for c in l { for (at, part) in &c.places { match c.kind {
         Kind::Song => { let n = at.rsplit('/').next().unwrap(); d.songs.retain(|k, _| !k.eq_ignore_ascii_case(n)); whole.insert(at.clone()); } Kind::Sound => { d.effects.remove(part); by.entry(at.clone()).or_default().insert(part.clone()); }
         Kind::Text => { let only = dist::word_of(part).and_then(|w| w.2); d.words.remove(part); if only.is_none() { d.words.remove(&format!("{part}@{}", s.tongue())); } for f in s.new.keys().filter(|f| dist::tongue_of(f).is_some_and(|c| only.is_none_or(|o| o == c))) { by.entry(f.clone()).or_default().insert(part.clone()); } }
-        Kind::Rule => { d.rules.retain(|k, _| k != part && !k.starts_with(&format!("{part}/")) && !(k == "all" && part.starts_with('v'))); by.entry(at.clone()).or_default().insert(["kartParam.bin", "driverParam.bin", "ItemSlot.bin"][match part.as_bytes().first() { Some(b'v') => 0, Some(b'c') => 1, _ => 2 }].into()); }
+        Kind::Rule => { let table = part.strip_prefix("b/").and_then(|o| o.parse::<usize>().ok()).filter(|o| (0..110).all(|i| d.rules.contains_key(&format!("b/{}", o + i * 2)))); d.rules.retain(|k, _| k != part && !k.starts_with(&format!("{part}/")) && !table.is_some_and(|t| k.strip_prefix("b/").and_then(|o| o.parse::<usize>().ok()).is_some_and(|o| (t..t + 220).contains(&o))) && !(k == "all" && part.starts_with('v'))); by.entry(at.clone()).or_default().insert(["kartParam.bin", "driverParam.bin", "ItemSlot.bin"][match part.as_bytes().first() { Some(b'v') => 0, Some(b'c') => 1, _ => 2 }].into()); }
         Kind::Code | Kind::Colour => { for k in part.split(',') { d.code.remove(k); } } _ if part.is_empty() => { whole.insert(at.clone()); }
         Kind::Screen if part.ends_with(".brctr") => { by.entry(at.clone()).or_default().insert(part.clone()); if let Ok(a) = s.archive(at, true) && let Some(k) = a.get(part).and_then(|b| mkw_models::layout::Control::parse(b).ok()) { let dir = part.split('/').next().unwrap_or(""); let e = by.get_mut(at).unwrap(); let lay = format!("{dir}/blyt/{}.brlyt", k.layout); for g in &k.moves { for m in &g.list { e.insert(format!("{dir}/anim/{}", m.1)); } }
             // a layout that belongs to the game brings its pictures and movements along

@@ -95,13 +95,13 @@ impl Drive {
     pub fn pad(&self, on: [u8; 2], stick: [f32; 2]) { let mut p = self.pad.lock().unwrap(); (p.on, p.stick) = (on, stick); }
     /// The picture on the game's screen right now, 608 x 456, as the console itself keeps it. Only for a live game.
     pub fn frame(&mut self) -> Option<Vec<u8>> {
-        let at = self.word(0x8038_2824); if !(0x9000_0000..0x9400_0000 - FRAME as u32).contains(&at) { return None; } let b = self.memory(at, FRAME)?; let mut o = Vec::with_capacity(FRAME * 2);
+        let at = self.word(crate::play::at(0x8038_2824)); if !(0x9000_0000..0x9400_0000 - FRAME as u32).contains(&at) { return None; } let b = self.memory(at, FRAME)?; let mut o = Vec::with_capacity(FRAME * 2);
         let c = |v: i32| (v >> 10).clamp(0, 255) as u8;
         for q in b.as_chunks::<4>().0 { let (u, v) = (q[1] as i32 - 128, q[3] as i32 - 128); let (r, g, b) = (1634 * v, -401 * u - 833 * v, 2066 * u); for y in [q[0], q[2]] { let y = (y as i32 - 16) * 1192 + 512; o.extend([c(y + r), c(y + g), c(y + b), 255]); } }
         Some(o)
     }
     /// The number of the menu that is on screen.
-    pub fn section(&mut self) -> Option<u32> { let m = self.word(0x809B_D508); if m == 0 { return None; } let s = self.word(m); (s > 0).then(|| self.word(s)) }
+    pub fn section(&mut self) -> Option<u32> { let m = self.word(crate::play::at(0x809B_D508)); if m == 0 { return None; } let s = self.word(m); (s > 0).then(|| self.word(s)) }
     /// Asks the studio's code in the game for another menu.
     pub fn go(&mut self, to: u32) -> bool {
         if self.word(crate::dist::ENGINE_AT) != 0x4D4B_5745 { return false; } let at = self.m2 + (crate::dist::ENGINE_AT + 12 - 0x9000_0000) as u64; let v = (0x100 | to).to_be_bytes();
@@ -109,7 +109,7 @@ impl Drive {
     }
     /// Everything on the menu that is on screen, from back to front.
     pub fn shown(&mut self) -> Vec<Shown> {
-        let mut out = vec![]; let m = self.word(0x809B_D508); let s = if m > 0 { self.word(m) } else { 0 }; if s == 0 { return out; }
+        let mut out = vec![]; let m = self.word(crate::play::at(0x809B_D508)); let s = if m > 0 { self.word(m) } else { 0 }; if s == 0 { return out; }
         for i in 0..self.word(s + 0x37C).min(11) { let p = self.word(s + 0x354 + i * 4); if p > 0 { self.group(p + 0x24, &mut out, 0); } } out
     }
     fn group(&mut self, at: u32, out: &mut Vec<Shown>, deep: usize) {
@@ -134,12 +134,12 @@ impl Drive {
     /// Reads the console's memory, for those who know where to look.
     pub fn memory(&mut self, at: u32, n: usize) -> Option<Vec<u8>> { if self.m1 == 0 { self.find(); } if self.m1 == 0 { return None; } match at { 0x8000_0000..0x8200_0000 => self.raw(self.m1 + (at - 0x8000_0000) as u64, n), 0x9000_0000..0x9400_0000 if self.m2 > 0 => self.raw(self.m2 + (at - 0x9000_0000) as u64, n), _ => None } }
     /// The player's own finished run, which the game writes down after a time trial.
-    pub fn own_ghost(&mut self) -> Option<mkw_formats::ghost::Ghost> { let at = self.word(0x809B_8F68); if at == 0 { return None; } let (race, new) = (self.word(at + 0xC0C), self.word(at + 0x17FC)); if race == new { return None; } mkw_formats::ghost::Ghost::parse(&self.memory(new, mkw_formats::ghost::ROOM)?).ok().filter(|g| g.time() > 0 && !g.frames.is_empty()) }
+    pub fn own_ghost(&mut self) -> Option<mkw_formats::ghost::Ghost> { let at = self.word(crate::play::at(0x809B_8F68)); if at == 0 { return None; } let (race, new) = (self.word(at + 0xC0C), self.word(at + 0x17FC)); if race == new { return None; } mkw_formats::ghost::Ghost::parse(&self.memory(new, mkw_formats::ghost::ROOM)?).ok().filter(|g| g.time() > 0 && !g.frames.is_empty()) }
     fn word(&mut self, at: u32) -> u32 { self.memory(at, 4).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap())) }
     fn floats<const N: usize>(&mut self, at: u32) -> [f32; N] { self.memory(at, N * 4).map_or([0.; N], |b| std::array::from_fn(|i| f32::from_be_bytes(b[i * 4..i * 4 + 4].try_into().unwrap()))) }
     /// Who is where in the race that's going on.
     pub fn state(&mut self) -> State {
-        let none = State { race: false, time: 0., racers: vec![] }; let r = self.word(0x809B_8F70); if r == 0 { return none; } let list = self.word(r + 0xC); let karts = self.word(0x809B_D110); let karts = if karts > 0 { self.word(karts + 0x20) } else { 0 }; if list == 0 || karts == 0 { return none; }
+        let none = State { race: false, time: 0., racers: vec![] }; let r = self.word(crate::play::at(0x809B_8F70)); if r == 0 { return none; } let list = self.word(r + 0xC); let karts = self.word(crate::play::at(0x809B_D110)); let karts = if karts > 0 { self.word(karts + 0x20) } else { 0 }; if list == 0 || karts == 0 { return none; }
         let time = (self.word(r + 0x20) as f32 - 240.) / 60.; let mut l = vec![]; let now = self.started.elapsed().as_secs_f32();
         for i in 0..12 { let p = self.word(list + i * 4); let mut b = self.word(karts + i * 4); for o in [0, 8, 0x90, 4] { if b == 0 { break; } b = self.word(b + o); } if p == 0 || b == 0 { continue; }
             let at: [f32; 3] = self.floats(b + 0x68); let [progress] = self.floats(p + 0xC); let (lap, place) = ((self.word(p + 0x24) >> 16) as u16, (self.word(p + 0x20) >> 24) as u8); if !at.iter().all(|v| v.is_finite()) || !(0. ..50.).contains(&progress) { continue; }

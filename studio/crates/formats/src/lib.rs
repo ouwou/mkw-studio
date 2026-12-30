@@ -7,6 +7,8 @@ pub mod brsar;
 pub mod brstm;
 pub mod kcl;
 pub mod kmp;
+pub mod lecode;
 pub mod lap;
 pub mod objects;
 pub mod post;
+pub mod pulsar;

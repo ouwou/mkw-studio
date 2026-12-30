@@ -21,6 +21,7 @@ mod intro;
 mod jobs;
 mod cups;
 mod dist;
+mod doctor;
 mod drive;
 mod effects;
 mod changes;
@@ -30,6 +31,8 @@ mod share;
 mod live;
 mod maker;
 mod mcp;
+mod modcups;
+mod modpage;
 mod motions;
 mod moves;
 mod packs;
@@ -54,7 +57,7 @@ use course::{Course, Pick, Tag};
 use egui::{Align2, Key, Margin, Pos2, Rect, RichText, Sense, Ui, vec2};
 use glam::Vec3;
 use jobs::Job;
-use mkw_formats::kmp::{Problem, get_f32, get_vec};
+use mkw_formats::kmp::{get_f32, get_vec};
 use mkw_models::render::Renderer;
 use theme::{icon as ic, *};
 use view::{Drag, GRIDS, Pane, Proj};
@@ -83,6 +86,7 @@ type Task<T> = Option<Job<Result<T, String>>>;
 pub struct App {
     pub set: settings::Settings,
     pub course: Option<Course>,
+    pub modpage: modpage::ModPage,
     pub lib: library::Library,
     pub page: Page,
     pub lens: Lens,
@@ -118,7 +122,11 @@ pub struct App {
     pub find: String,
     pub adding: bool,
     pub editing: Option<(String, f64)>,
-    pub problems: Vec<Problem>,
+    pub problems: Vec<doctor::Found>,
+    /// Opens the health check with the next picture.
+    pub open_health: bool,
+    /// The state of the track that was looked at closely, for the open health check.
+    pub looked: Option<(usize, usize)>,
     checked: Option<(usize, usize)>,
     pub parts: HashMap<String, PathBuf>,
     parts_job: Task<HashMap<String, PathBuf>>,
@@ -158,10 +166,10 @@ impl App {
         cc.egui_ctx.set_zoom_factor(set.ui_scale);
         let rs = cc.wgpu_render_state.clone().expect("a graphics card");
         let mut s = Self {
-            lib: library::Library::new(&cc.egui_ctx), course: None, page: Page::Track, lens: Lens::Objects, gpu: Renderer::new(&rs.device, &rs.queue), rs,
+            lib: library::Library::new(&cc.egui_ctx), course: None, modpage: Default::default(), page: Page::Track, lens: Lens::Objects, gpu: Renderer::new(&rs.device, &rs.queue), rs,
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
             maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
-            brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], checked: None,
+            brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], open_health: false, looked: None, checked: None,
             parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), garage: Default::default(), toast_later: None, game: Default::default(), first: Default::default(), ready: false, cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), live: Default::default(), changes: Default::default(), past: Default::default(), flight: Default::default(), ghosts: Default::default(), sketch: Default::default(), road: Default::default(), matter: Default::default(), motions: Default::default(), craft: Default::default(), play_at: None, set,
         };
         s.start_up(&cc.egui_ctx);
@@ -290,8 +298,9 @@ impl App {
         self.play_keys(ctx);
         if self.page == Page::Cups && !ctx.text_edit_focused() {
             let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, k));
-            if hit(Key::Z) { self.step_dist(true); }
-            if hit(Key::Y) { self.step_dist(false); }
+            let of_mod = self.modpage.open.is_some();
+            if hit(Key::Z) { if of_mod { self.step_mod(true) } else { self.step_dist(true) } }
+            if hit(Key::Y) { if of_mod { self.step_mod(false) } else { self.step_dist(false) } }
         }
         if self.page == Page::Changes && !ctx.text_edit_focused() { let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, k)); if hit(Key::Z) { self.step_change(ctx, true); } if hit(Key::Y) { self.step_change(ctx, false); } }
         if self.course.is_none() || self.page != Page::Track { return; }
@@ -324,19 +333,26 @@ impl App {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
             let name = self.course.as_ref().map_or("No track open".into(), |c| format!("{}{}", c.name, if c.saved { "" } else { "  •" }));
-            for (page, name) in [(Page::Make, format!("{}  New track", ic::PLUS_CIRCLE)), (Page::Library, format!("{}  Library", ic::BOOKS)), (Page::Cups, format!("{}  Distributions", ic::TROPHY)), (Page::Changes, format!("{}  Changes", ic::GIT_DIFF)), (Page::Live, format!("{}  Live", ic::MONITOR_PLAY)), (Page::Files, format!("{}  Game files", ic::CUBE)), (Page::Rules, format!("{}  Rules", ic::SLIDERS_HORIZONTAL)), (Page::Sound, format!("{}  Sound", ic::MUSIC_NOTES)), (Page::Text, format!("{}  Text", ic::TEXT_T)), (Page::Guide, format!("{}  Guide", ic::BOOK_OPEN)), (Page::Track, name)] {
+            let tabs = [(Page::Make, ic::PLUS_CIRCLE, "New track"), (Page::Library, ic::BOOKS, "Library"), (Page::Cups, ic::TROPHY, "Distributions"), (Page::Changes, ic::GIT_DIFF, "Changes"), (Page::Live, ic::MONITOR_PLAY, "Live"), (Page::Files, ic::CUBE, "Game files"), (Page::Rules, ic::SLIDERS_HORIZONTAL, "Rules"), (Page::Sound, ic::MUSIC_NOTES, "Sound"), (Page::Text, ic::TEXT_T, "Text"), (Page::Guide, ic::BOOK_OPEN, "Guide")];
+            // in a narrow window first the pictures go, then the words, and at last the end of the track's name
+            let wide = |s: String| ui.painter().layout_no_wrap(s, body(14.), q.text).size().x + 26.; let room = ui.available_width() - if self.page == Page::Track { 560. } else { 250. };
+            let style = (0..3).find(|k| tabs.iter().map(|t| wide(match k { 0 => format!("{}  {}", t.1, t.2), 1 => t.2.into(), _ => t.1.into() })).sum::<f32>() + wide(name.clone()).min(180.) < room).unwrap_or(2); let left = (room - tabs.iter().map(|t| wide(match style { 0 => format!("{}  {}", t.1, t.2), 1 => t.2.into(), _ => t.1.into() })).sum::<f32>()).max(80.);
+            let mut name = name; while name.chars().count() > 4 && wide(name.clone()) > left { name = name.trim_end_matches("...").to_owned(); name.pop(); name = format!("{}...", name.trim_end()); }
+            for (page, name, tip) in tabs.iter().map(|t| (t.0, match style { 0 => format!("{}  {}", t.1, t.2), 1 => t.2.into(), _ => t.1.into() }, t.2)).chain([(Page::Track, name, "The open track")]) {
                 let on = self.page == page;
                 let g = ui.painter().layout_no_wrap(name, if on { bold(14.) } else { body(14.) }, if on { q.text } else { q.dim });
                 let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 20., 34.), Sense::click());
                 if on || resp.hovered() { ui.painter().rect_filled(r, 9., q.raised); }
                 ui.painter().galley(r.center() - g.size() / 2., g, q.text);
-                if resp.clicked() { self.page = page; }
+                if (if style == 2 { resp.on_hover_text(tip) } else { resp }).clicked() { self.page = page; }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.;
                 if tool(ui, ic::GEAR_SIX, self.settings_open, "Settings").clicked() { self.settings_open = !self.settings_open; }
                 if tool(ui, ic::QUESTION, self.help, "Keys and mouse").clicked() { self.help = !self.help; }
                 if self.page == Page::Changes { if ui.add_enabled_ui(self.can_step_change(false), |ui| tool(ui, ic::ARROW_CLOCKWISE, false, "Redo (Ctrl+Y)")).inner.clicked() { self.step_change(&ctx, false); } if ui.add_enabled_ui(self.can_step_change(true), |ui| tool(ui, ic::ARROW_COUNTER_CLOCKWISE, false, "Undo (Ctrl+Z)")).inner.clicked() { self.step_change(&ctx, true); } return; }
+                if self.page == Page::Cups && let Some(s) = self.mod_busy() { ui.spinner(); ui.label(s); return; }
+                if self.page == Page::Cups && self.modpage.open.is_some() { if ui.add_enabled_ui(self.can_step_mod(false), |ui| tool(ui, ic::ARROW_CLOCKWISE, false, "Redo (Ctrl+Y)")).inner.clicked() { self.step_mod(false); } if ui.add_enabled_ui(self.can_step_mod(true), |ui| tool(ui, ic::ARROW_COUNTER_CLOCKWISE, false, "Undo (Ctrl+Z)")).inner.clicked() { self.step_mod(true); } return; }
                 if self.page == Page::Cups {
                     if let Some(s) = self.building() { ui.spinner(); ui.label(s); return; }
                     self.play_button(ui);
@@ -366,23 +382,36 @@ impl App {
         let n = self.problems.len();
         let (i, col, s) = if n == 0 { (ic::CHECK_CIRCLE, q.go, "All good".into()) } else if bad { (ic::WARNING, q.bad, format!("{n} to fix")) } else { (ic::INFO, q.dim, format!("{n} note{}", if n == 1 { "" } else { "s" })) };
         let b = ui.button(RichText::new(format!("{i}  {s}")).color(col).font(bold(14.))).on_hover_text("Health check of this track");
+        if std::mem::take(&mut self.open_health) { egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&b)); }
         let f = popup_frame(ui);
         egui::Popup::menu(&b).frame(f).width(400.).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            if self.looked.is_none() && let Some(c) = &self.course { self.problems = doctor::all(c); self.looked = self.checked; }
             title(ui, if bad { "This breaks the race" } else { "Nothing breaks the race" });
             egui::ScrollArea::vertical().max_height(460.).show(ui, |ui| self.problem_list(ui));
         });
     }
     pub fn problem_list(&mut self, ui: &mut Ui) {
         let q = p();
-        let mut go = None;
+        let (mut go, mut fix) = (None, None);
+        if self.problems.iter().filter(|x| x.fix.is_some()).count() > 1 && ui.button(RichText::new(format!("{}  Repair everything", ic::WRENCH)).color(q.go).font(bold(14.))).on_hover_text("Puts right all that can be put right by itself. One step back takes it all back.").clicked() { fix = Some(None); }
         if self.problems.is_empty() { note(ui, "Laps count, every respawn, path and object is linked to something that exists, and the files objects need are there."); }
         for x in &self.problems {
             ui.add_space(8.);
             ui.label(RichText::new(format!("{}  {}", if x.bad { ic::X_CIRCLE } else { ic::INFO }, x.title)).color(if x.bad { q.bad } else { q.text }).font(bold(14.)));
             note(ui, &x.why);
-            if let Some(a) = x.at && ui.button(format!("{}  Show me", ic::CROSSHAIR)).clicked() { go = Some(a); }
+            ui.horizontal_wrapped(|ui| {
+                if let Some(f) = &x.fix && ui.button(RichText::new(format!("{}  {}", ic::WRENCH, f.name())).color(q.go)).clicked() { fix = Some(Some(f.clone())); }
+                if let Some(a) = x.at && ui.button(format!("{}  Show me", ic::CROSSHAIR)).clicked() { go = Some(a); }
+            });
         }
+        if let Some(f) = fix { let ctx = ui.ctx().clone(); self.repair(&ctx, f); }
         if let Some((tag, row)) = go { self.show_row(tag, row); ui.close(); }
+    }
+    /// Repairs one thing, or with nothing named everything that can be repaired.
+    pub fn repair(&mut self, ctx: &egui::Context, f: Option<doctor::Fix>) {
+        let Some(c) = self.course.as_mut() else { return };
+        let say = match f { Some(f) => doctor::mend(c, &f, &self.parts).unwrap_or_else(|e| e), None => { let (done, left) = doctor::mend_all(c, &self.parts); if done.is_empty() { "Nothing here can be repaired by itself.".into() } else { format!("{} repaired, {} left to look at", done.len(), left.len()) } } };
+        (self.checked, self.looked) = (None, None); self.sel.clear(); self.upload(); self.say(ctx, say);
     }
     pub fn show_row(&mut self, tag: Tag, row: usize) {
         self.page = Page::Track;
@@ -465,7 +494,7 @@ impl eframe::App for App {
         if self.shared.unsaved.is_some() && (self.page != Page::Files || ctx.input(|i| i.viewport().close_requested())) { self.keep_shared(&ctx); }
         if ctx.input(|i| i.viewport().close_requested()) && self.course.as_ref().is_some_and(|c| !c.saved) && self.tour.is_none() { ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); self.quit = true; }
         self.lib.poll(&ctx); self.look_outside(&ctx);
-        self.poll_build(&ctx); self.poll_live(&ctx); self.poll_changes(&ctx); if self.page != Page::Changes { self.changes.stale = true; }
+        self.poll_build(&ctx); self.poll_mod(&ctx); self.poll_live(&ctx); self.poll_changes(&ctx); if self.page != Page::Changes { self.changes.stale = true; }
         self.poll_make(&ctx);
         self.poll_films(&ctx); self.poll_menus(&ctx); self.poll_actors(&ctx);
         self.poll_sound(&ctx); self.poll_effects();
@@ -473,7 +502,7 @@ impl eframe::App for App {
         if let Some(r) = jobs::finished(&mut self.open_job) { match r { Ok(c) => self.opened(&ctx, c), Err(e) => self.say(&ctx, e) } }
         if let Some(Ok(m)) = jobs::finished(&mut self.parts_job) { self.parts = m; }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
-        if self.first_use() || !self.ready { if let Some(f) = dropped.first() { self.first_drop(&ctx, f); } } else if let [one] = &dropped[..] { if one.extension().is_some_and(|e| ["glb", "gltf", "obj", "blend", "fbx", "dae"].contains(&e.to_string_lossy().to_lowercase().as_str())) { self.bring_model(&ctx, one.clone()); } else if share::is_package(one) || share::is_mod(one) { self.open_mod(&ctx, one.clone()); } else { self.open(&ctx, one); } } else if !dropped.is_empty() { self.import(&ctx, &dropped); }
+        if self.first_use() || !self.ready { if let Some(f) = dropped.first() { self.first_drop(&ctx, f); } } else if let [one] = &dropped[..] { if one.extension().is_some_and(|e| ["glb", "gltf", "obj", "blend", "fbx", "dae"].contains(&e.to_string_lossy().to_lowercase().as_str())) { self.bring_model(&ctx, one.clone()); } else if one.is_dir() && modcups::is(one) { self.open_mod_cups(&ctx, one.clone()); } else if share::is_package(one) || share::is_mod(one) { self.open_mod(&ctx, one.clone()); } else { self.open(&ctx, one); } } else if !dropped.is_empty() { self.import(&ctx, &dropped); }
         if self.first_use() || !self.ready {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| self.first_page(ui));
             if let Some(mut t) = self.tour.take() { t.first(self, &ctx); self.tour = Some(t); }
@@ -487,12 +516,12 @@ impl eframe::App for App {
         self.tick(&ctx, dt);
         if let Some(c) = &self.course && self.drag.is_none() {
             let now = (c.undo.len(), c.redo.len());
-            if self.checked != Some(now) || self.editing.is_some() { self.problems = c.problems(); self.checked = Some(now); }
+            if self.checked != Some(now) || self.editing.is_some() { self.problems = c.problems(); self.checked = Some(now); self.looked = None; }
         }
         let side = |m| egui::Frame::new().fill(p().panel).inner_margin(m);
         if self.page == Page::Live && self.live.full { egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::BLACK)).show(ui, |ui| self.live_full(ui, &ctx)); return self.overlays(&ctx); }
         egui::Panel::top("top").exact_size(52.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(10, 0))).show(ui, |ui| self.top(ui));
-        if self.page == Page::Make { self.make_page(ui); } else if self.page == Page::Library { self.library_page(ui); } else if self.page == Page::Cups { self.cups_page(ui); } else if self.page == Page::Changes { self.changes_page(ui); } else if self.page == Page::Live { self.live_page(ui); } else if self.page == Page::Files { self.files_page(ui); } else if self.page == Page::Rules { self.rules_page(ui); } else if self.page == Page::Sound { self.sound_page(ui); } else if self.page == Page::Text { self.text_page(ui); } else if self.page == Page::Guide { self.guide_page(ui); } else if self.course.is_none() {
+        if self.page == Page::Make { self.make_page(ui); } else if self.page == Page::Library { self.library_page(ui); } else if self.page == Page::Cups { if self.modpage.open.is_some() { self.mod_page(ui) } else { self.cups_page(ui) } } else if self.page == Page::Changes { self.changes_page(ui); } else if self.page == Page::Live { self.live_page(ui); } else if self.page == Page::Files { self.files_page(ui); } else if self.page == Page::Rules { self.rules_page(ui); } else if self.page == Page::Sound { self.sound_page(ui); } else if self.page == Page::Text { self.text_page(ui); } else if self.page == Page::Guide { self.guide_page(ui); } else if self.course.is_none() {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back)).show(ui, |ui| if let Some(j) = &self.open_job { ui.centered_and_justified(|ui| ui.label(dim(&j.name))); } else { self.welcome(ui) });
         } else {
             egui::Panel::bottom("lap").exact_size(104.).resizable(false).show_separator_line(false).frame(side(Margin::symmetric(12, 8))).show(ui, |ui| if self.lens == Lens::Cameras { self.flight_strip(ui) } else { self.lap_strip(ui) });

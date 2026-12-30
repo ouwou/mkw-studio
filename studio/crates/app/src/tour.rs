@@ -357,6 +357,19 @@ impl Tour {
             922 => { let f = a.set.game.join("files/Race/TimeAttack/ghost1/ghost1_comp_01.rkg"); a.open_ghost(ctx, &f); self.wait = 30; }
             923 => { self.ok("a staff ghost opens", a.ghosts.open.is_some()); self.snap(ctx, "110-ghost"); }
             924 => { self.ok("finished", true); self.end(ctx); }
+            // a track with things wrong, repaired from the health check
+            1000 => { let c = a.course.as_mut().unwrap(); c.mark("break it"); c.doc.kmp.rows_mut(b"CKPT").iter_mut().for_each(|r| if r[17] == 1 { r[17] = 255; }); c.doc.kmp.rows_mut(b"CKPT")[3][16] = 200; let r = c.doc.kmp.rows_mut(b"JGPT").last_mut().unwrap(); let y = mkw_formats::kmp::get_f32(r, 4); mkw_formats::kmp::set_f32(r, 4, y + 9000.); std::sync::Arc::make_mut(&mut c.doc.files).remove("map_model.brres"); a.open_health = true; self.wait = 20; }
+            1001 => { self.ok(&format!("{} things found, {} can be repaired", a.problems.len(), a.problems.iter().filter(|p| p.fix.is_some()).count()), a.problems.iter().filter(|p| p.fix.is_some()).count() >= 4); self.snap(ctx, "120-health"); }
+            1002 => { a.repair(ctx, None); a.open_health = true; self.wait = 20; }
+            1003 => { self.ok(&format!("repaired ({:?})", a.toast.as_ref().map(|t| &t.0)), !a.problems.iter().any(|p| p.bad || p.fix.is_some())); self.snap(ctx, "121-repaired"); a.step(ctx, true); a.step(ctx, true); }
+            1004 => { self.ok("two steps back and nothing is changed", a.course.as_ref().unwrap().saved); egui::Popup::close_all(ctx); a.new_dist("Self-test"); a.page = Page::Rules; a.rules.tab = 3; self.wait = 20; self.at.0 = 0; }
+            1005 => { if self.at.0 == 0 { self.at.0 = 1; self.snap(ctx, "122-battles"); self.n = 1005; self.wait = 5; return; } if let Some((p, _)) = a.cups.open.take() { _ = std::fs::remove_file(p); } a.dists_changed(); a.page = Page::Cups; match std::env::var_os("MKW_STUDIO_TOUR_MOD") { Some(m) => { a.open_mod_cups(ctx, m.into()); self.wait = 30; } None => self.n = 1009 } }
+            1006 => { if a.mod_busy().is_some() && self.start.elapsed().as_secs() < 40 { self.n = 1006; return; } let n = a.modpage.open.as_ref().map_or(0, |m| m.cups.len()); self.ok(&format!("a finished mod with {n} cups"), n > 0); self.wait = 30; }
+            1007 => { self.snap(ctx, "123-mod-cups"); }
+            1008 => { a.modpage.open = None; self.wait = 10; }
+            1009 => { a.page = Page::Changes; self.wait = 20; }
+            1010 => { self.snap(ctx, "124-changes"); }
+            1011 => { self.ok("finished", true); self.end(ctx); }
             // racing in the window, with a controller that isn't there
             800 => { self.ok(&format!("a real controller is seen: {}", { a.live.pads.read(); a.live.pads.here() }), true); if let Some(p) = std::env::var_os("MKW_STUDIO_TOUR_DIST") { a.open_dist(p.into()); } (a.set.play.character, a.set.play.vehicle, a.set.triggers) = (0, 19, false); a.page = Page::Live; self.wait = 90; }
             801 => { self.ok(&format!("{} pictures of drivers and vehicles, {:?}", a.garage.faces.iter().flatten().count(), a.garage.names.iter().step_by(7).collect::<Vec<_>>()), a.garage.faces.iter().flatten().count() == 60); self.snap(ctx, "80-garage"); }

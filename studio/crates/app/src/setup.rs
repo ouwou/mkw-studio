@@ -28,8 +28,9 @@ pub fn check(at: &Path) -> Res<(PathBuf, Option<String>)> {
     let need = ["sys/main.dol", "sys/boot.bin", "files/rel/StaticR.rel", "files/Race/Common.szs", "files/Scene/UI/MenuSingle.szs"];
     if let Some(n) = need.iter().find(|n| !root.join(n).is_file()) { return Err(format!("This copy isn't complete: {n} is missing. The folder needs both \"files\" and \"sys\".")); }
     let id = std::fs::read(root.join("sys/boot.bin")).ok().and_then(|b| b.get(..6).map(|b| String::from_utf8_lossy(b).into_owned())).unwrap_or_default();
-    let bad = if id != "RMCE01" { Some(format!("This is {}. Tracks can be made and changed with it, but racing on them and building distributions need the American one (RMCE01).", version(&id))) }
-        else if std::fs::read(root.join("files/rel/StaticR.rel")).map_err(|e| e.to_string()).and_then(|mut r| play::patch_rel(&mut r, false, 0)).is_err() { Some("The game's code in this copy was changed by a mod. Tracks can be made and changed with it, but racing on them and building distributions need an unchanged copy.".into()) } else { None };
+    let known = play::REGIONS.iter().any(|r| id == format!("RMC{}01", r.0)); let was = play::region(); if known { play::look_region(&root); }
+    let bad = if !known { Some(format!("This is {}. Tracks can be made and changed with it, but racing on them and building distributions need the American, European or Japanese one.", version(&id))) }
+        else if std::fs::read(root.join("files/rel/StaticR.rel")).map_err(|e| e.to_string()).and_then(|mut r| play::patch_rel(&mut r, false, 0)).is_err() { Some("The game's code in this copy was changed by a mod. Tracks can be made and changed with it, but racing on them and building distributions need an unchanged copy.".into()) } else { None }; play::set_region(was);
     Ok((root, bad))
 }
 fn version(id: &str) -> String {
@@ -67,7 +68,7 @@ fn find_discs(dolphin: &Path) -> Vec<Disc> {
     let mut l: Vec<PathBuf> = ini.lines().filter_map(|l| l.split_once('=')).filter(|x| x.0.starts_with("ISOPath") && !x.0.starts_with("ISOPaths")).map(|x| x.1.trim().into()).collect();
     if let Some(h) = std::env::var_os("USERPROFILE").map(PathBuf::from) { l.extend(["Downloads", "Desktop", "Documents"].map(|d| h.join(d))); }
     let mut out = vec![]; for d in l { look(&d, 3, &mut 20_000, &mut out); }
-    out.sort_by_key(|d| d.id != "RMCE01"); out
+    out.sort_by_key(|d| play::REGIONS.iter().position(|r| d.id == format!("RMC{}01", r.0)).unwrap_or(9)); out
 }
 /// Free megabytes where a folder is, or will be.
 fn free(at: &Path) -> Option<u64> {
@@ -180,10 +181,10 @@ impl App {
                         let n = a.done.load(Relaxed); note(ui, "Unpacking the disc. The disc image itself isn't changed."); ui.add_space(6.); ui.add(egui::ProgressBar::new(n as f32 / 100.).text(format!("{n}%")).fill(q.accent)); ui.add_space(6.); if ui.button("Stop").clicked() { a.stop.store(true, Relaxed); } return;
                     }
                     if game { note(ui, self.set.game.display().to_string()); } else {
-                        note(ui, "A disc image of the American version (RMCE01): .wbfs, .iso, .rvz and the like. It's unpacked once, so that its files can be read."); ui.add_space(4.);
+                        note(ui, "A disc image of the American, European or Japanese version: .wbfs, .iso, .rvz and the like. It's unpacked once, so that its files can be read."); ui.add_space(4.);
                         if looking { ui.horizontal(|ui| { ui.spinner(); ui.label(dim("Looking for it on this computer")); }); }
                         for d in self.first.discs.clone().into_iter().take(6) {
-                            let good = d.id == "RMCE01"; let name = d.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                            let good = play::REGIONS.iter().any(|r| d.id == format!("RMC{}01", r.0)); let name = d.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                             if ui.add_enabled_ui(dol, |ui| item(ui, ic::DISC, if good { q.go } else { q.dim }, &name, if good { "Use this" } else { &d.id }, false)).inner.on_hover_text(format!("{}\n{}", d.path.display(), version(&d.id))).clicked() { self.unpack(&ctx, d.path); }
                         }
                     }

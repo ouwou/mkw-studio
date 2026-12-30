@@ -18,6 +18,8 @@ pub struct Settings {
     pub output: PathBuf,
     pub dist: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
+    /// Finished mods whose cups were opened, newest first.
+    pub mods: Vec<PathBuf>,
     pub light: bool,
     pub ui_scale: f32,
     pub volume: f32,
@@ -40,6 +42,7 @@ impl Default for Settings {
             output: PathBuf::new(),
             dist: None,
             recent: vec![],
+            mods: vec![],
             light: false,
             ui_scale: 1.,
             volume: 0.6,
@@ -90,6 +93,8 @@ impl Settings {
     /// Where untouched copies of the game's courses may be.
     pub fn original_folders(&self) -> Vec<PathBuf> { vec![self.files().join("Race/Course"), self.game.with_file_name("backup")] }
     pub fn game_ok(&self) -> bool {
+        // which version it is decides about the places in its code
+        static SEEN: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None); if let Ok(mut s) = SEEN.lock() && s.as_ref() != Some(&self.game) { crate::play::look_region(&self.game); *s = Some(self.game.clone()); }
         self.files().join("Race/Course").is_dir()
     }
 }

@@ -160,6 +160,7 @@ impl App {
                 make = tool(ui, ic::PLUS, false, "New distribution").clicked();
             });
             if make { self.new_dist("My Distribution"); }
+            egui::Panel::bottom("finished mods").show_separator_line(false).frame(egui::Frame::new()).show(ui, |ui| self.mods_list(ui));
             let Some((_, d)) = &mut self.cups.open else { note(ui, "A distribution is your own version of the game: any number of tracks, in cups of any size."); return };
             note(ui, format!("{} tracks in {} cups", d.count(), d.cups.len()));
             ui.add_space(6.);
@@ -253,10 +254,11 @@ impl App {
             if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.cups.new_tag.trim().is_empty() { let x = std::mem::take(&mut self.cups.new_tag).trim().to_owned(); if !t.tags.contains(&x) { t.tags.push(x); } }
             head(ui, "In the race");
             let mut s = t.slot as u32;
-            choose(ui, "Stands in for", "The course whose special rules and default music this track uses. Some objects only work on certain courses", &mut s, &mut std::iter::once(dist::AUTO as u32).chain(0..32).map(|i| (i, dist::slot_name(i as u8))));
+            choose(ui, "Stands in for", "The course whose special rules and default music this track uses. Some objects only work on certain courses", &mut s, &mut std::iter::once(dist::AUTO as u32).chain(0..42).map(|i| (i, dist::slot_name(i as u8))));
             t.slot = s as u8;
             if more(ui, "What does this mean?") { learn = true; }
             ui.add_space(6.);
+            if t.slot > 31 { switch(ui, "Battle for coins", &mut t.coins); }
             let mut l = t.laps as u32;
             choose(ui, "Laps", "How many laps to drive", &mut l, &mut [(0, "As made"), (1, "1"), (2, "2"), (3, "3"), (4, "4"), (5, "5"), (6, "6"), (7, "7"), (8, "8"), (9, "9")].into_iter());
             t.laps = l as u8;

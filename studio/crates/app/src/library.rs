@@ -45,7 +45,7 @@ pub const H: u32 = 270;
 pub fn label(p: &Path) -> String {
     let n = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     // the game's own courses have names of their own
-    if p.parent().is_some_and(|d| d.ends_with("files/Race/Course")) && let Some(s) = crate::play::SLOTS.iter().find(|s| s.1 == n) { return s.0.into(); }
+    if p.parent().is_some_and(|d| d.ends_with("files/Race/Course")) && let Some(s) = crate::play::places().find(|s| s.1.1 == n) { return s.1.0.into(); }
     n
 }
 /// Everything of a track that can be drawn, put into the renderer.

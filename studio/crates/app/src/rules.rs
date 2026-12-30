@@ -17,8 +17,23 @@ pub const STATS: [(usize, &str, &str, f32, f32); 15] = [
     (0x6C, "Mini-turbo", "How long the boost after a drift lasts, in sixtieths of a second", 5., 120.),
     (0x78, "On light off-road", "Share of its speed left on light off-road", 0., 1.), (0x7C, "On off-road", "Share of its speed left on off-road", 0., 1.), (0x80, "On heavy off-road", "Share of its speed left on heavy off-road", 0., 1.), (0x84, "On slippery ground", "Share of its speed left on slippery ground", 0., 1.)];
 const SIZE: usize = 0x18C;
+/// The arenas in the order of `minigame.kmg`, which has the rules of battles.
+pub const ARENAS: [&str; 10] = ["Delfino Pier", "Block Plaza", "Chain Chomp Wheel", "Funky Stadium", "Thwomp Desert", "GCN Cookie Land", "DS Twilight House", "SNES Battle Course 4", "GBA Battle Course 3", "N64 Skyscraper"];
+/// Tables of the battle rules, a number for each arena and each count of players from 2 to 12: where, name, help, lowest, highest.
+pub const BATTLE: [(usize, &str, &str, f32, f32); 5] = [
+    (0x10, "Time of a balloon battle", "Seconds until the battle is over", 10., 599.), (0x1DC, "Time of a coin battle", "Seconds until the battle is over", 10., 599.),
+    (0x394, "Coins on the ground", "How many coins lie around at the same time", 1., 60.), (0x470, "Coins in all", "How many coins there are together, on the ground and with the players", 2., 100.), (0x54C, "Coins in one spot", "At most this many coins lie close together", 1., 20.)];
+/// Single numbers of the battle rules.
+pub const POINTS: [(usize, &str, &str, f32, f32); 9] = [
+    (0x1C8, "Points for a hit", "What a player gets for hitting someone of the other team", -10., 10.), (0x1CE, "Points for being hit", "What the player who was hit gets", -10., 10.), (0x1CA, "Points for the last balloon", "What a player gets on top for taking someone's last balloon", -10., 10.), (0x1CC, "Points for losing the last balloon", "What the player without balloons gets", -10., 10.),
+    (0x1D0, "Points for hitting a friend", "What a player gets for hitting someone of the own team", -10., 10.), (0x1D2, "Points for being hit by a friend", "What the player who was hit gets", -10., 10.),
+    (0x716, "Coins lost in a crash", "Share of the player's coins that fall out, of 100", 0., 100.), (0x712, "Coins lost at least", "This many fall out even when the share is smaller", 0., 20.), (0x714, "Coins lost by a bump", "How many fall out when somebody is only knocked about, or are taken by another player", 0., 20.)];
+pub fn i16_at(b: &[u8], o: usize) -> f32 { b.get(o..o + 2).map_or(0., |x| i16::from_be_bytes([x[0], x[1]]) as f32) }
+pub fn cell(table: usize, arena: usize, players: usize) -> usize { table + (arena * 11 + players) * 2 }
+/// What a place in the battle rules is, in words.
+pub fn battle_name(o: usize) -> Option<String> { if let Some(p) = POINTS.iter().find(|p| p.0 == o) { return Some(p.1.into()); } let t = BATTLE.iter().find(|t| (t.0..t.0 + 220).contains(&o) && o % 2 == t.0 % 2)?; let i = (o - t.0) / 2; Some(format!("{}, {}, {} players", t.1, ARENAS[i / 11], i % 11 + 2)) }
 /// The game's own numbers.
-pub struct Base { pub karts: Vec<u8>, pub people: Vec<u8>, pub slots: Vec<Vec<Vec<u8>>> }
+pub struct Base { pub battle: Vec<u8>, pub karts: Vec<u8>, pub people: Vec<u8>, pub slots: Vec<Vec<Vec<u8>>> }
 pub fn slots(b: &[u8]) -> Option<Vec<Vec<Vec<u8>>>> {
     let mut at = 1;
     let mut out = vec![];
@@ -40,6 +55,7 @@ pub fn apply(a: &mut Archive, rules: &BTreeMap<String, f32>) -> Result<(), Strin
             "v" if n(1) < VEHICLES.len() => put(&mut k, n(1), n(2).min(SIZE), *v),
             "c" if n(1) < CHARACTERS.len() => put(&mut c, n(1), n(2).min(SIZE), *v),
             "i" => if let Some(x) = t.get_mut(n(1)).and_then(|t| t.get_mut(n(2))).and_then(|r| r.get_mut(n(3))) { *x = v.max(0.); },
+            "b" if battle_name(n(1)).is_some() => { let mut b = get(a, "minigame.kmg")?; if let Some(x) = b.get_mut(n(1)..n(1).saturating_add(2)) { x.copy_from_slice(&(v.round().clamp(-999., 9999.) as i16).to_be_bytes()); a.set("minigame.kmg", b); } }
             _ => {}
         }
     }
@@ -70,7 +86,7 @@ pub fn apply(a: &mut Archive, rules: &BTreeMap<String, f32>) -> Result<(), Strin
     Ok(())
 }
 #[derive(Default)]
-pub struct Rules { pub base: Option<Result<Base, String>>, tab: usize, vehicle: usize, person: usize, who: usize }
+pub struct Rules { pub base: Option<Result<Base, String>>, pub tab: usize, vehicle: usize, person: usize, who: usize, battle: usize }
 /// Race odds: for the player in Grand Prix, VS and online, then for the computer's drivers.
 pub const WHO: [(&str, &[usize]); 2] = [("Players", &[0, 2, 4]), ("Computer drivers", &[1, 3])];
 pub type Odds = fn(usize, usize) -> f32;
@@ -93,7 +109,7 @@ pub fn ready_made(rules: &mut std::collections::BTreeMap<String, f32>, slots: &[
 impl App {
     pub fn load_rules(&mut self) {
         if self.rules.base.is_some() { return; }
-        let go = || -> Result<Base, String> { let a = Archive::parse(&std::fs::read(self.set.files().join("Race/Common.szs")).map_err(|e| e.to_string())?)?; let g = |n: &str| a.get(n).map(<[u8]>::to_vec).ok_or(format!("{n} is missing")); Ok(Base { karts: g("kartParam.bin")?, people: g("driverParam.bin")?, slots: slots(&g("ItemSlot.bin")?).ok_or("ItemSlot.bin is damaged")? }) };
+        let go = || -> Result<Base, String> { let a = Archive::parse(&std::fs::read(self.set.files().join("Race/Common.szs")).map_err(|e| e.to_string())?)?; let g = |n: &str| a.get(n).map(<[u8]>::to_vec).ok_or(format!("{n} is missing")); Ok(Base { battle: g("minigame.kmg")?, karts: g("kartParam.bin")?, people: g("driverParam.bin")?, slots: slots(&g("ItemSlot.bin")?).ok_or("ItemSlot.bin is damaged")? }) };
         self.rules.base = Some(go());
     }
     pub fn rules_page(&mut self, ui: &mut Ui) {
@@ -102,15 +118,14 @@ impl App {
         if self.cups.open.is_none() { self.look_for_dists(); }
         self.load_rules();
         let Some((file, d)) = &mut self.cups.open else {
-            ui.add_space(80.);
-            ui.vertical_centered(|ui| { title(ui, "Rules belong to a distribution"); if ui.button("Go to Distributions").clicked() { self.page = Page::Cups; } });
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(p().back)).show(ui, |ui| { ui.add_space(80.); ui.vertical_centered(|ui| { title(ui, "Rules belong to a distribution"); if ui.button("Go to Distributions").clicked() { self.page = Page::Cups; } }); });
             return;
         };
         let r = &mut self.rules;
         let b = match r.base.as_ref().unwrap() { Ok(b) => b, Err(e) => { ui.colored_label(q.bad, e); return; } };
         let before = d.rules.clone();
         egui::Panel::left("rules").default_size(290.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| {
-            ui.horizontal(|ui| for (i, n) in ["Items", "Vehicles", "Characters"].iter().enumerate() { if ui.selectable_label(r.tab == i, *n).clicked() { r.tab = i; } });
+            ui.horizontal(|ui| for (i, n) in ["Items", "Vehicles", "Characters", "Battles"].iter().enumerate() { if ui.selectable_label(r.tab == i, *n).clicked() { r.tab = i; } });
             ui.add_space(8.);
             let mut all = d.rules.get("all").copied().unwrap_or(1.);
             if slide(ui, "Everyone's speed", &mut all, 0.5..=1.5, "x").on_hover_text("Makes every vehicle faster or slower. 1.45 feels like 200cc").changed() { if (all - 1.).abs() < 0.005 { d.rules.remove("all"); } else { d.rules.insert("all".into(), all); } }
@@ -124,6 +139,13 @@ impl App {
                 }
                 ui.add_space(8.);
                 if d.rules.keys().any(|k| k.starts_with("i/")) && wide(ui, &format!("{}  The game's own odds", ic::ARROW_COUNTER_CLOCKWISE)).clicked() { d.rules.retain(|k, _| !k.starts_with("i/")); }
+            } else if r.tab == 3 {
+                for (i, n) in BATTLE.iter().map(|b| b.1).chain(["Points and lost coins"]).enumerate() {
+                    let own = d.rules.keys().filter_map(|k| k.strip_prefix("b/")?.parse::<usize>().ok()).any(|o| BATTLE.get(i).map_or(POINTS.iter().any(|p| p.0 == o), |t| (t.0..t.0 + 220).contains(&o)));
+                    if item(ui, [ic::TIMER, ic::TIMER, ic::COINS, ic::COINS, ic::COINS, ic::TROPHY][i], if own { q.accent } else { q.dim }, n, if own { "changed" } else { "" }, r.battle == i).clicked() { r.battle = i; }
+                }
+                ui.add_space(8.);
+                if d.rules.keys().any(|k| k.starts_with("b/")) && wide(ui, &format!("{}  The game's own battles", ic::ARROW_COUNTER_CLOCKWISE)).clicked() { d.rules.retain(|k, _| !k.starts_with("b/")); }
             } else {
                 let (names, sel, key): (Vec<&str>, &mut usize, &str) = if r.tab == 1 { (VEHICLES.to_vec(), &mut r.vehicle, "v") } else { (CHARACTERS.iter().map(|c| c.0).collect(), &mut r.person, "c") };
                 egui::ScrollArea::vertical().id_salt(key).auto_shrink(false).show(ui, |ui| for (i, n) in names.iter().enumerate() {
@@ -161,6 +183,20 @@ impl App {
                     if new != v { for t in tables { let k = format!("i/{t}/{i}/{x}"); if new == b.slots[*t][i][x] as f32 { d.rules.remove(&k); } else { d.rules.insert(k, new); } } }
                     resp.on_hover_text(format!("{name} in place {}: {:.0} of 100", x + 1, share * 100.));
                 }
+            }
+        } else if r.tab == 3 {
+            let set = |d: &mut crate::dist::Dist, o: usize, v: f32| { let k = format!("b/{o}"); if v == i16_at(&b.battle, o) { d.rules.remove(&k); } else { d.rules.insert(k, v); } };
+            let now = |d: &crate::dist::Dist, o: usize| d.rules.get(&format!("b/{o}")).copied().unwrap_or(i16_at(&b.battle, o));
+            if let Some((at, n, tip, low, high)) = BATTLE.get(r.battle).copied() {
+                title(ui, n); note(ui, format!("{tip}. One number for each arena and count of players. Drag a number, or click it and type.")); ui.add_space(8.);
+                let mut all = now(d, at); if slide(ui, "The same everywhere", &mut all, low..=high, "#").changed() { for i in 0..110 { set(d, at + i * 2, all.round()); } } ui.add_space(12.);
+                egui::Grid::new(("battle", at)).num_columns(12).min_col_width(46.).spacing(vec2(6., 6.)).show(ui, |ui| {
+                    ui.label(""); for c in 2..=12 { ui.vertical_centered(|ui| ui.colored_label(q.dim, c.to_string()).on_hover_text(format!("{c} players"))); } ui.end_row();
+                    for (i, a) in ARENAS.iter().enumerate() { ui.label(*a); for c in 0..11 { let o = cell(at, i, c); let mut v = now(d, o); let own = v != i16_at(&b.battle, o); ui.scope(|ui| { if own { ui.visuals_mut().override_text_color = Some(q.accent); } if ui.add_sized(vec2(46., 26.), egui::DragValue::new(&mut v).range(low..=high).fixed_decimals(0).speed(0.2)).changed() { set(d, o, v.round()); } }); } ui.end_row(); }
+                });
+            } else {
+                ui.set_max_width(620.); title(ui, "Points and lost coins"); note(ui, "What a hit is worth in a balloon battle, and what it costs in a coin battle. The same for all arenas."); ui.add_space(8.);
+                for (o, n, tip, low, high) in POINTS { let mut v = now(d, o); let was = i16_at(&b.battle, o); ui.horizontal(|ui| { ui.scope(|ui| { ui.set_width(520.); if slide(ui, n, &mut v, low..=high, "#").on_hover_text(format!("{tip}. The game's own value is {was}")).changed() { set(d, o, v.round()); } }); if v != was && tool(ui, ic::ARROW_COUNTER_CLOCKWISE, false, "Back to the game's own value").clicked() { set(d, o, was); } }); }
             }
         } else {
             let (key, i, data, name) = if r.tab == 1 { ("v", r.vehicle, &b.karts, VEHICLES[r.vehicle]) } else { ("c", r.person, &b.people, CHARACTERS[r.person].0) };
@@ -200,13 +236,14 @@ mod tests {
         let mut k = vec![0; 4 + 36 * SIZE];
         put(&mut k, 22, 0x18, 80.);
         let mut a = Archive::default();
-        a.set("ItemSlot.bin", row); a.set("kartParam.bin", k); a.set("driverParam.bin", vec![0; 4 + 27 * SIZE]);
-        let r = BTreeMap::from([("i/0/7/1".to_owned(), 33.), ("v/22/108".into(), 60.), ("all".into(), 1.5)]);
+        a.set("ItemSlot.bin", row); a.set("kartParam.bin", k); a.set("driverParam.bin", vec![0; 4 + 27 * SIZE]); a.set("minigame.kmg", vec![0; 0x718]);
+        let r = BTreeMap::from([("i/0/7/1".to_owned(), 33.), ("v/22/108".into(), 60.), ("all".into(), 1.5), (format!("b/{}", cell(0x1DC, 9, 10)), 90.), ("b/5".into(), 7.)]);
         apply(&mut a, &r).unwrap();
         let t = slots(a.get("ItemSlot.bin").unwrap()).unwrap();
         assert_eq!(t[0].iter().map(|r| r[1] as u32).sum::<u32>(), 200);
         assert_eq!(t[0].iter().map(|r| r[0]).collect::<Vec<_>>()[..5], [50, 50, 50, 50, 0]);
         assert!(t[0][7][1] > 25);
+        let m = a.get("minigame.kmg").unwrap(); assert_eq!((i16_at(m, 0x1DC + 218), m.iter().filter(|x| **x != 0).count()), (90., 1)); assert_eq!(battle_name(0x1DC + 218).unwrap(), "Time of a coin battle, N64 Skyscraper, 12 players");
         let k = a.get("kartParam.bin").unwrap();
         assert_eq!((f32_at(k, 22, 0x18), f32_at(k, 22, 0x6C)), (120., 60.));
     }

@@ -240,6 +240,7 @@ impl Archive {
         }
         self.entries.insert(at, Entry { path: path.into(), data: Some(data) });
     }
+    pub fn remove(&mut self, path: &str) { self.entries.retain(|e| !(e.data.is_some() && e.path.eq_ignore_ascii_case(path))); }
     /// Uncompressed U8.
     pub fn write(&self) -> Vec<u8> {
         let shift = 1 + self.dot_root as usize;

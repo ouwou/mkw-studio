@@ -13,7 +13,7 @@ Every course, object, road surface, item, vehicle and character has its own page
 The studio needs two things, once: **Dolphin**, the program that plays Wii games on a PC, and **your own copy of Mario Kart Wii**. The first page finds both if they are in the usual places. **Settings**, then **Set up again**, brings that page back.
 - **Dolphin** is free. Use a current version: old ones can't unpack discs or start races directly.
 - **The game** may be a disc image (.wbfs, .iso, .rvz and the like). The studio lets Dolphin unpack it once, which takes 2.6 GB. A folder that's already unpacked works too: it's the one with **files** and **sys** in it.
-- **The American version** (RMCE01) is needed for racing and for distributions, because the code of the other versions is laid out differently. With another one you can still make and change tracks.
+- **The American, European and Japanese versions** (RMCE01, RMCP01, RMCJ01) can do everything. The Korean one can't race or run distributions here, because its code is laid out differently; you can still make and change tracks with it.
 ### The first race
 Without a save file the game goes to its menu instead of the race. So the first time, press A when it asks to make one. After that the race starts again by itself.
 ### Controls
@@ -87,8 +87,24 @@ The picture is as sharp as a real Wii's. **Play** opens the race in Dolphin's ow
 - The .zip does hold every file you changed, and those are partly the game's own. Mind who you send it to.
 - The **version** in its READ ME is the same only for exactly the same files. To play together online, everyone needs the same version, the same game file and the same Dolphin.
 - A friend with the studio can drop the .zip on its window and go on from there.
+- A distribution belongs to one region: the one of the game it was built with.
+### On a real Wii
+**Put on a Wii's memory card** on the **Changes** page writes the distribution onto an SD card the way Riivolution reads it: its list in the folder **riivolution**, its files in a folder of the mod's own. After a change, do it again: only what changed is copied.
+- The Wii needs the Homebrew Channel, Riivolution and the game's own disc of the same region.
+- The card must be FAT32. Anything else on it stays as it is.
+- In Riivolution, switch the distribution on and choose **Launch**.
+- A real Wii has less memory than Dolphin can give. Very large tracks that work in Dolphin may not start there.
+
+## Changing the cups of a Pulsar or LE-CODE mod | config.pul lecode lpar ctgp mkw-sp cup icon track slot
+Many big mods are made with **Pulsar** or **LE-CODE**, which bring their own cups. Drop such a mod's folder on the window and the **Cups** page shows them as they are in the game.
+- Add, rename, move and take away cups, give them a picture, and swap, move or add tracks with their names, slots and music.
+- **Save** writes only what changed into the mod's own files. The first time, what was there is kept beside it, so everything can be put back.
+- **Start** runs the mod in Dolphin to look at the result.
+- Everything else of the mod stays as it is, so its other features keep working.
+- Work on a copy if the mod updates itself: an update may write its own cups again.
 
 ## Why did my track break? | problem crash freeze bug fix help
+The button at the top right of a track says how many things are wrong with it. Each one has a sentence about why it matters, **Show me**, and where the studio knows how, a button that repairs it. **Repair everything** does them all as one step, which you can take back.
 ### The game freezes while loading
 - An object's model file is missing from the track. **Health check** in the editor lists this.
 - The collision is missing or damaged.
@@ -123,7 +139,7 @@ The picture is as sharp as a real Wii's. **Play** opens the race in Dolphin's ow
 - **CT**: custom track. **CTGP** and **CTDX** are large collections of them.
 - **ISO, WBFS, RVZ**: a whole game disc in one file.
 - **Riivolution**: a way to load changed files over the game without changing the disc. Dolphin can do it by itself.
-- **Region**: E is America, P is Europe, J is Japan, K is Korea. This studio works with the American game.
+- **Region**: E is America, P is Europe, J is Japan, K is Korea. This studio works with the first three.
 
 # Making tracks
 
@@ -392,6 +408,9 @@ If several respawn points are set for one place, the game takes the one the chec
 
 ## Battle arenas | battle balloon coin
 Battle arenas have no laps, so checkpoints don't matter. They have a start position for each player and links between CPU points in all directions. The ten arenas are listed under Courses.
+- An arena opens like any track, and **Race** starts a battle on it with two teams. **Battle for coins** switches from balloons to coins.
+- Arenas can stand in a cup of your distribution between normal tracks. Each says for itself whether it's for balloons or coins.
+- **Rules > Battles** has the time, the number of coins and the points for a hit, for every arena and every number of players.
 
 ## Online play | wifi wiimmfi retro rewind
 Nintendo closed its servers in 2014. Fan-run servers took over. Everyone in a room needs the same tracks in the same places, so changed tracks belong on your own distribution among friends, not in the normal rooms.

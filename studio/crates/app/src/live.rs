@@ -79,7 +79,7 @@ pub struct Live {
 impl Live { pub fn job_idle(&self) -> bool { self.job.is_none() } }
 /// A folder of its own for the game's settings and saves, with a copy of the player's save so that everything they unlocked is there.
 pub fn home(set: &crate::settings::Settings) -> PathBuf {
-    let u = std::path::absolute(crate::settings::crash_file().with_file_name("Live game")).unwrap_or_default().join("User"); let end = "Wii/title/00010004/524d4345/data/rksys.dat"; let to = u.join(end);
+    let u = std::path::absolute(crate::settings::crash_file().with_file_name("Live game")).unwrap_or_default().join("User"); let end = &format!("Wii/{}", play::save_end()); let to = u.join(end);
     if !to.is_file() && let Some(from) = [play::save_file(&set.dolphin), crate::settings::crash_file().with_file_name("Test game").join("User").join(end)].iter().find(|p| p.is_file()) { _ = std::fs::create_dir_all(to.parent().unwrap()); _ = std::fs::copy(from, &to); } u
 }
 /// What the keyboard and an Xbox controller hold down.
@@ -111,7 +111,7 @@ impl App {
     pub fn live_go(&mut self, to: Screen) { if self.live.race.take().is_some() { self.live.drive = None; } self.live.trip = Some(Trip::new(to)); self.live.again = false; self.live.chosen = None; }
     pub fn poll_live(&mut self, ctx: &egui::Context) {
         if let Some(r) = finished(&mut self.live.job) {
-            let user = home(&self.set); self.live.saved = user.join("Wii/title/00010004/524d4345/data/rksys.dat").is_file();
+            let user = home(&self.set); self.live.saved = user.join("Wii").join(play::save_end()).is_file();
             let sound = if self.live.quiet || std::env::var_os("MKW_STUDIO_MUTE").is_some() { 0 } else { (self.set.volume * 100.) as u32 };
             match r.and_then(|f| Drive::start(&self.set.dolphin, &f, &user, Some(sound))) { Ok(d) => { self.live.drive = Some(d); self.live.since = Some(Instant::now()); } Err(e) => self.say(ctx, e) }
         }
@@ -132,7 +132,7 @@ impl App {
         let laps = l.race.as_ref().map_or(0, |r| r.laps); if l.race.is_some() { l.hud.take(&d.state()); } let over = l.race.as_ref().is_some_and(|r| r.way != play::Way::Race && l.hud.lap > r.laps as u16);
         let g = l.pads.read().filter(|_| l.pads.fake.is_some() || ctx.input(|i| i.focused)); l.pads.note(g); let again = l.race.is_some() && l.pads.now & 0x20 > 0; let gas = self.set.triggers && l.hud.driving(laps); let (mut on, mut stick) = if l.garage { ([0; 2], [0.; 2]) } else { held(ctx, keys, g, gas) }; let up = l.since.map_or(0., |s| s.elapsed().as_secs_f32());
         // the very first start makes a save file, which wants to be agreed to
-        if !l.saved { if up < 45. && (up * 2.) as u32 % 3 == 0 { on[1] |= 0x40; } let f = home(&self.set).join("Wii/title/00010004/524d4345/data/rksys.dat"); anew = std::fs::metadata(f).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))); }
+        if !l.saved { if up < 45. && (up * 2.) as u32 % 3 == 0 { on[1] |= 0x40; } let f = home(&self.set).join("Wii").join(play::save_end()); anew = std::fs::metadata(f).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))); }
         // the flight over the track is skipped
         if l.race.is_some() && !l.hud.begun && l.section.is_some() { (on, stick) = (if up % 0.8 < 0.12 { bits("A") } else { [0; 2] }, [0.; 2]); }
         let late = l.race.is_some() && l.hud.late(up); let lost = l.hud.again.is_some_and(|t| t.elapsed().as_secs() > 15); if l.saved && let Some(t) = &mut l.trip { let (b, end) = t.step(d); on = b; match end { Some(true) => { l.place = t.to.name; l.trip = None; } Some(false) => if l.again { l.trip = None; l.again = false; stuck = true; } else { l.again = true; anew = true; }, None => {} } }

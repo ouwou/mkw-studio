@@ -28,7 +28,7 @@ pub struct Changes {
     pub all: Vec<Change>, job: Option<Job<Res<(Vec<Change>, Dist)>>>, at: Arc<compare::Progress>, sides: Option<Arc<Sides>>, /** What the list was made from. */ made: Option<Dist>, pub stale: bool,
     pub kind: Option<Kind>, find: String, pub sel: Option<String>, marks: HashSet<String>, wipe: f32, yaw: f32,
     painter: Option<Arc<Painter>>, pub pics: HashMap<Want, Res<egui::TextureHandle>>, waiting: HashSet<Want>, tint: [f32; 3], undo: Vec<Before>, redo: Vec<Before>, words: Option<(String, String)>, own: Option<[[[u8; 4]; 3]; 6]>,
-    open: Option<Job<Res<share::Opened>>>, pack: Option<Job<Res<(PathBuf, String)>>>, pub steps: Arc<Progress>, pub notes: Vec<String>, hold: bool,
+    open: Option<Job<Res<share::Opened>>>, pack: Option<Job<Res<(PathBuf, String)>>>, card: Option<Job<Res<share::OnCard>>>, pub steps: Arc<Progress>, pub notes: Vec<String>, hold: bool,
 }
 struct Before { at: PathBuf, dist: Dist, files: Vec<(PathBuf, Option<Vec<u8>>)> }
 impl Drop for Changes { fn drop(&mut self) { if let Some(p) = &self.painter { p.end.store(true, Relaxed); p.bell.notify_all(); } } }
@@ -51,9 +51,10 @@ impl App {
         if let Some(r) = finished(&mut self.changes.job) { match r { Ok((l, d)) => { let c = &mut self.changes; c.sides = Some(Arc::new(Sides::of(&d, &self.set.game))); c.made = Some(d); c.all = l; if c.wipe == 0. { c.wipe = 0.5; } let keys: HashSet<String> = c.all.iter().map(Change::key).collect(); c.marks.retain(|k| keys.contains(k)); if c.sel.as_ref().is_some_and(|s| !keys.contains(s)) { c.sel = None; } } Err(e) => { self.changes.made = self.cups.open.as_ref().map(|o| o.1.clone()); self.say(ctx, e); } } }
         if let Some(r) = finished(&mut self.changes.open) { match r { Ok(o) => { self.changes.notes = o.notes; self.dists_changed(); self.look_for_dists(); self.open_dist(o.file); (self.changes.kind, self.changes.sel) = (None, None); self.changes.stale = true; self.page = Page::Changes; self.say(ctx, format!("Opened {}: {} tracks, {} changed files. Yours to change now", o.name, o.tracks, o.files)); } Err(e) => self.say(ctx, e) } }
         if let Some(r) = finished(&mut self.changes.pack) { match r { Ok((p, s)) => { self.say(ctx, format!("Packed. Version {s}")); _ = std::process::Command::new("explorer").arg("/select,").arg(p).spawn(); } Err(e) => self.say(ctx, e) } }
+        if let Some(r) = finished(&mut self.changes.card) { match r { Ok(r) => self.say(ctx, format!("On the card: {} files copied, {} were there already. {}", r.copied, r.same, if r.riivolution { "In the Wii, start Riivolution and choose the mod" } else { "The card has no Riivolution yet: it belongs into apps/riivolution" })), Err(e) => self.say(ctx, e) } }
         let c = &mut self.changes; if let Some(p) = &c.painter { for (w, r) in std::mem::take(&mut *p.done.lock().unwrap()) { if !c.waiting.remove(&w) { continue; } let r = r.map(|i| ctx.load_texture(format!("{w:?}"), egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw()), egui::TextureOptions::LINEAR)); c.pics.insert(w, r); } }
     }
-    pub fn changes_busy(&self) -> bool { self.changes.job.is_some() || self.changes.open.is_some() || self.changes.pack.is_some() || !self.changes.waiting.is_empty() }
+    pub fn changes_busy(&self) -> bool { self.changes.job.is_some() || self.changes.open.is_some() || self.changes.pack.is_some() || self.changes.card.is_some() || !self.changes.waiting.is_empty() }
     /// Somebody's finished mod becomes a distribution of its own.
     pub fn open_mod(&mut self, ctx: &egui::Context, from: PathBuf) {
         if self.changes.open.is_some() { return; } let (lib, game) = (self.set.library.clone(), self.set.game.clone()); self.changes.steps = Default::default(); let at = self.changes.steps.clone(); self.page = Page::Changes;
@@ -63,6 +64,10 @@ impl App {
         self.keep_shared(ctx); let Some((_, d)) = self.cups.open.clone() else { return }; if self.changes.pack.is_some() { return; } let Some(to) = rfd::FileDialog::new().set_file_name(format!("{}.zip", dist::folder(&d.name))).add_filter("Package", &["zip"]).save_file() else { return };
         let (game, pics, o) = (self.set.game.clone(), self.set.library.join("previews"), self.set.play.clone()); let out = std::path::absolute(self.set.output.join(dist::folder(&d.name))).unwrap_or_default(); self.changes.steps = Default::default(); let at = self.changes.steps.clone();
         self.changes.pack = Some(Job::start(ctx, "Packing", move || { dist::build(&d, &game, &pics, &out, &o, &at)?; let s = share::pack(&d, &out, &to, &at)?; Ok((to, s)) }));
+    }
+    pub fn to_card(&mut self, ctx: &egui::Context, to: PathBuf) {
+        self.keep_shared(ctx); let Some((_, d)) = self.cups.open.clone() else { return }; if self.changes.card.is_some() { return; } let (game, pics, o) = (self.set.game.clone(), self.set.library.join("previews"), self.set.play.clone()); let out = std::path::absolute(self.set.output.join(dist::folder(&d.name))).unwrap_or_default(); self.changes.steps = Default::default(); let at = self.changes.steps.clone();
+        self.changes.card = Some(Job::start(ctx, "Putting it on the card", move || { dist::build(&d, &game, &pics, &out, &o, &at)?; share::to_card(&d, &out, &to, &at) }));
     }
     fn refresh_changes(&mut self, ctx: &egui::Context) {
         let c = &mut self.changes; let Some((_, d)) = &self.cups.open else { return }; if c.job.is_some() || !c.stale && c.made.as_ref() == Some(d) || ctx.input(|i| i.pointer.any_down()) { return; }
@@ -111,23 +116,26 @@ impl App {
     }
     fn hear_change(&mut self, ctx: &egui::Context, c: &Change, after: bool) { let (Some(s), Some((_, d))) = (self.changes.sides.clone(), self.cups.open.clone()) else { return }; let c = c.clone(); self.hear_made(ctx, move || { let x = compare::sound(&c, &s, &d, after)?; let o = x.outline(500); Ok((PathBuf::from(c.key()).join(if after { "after" } else { "before" }), x, o)) }); }
     pub fn changes_page(&mut self, ui: &mut Ui) {
-        let q = p(); let ctx = ui.ctx().clone(); self.look_for_dists(); self.refresh_changes(&ctx); let mut bring = None; let mut give = false;
+        let q = p(); let ctx = ui.ctx().clone(); self.look_for_dists(); self.refresh_changes(&ctx); let mut bring = None; let mut give = false; let mut onto = None;
         egui::Panel::left("change kinds").default_size(270.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| {
             let now = self.cups.open.as_ref().map(|o| o.1.name.clone()).unwrap_or_default(); let mut go = None;
             egui::ComboBox::from_id_salt("dists here").width(ui.available_width()).selected_text(RichText::new(if now.is_empty() { "No distribution yet" } else { &now }).font(bold(15.))).show_ui(ui, |ui| for p in &self.cups.list { if ui.selectable_label(self.cups.open.as_ref().is_some_and(|o| &o.0 == p), crate::library::label(p)).clicked() { go = Some(p.clone()); } });
             if let Some(p) = go { self.open_dist(p); self.forget_files(); }
             ui.add_space(4.); if wide(ui, &format!("{}  Open a finished mod", ic::FOLDER_OPEN)).on_hover_text("Somebody else's: a .zip, or a folder. Everything is copied, and then you can change it like your own. Dropping it on the window does the same").clicked() { bring = Some(true); }
             if self.cups.open.is_some() && wide(ui, &format!("{}  Pack for a friend", ic::PACKAGE)).on_hover_text("One .zip that starts with a double click. Your friend brings their own copy of the game").clicked() { give = true; }
+            if self.cups.open.is_some() { let b = wide(ui, &format!("{}  Put on a Wii's memory card", ic::GAME_CONTROLLER)).on_hover_text("For a real Wii with the Homebrew Channel and Riivolution. The next time only what changed is copied"); egui::Popup::menu(&b).show(|ui| { let l = share::cards(); if l.is_empty() { note(ui, "No memory card is plugged in."); }
+                for c in l { if ui.add_enabled(c.fits, egui::Button::new(format!("{}  {}   {} MB free{}", c.at.display(), c.name, c.free >> 20, if c.fits { "" } else { "   (a Wii needs FAT32)" }))).clicked() { onto = Some(c.at); ui.close(); } }
+                if ui.button("Another folder…").on_hover_text("To copy it to the card yourself").clicked() { onto = rfd::FileDialog::new().pick_folder(); ui.close(); } }); }
             ui.add_space(8.); let c = &mut self.changes; let mut n: HashMap<Kind, usize> = HashMap::new(); for x in &c.all { *n.entry(x.kind).or_default() += 1; }
             if item(ui, ic::STACK, q.accent, "Everything", &c.all.len().to_string(), c.kind.is_none()).clicked() { c.kind = None; } for k in Kind::ALL { let m = n.get(&k).copied().unwrap_or(0); if (m > 0 || k == Kind::Colour) && item(ui, sign(k), q.accent, k.name(), &m.to_string(), c.kind == Some(k)).clicked() { c.kind = Some(k); c.sel = None; } }
             for n in &c.notes { ui.add_space(6.); note(ui, n.clone()); }
         });
-        if let Some(zip) = bring { _ = zip; if let Some(f) = pick_mod() { self.open_mod(&ctx, f); } } if give { self.pack_mod(&ctx); }
+        if let Some(zip) = bring { _ = zip; if let Some(f) = pick_mod() { self.open_mod(&ctx, f); } } if give { self.pack_mod(&ctx); } if let Some(to) = onto { self.to_card(&ctx, to); }
         egui::Panel::right("change side").default_size(430.).size_range(320.0..=900.0).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.change_side(ui, &ctx)));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(q.back).inner_margin(14)).show(ui, |ui| self.change_list(ui, &ctx));
     }
     fn change_list(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let q = p(); let busy = if let Some(j) = &self.changes.open { Some((j.name.clone(), true)) } else if let Some(j) = &self.changes.pack { Some((j.name.clone(), true)) } else if self.changes.job.is_some() && self.changes.all.is_empty() { Some(("Comparing with the game".into(), false)) } else { None };
+        let q = p(); let busy = if let Some(j) = &self.changes.open { Some((j.name.clone(), true)) } else if let Some(j) = &self.changes.pack { Some((j.name.clone(), true)) } else if let Some(j) = &self.changes.card { Some((j.name.clone(), true)) } else if self.changes.job.is_some() && self.changes.all.is_empty() { Some(("Comparing with the game".into(), false)) } else { None };
         if let Some((n, steps)) = busy { ctx.request_repaint_after(std::time::Duration::from_millis(60)); let (a, b, w) = if steps { let s = &self.changes.steps; (s.done.load(Relaxed), s.all.load(Relaxed), s.what.lock().unwrap().clone()) } else { let s = &self.changes.at; (s.done.load(Relaxed), s.all.load(Relaxed), String::new()) };
             let r = ui.available_rect_before_wrap(); ui.painter().text(r.center() - vec2(0., 30.), Align2::CENTER_CENTER, if w.is_empty() { n } else { format!("{n}. {w}") }, bold(18.), q.text); let bar = Rect::from_center_size(r.center() + vec2(0., 6.), vec2(320., 8.)); ui.painter().rect_filled(bar, 4., q.raised); let k = if b == 0 { 0. } else { a as f32 / b as f32 }; ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(320. * k, 8.)), 4., q.accent); return; }
         if self.cups.open.is_none() || self.changes.all.is_empty() { let r = ui.available_rect_before_wrap(); ui.painter().text(r.center() - vec2(0., 14.), Align2::CENTER_CENTER, if self.cups.open.is_none() { "Open a finished mod, or make a distribution" } else { "Nothing is different from the game yet" }, bold(20.), q.text); ui.painter().text(r.center() + vec2(0., 14.), Align2::CENTER_CENTER, "Drop somebody's mod here (a .zip or a folder) to see everything it does", body(14.), q.dim); return; }

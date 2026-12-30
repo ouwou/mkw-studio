@@ -9,6 +9,7 @@ use crate::{compare::{self, Change, Kind, Sides}, dist::{self, COLOUR_OF}, drive
 
 pub const TOOLS: &[Tool] = &[
     Tool { name: "mod_open", about: "Opens a finished mod of somebody else as a distribution that can be changed like any other: a build of this studio, anything made for Riivolution, a folder of changed game files, or a .zip of these. Everything is copied; the original stays as it is.", args: &[("from", "string!", "Full path of the folder or .zip")], reads: false, run: open },
+    Tool { name: "mod_card", about: "Builds the open distribution and puts it on a memory card (or any folder) for a real Wii with Riivolution: the list goes to /riivolution, the files to a folder of the mod's own. A second time only what changed is copied. Without \"to\": which cards are plugged in.", args: &[("to", "string", "Full path of the card, like E:\\")], reads: false, run: card },
     Tool { name: "mod_share", about: "Builds the open distribution and packs it as a .zip that a friend unpacks and starts with a double click. They bring their own copy of the game. Answers with a version sign: everyone who plays together online needs the same one.", args: &[("to", "string!", "Full path of the .zip to write")], reads: false, run: pack },
     Tool { name: "changes", about: "Everything the open distribution changes, compared with the game itself: characters, vehicles, items, menu screens and pictures, letters, texts, songs, sounds, videos, rules, colours, code. The same thing in many files is one change.", args: &[("kind", "string", "Only one kind, like Characters or \"Menu pictures\"; without it and without find you get how many there are of each"), ("find", "string", "Words in the name, texts or file"), ("from", "integer", "Where to go on"), ("count", "integer", "How many, 40 if left out")], reads: true, run: list },
     Tool { name: "change_look", about: "Shows a change: the game's own on the left, the distribution's on the right.", args: &[("change", "string!", "Its id from changes"), ("turn", "number", "For models: degrees to turn them, 30 if left out")], reads: true, run: look },
@@ -25,6 +26,11 @@ fn open(d: &mut Desk, a: A) -> Res<Out> {
 fn pack(d: &mut Desk, a: A) -> Res<Out> {
     d.game_ready()?; let to = a.path("to")?; if !share::is_package(&to) { return Err("\"to\" should end in .zip.".into()); } let x = game::open(d)?.1.clone(); let out = d.set.output.join(dist::folder(&x.name)); let o = d.set.play.clone(); let b = game::build(d, &x, &out, &o)?; let s = share::pack(&x, &out, &to, &Default::default())?;
     Ok(json!({"file": to, "version_sign": s, "megabytes": to.metadata().map_or(0, |m| m.len() >> 20), "tracks": b.tracks, "left_out": b.left_out}).into())
+}
+fn card(d: &mut Desk, a: A) -> Res<Out> {
+    if !a.has("to") { return Ok(json!({"cards": share::cards().iter().map(|c| json!({"at": c.at, "name": c.name, "a_wii_can_read_it": c.fits, "free_megabytes": c.free >> 20})).collect::<Vec<_>>()}).into()); }
+    d.game_ready()?; let to = a.path("to")?; let x = game::open(d)?.1.clone(); let out = d.set.output.join(dist::folder(&x.name)); let o = d.set.play.clone(); let b = game::build(d, &x, &out, &o)?; let r = share::to_card(&x, &out, &to, &Default::default())?;
+    Ok(json!({"list": to.join("riivolution").join(format!("{}.xml", dist::folder(&x.name))), "copied": r.copied, "already_there": r.same, "taken_away": r.gone, "megabytes_copied": r.bytes >> 20, "tracks": b.tracks, "left_out": b.left_out, "riivolution_is_on_the_card": r.riivolution, "next": "Put the card in the Wii, start Riivolution from the Homebrew Channel, choose the mod and Launch."}).into())
 }
 fn list(d: &mut Desk, a: A) -> Res<Out> {
     let all = found(d)?; if !a.has("kind") && !a.has("find") { let n: serde_json::Map<_, _> = Kind::ALL.into_iter().filter_map(|k| { let n = all.iter().filter(|c| c.kind == k).count(); (n > 0).then(|| (k.name().to_owned(), n.into())) }).collect(); return Ok(json!({"changes": n}).into()); }

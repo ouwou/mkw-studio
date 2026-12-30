@@ -6,7 +6,7 @@ use mkw_formats::{archive::Archive, kmp::{self, Field, Kind, get_f32, get_u16, g
 use serde_json::{Map, Value, json};
 
 use super::{A, Desk, Out, Res, Tool, colour, fits, hex, part, place, round, vec3 as v3};
-use crate::{actors, course::{Course, Pick, Tag, group_of, in_common, obj_name}, maker, play::SLOTS};
+use crate::{actors, course::{Course, Pick, Tag, group_of, in_common, obj_name}, maker};
 
 const TAGS: [&Tag; 15] = [b"KTPT", b"ENPT", b"ENPH", b"ITPT", b"ITPH", b"CKPT", b"CKPH", b"GOBJ", b"POTI", b"AREA", b"CAME", b"JGPT", b"CNPT", b"MSPT", b"STGI"];
 const SECTIONS: &str = "Start position, CPU path points, CPU path groups, Item path points, Item path groups, Checkpoints, Checkpoint groups, Objects, Routes, Areas, Cameras, Respawn points, Cannon targets, Battle finish points, Track settings (or the four-letter names)";
@@ -132,7 +132,7 @@ fn object_place(d: &mut Desk, a: A) -> Res<Out> {
         for (n, v) in a.get("settings").and_then(Value::as_object).into_iter().flatten() { match put_setting(&mut r, n, v) { Some(Ok(())) => {} e => { c.step(true); c.redo.clear(); return Err(e.and_then(Result::err).unwrap_or_else(|| format!("{} has no setting \"{n}\".", o.label))); } } } out.push(place(p)); c.doc.kmp.rows_mut(b"GOBJ").push(r);
     }
     let lost = bring(d, &o.files)?; let c = d.course()?; let slot = crate::dist::slot_for(&c.doc.kmp);
-    Ok(json!({"added": o.label, "rows": [first, first + at.len() - 1], "at": out, "without_ground_below": lost_ground, "missing_files": lost, "only_works_where": crate::guide::bound(id), "track_stands_in_for": SLOTS[slot as usize].0, "needs_a_route": (route == 0xFFFF && o.settings.values().any(|s| s.label.to_lowercase().contains("route"))).then_some("Maybe: see object_find")}).into())
+    Ok(json!({"added": o.label, "rows": [first, first + at.len() - 1], "at": out, "without_ground_below": lost_ground, "missing_files": lost, "only_works_where": crate::guide::bound(id), "track_stands_in_for": crate::dist::slot_name(slot as u8), "needs_a_route": (route == 0xFFFF && o.settings.values().any(|s| s.label.to_lowercase().contains("route"))).then_some("Maybe: see object_find")}).into())
 }
 fn object_model(d: &mut Desk, a: A) -> Res<Out> {
     let id = which(a.get("object").unwrap())?; let common = d.set.files().join("Race/Common.szs"); d.course()?; d.parts(); let c = d.c.as_ref().unwrap(); let label = objects::get(id).map_or("", |o| &o.label).to_lowercase(); let old = actors::object_file(c, d.parts.as_ref().unwrap(), &common, id)?;

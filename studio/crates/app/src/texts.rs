@@ -43,8 +43,7 @@ impl App {
         self.load_texts(&ctx); self.poll_text_want();
         if self.cups.open.is_none() { self.look_for_dists(); }
         let Some((file, d)) = &mut self.cups.open else {
-            ui.add_space(80.);
-            ui.vertical_centered(|ui| { title(ui, "Texts belong to a distribution"); note(ui, "The game's own files are never changed. Make a distribution first, then change its words here."); if ui.button("Go to Distributions").clicked() { self.page = Page::Cups; } });
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(p().back)).show(ui, |ui| { ui.add_space(80.); ui.vertical_centered(|ui| { title(ui, "Texts belong to a distribution"); note(ui, "The game's own files are never changed. Make a distribution first, then change its words here."); if ui.button("Go to Distributions").clicked() { self.page = Page::Cups; } }); });
             return;
         };
         let files = self.set.files(); let main = tongue(&files); let t = &mut self.texts; let (only, here) = (t.only, t.only.unwrap_or(main));

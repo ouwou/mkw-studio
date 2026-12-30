@@ -11,14 +11,14 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::course::Course;
-use crate::play::{self, CODE, JOIN, SLOTS, jump};
+use crate::play::{self, CODE, JOIN, jump};
 use crate::vfs::write_safely;
 
 #[path = "../../../engine/words.rs"]
 #[allow(dead_code)]
 mod words;
 /// The in-game browser, built from studio/engine.
-const ENGINE: &[u8] = include_bytes!("../engine.bin");
+const ENGINES: [&[u8]; 3] = [include_bytes!("../engine-E.bin"), include_bytes!("../engine-P.bin"), include_bytes!("../engine-J.bin")];
 pub const ENGINE_AT: u32 = 0x935D_8000;
 const MEMORY_END: u32 = 0x935E_0000;
 const PIC: (u32, u32) = (320, 176);
@@ -33,7 +33,7 @@ const TOP: u32 = CODE + 0x260;
 pub const AUTO: u8 = 255;
 /// Objects that only behave on one course, found by comparing the slots of 3,661 finished tracks.
 pub fn slot_for(k: &Kmp) -> u8 {
-    let has = |l: &[u16]| k.rows(b"GOBJ").iter().any(|r| l.contains(&mkw_formats::kmp::get_u16(r, 0)));
+    if crate::play::arena(k) { return 33; } let has = |l: &[u16]| k.rows(b"GOBJ").iter().any(|r| l.contains(&mkw_formats::kmp::get_u16(r, 0)));
     [(&[316, 367, 368, 396, 399][..], 25), (&[23], 27), (&[206, 234], 31), (&[607], 6), (&[114, 420], 21)].iter().find(|x| has(x.0)).map_or(8, |x| x.1)
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -45,8 +45,11 @@ pub struct Entry {
     /// 0 keeps what the track says.
     pub laps: u8,
     pub music: Option<PathBuf>,
+    /// An arena for collecting coins instead of popping balloons.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub coins: bool,
 }
-impl Default for Entry { fn default() -> Self { Self { file: PathBuf::new(), name: String::new(), by: String::new(), tags: vec![], slot: AUTO, laps: 0, music: None } } }
+impl Default for Entry { fn default() -> Self { Self { file: PathBuf::new(), name: String::new(), by: String::new(), tags: vec![], slot: AUTO, laps: 0, music: None, coins: false } } }
 #[derive(Clone, Default, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct Cup { pub name: String, pub tracks: Vec<Entry> }
@@ -175,10 +178,14 @@ pub const COLOUR_OF: [&str; 6] = ["Shared by all players", "Player 1", "Player 2
 const ROOM: u32 = 0x8054_DEF8;
 fn room_for(large: u32) -> Option<u32> { (large > 0x4_B000).then(|| 0x3FA0_0000 | (large + 0x5000).div_ceil(0x1_0000).min(0x7FFF)) }
 pub fn code_key(at: u32) -> String { format!("{at:08X}") }
+/// The name of a place in this version's code. The colours are called as on the American disc, so they fit every version; the rest only fits its own.
+fn code_name(at: u32) -> String { let own = play::at(COLOURS); if (own..own + 0x90).contains(&at) { code_key(at - own + COLOURS) } else if play::region() == 0 { code_key(at) } else { format!("{at:08X}@{}", play::REGIONS[play::region()].0) } }
+/// Where that is in this version of the game; nothing if it's for another one.
+pub fn code_at(k: &str) -> Result<Option<u32>, String> { let (n, r) = k.split_once('@').map_or((k, 'E'), |(n, r)| (n, r.chars().next().unwrap_or('E'))); let at = u32::from_str_radix(n, 16).ok().filter(|a| a % 4 == 0 && *a >= 0x8050_0000).ok_or_else(|| format!("{k} isn't a place in the game's code"))?; if r == 'E' && (COLOURS..COLOURS + 0x90).contains(&at) { return Ok(Some(at - COLOURS + play::at(COLOURS))); } Ok((r == play::REGIONS[play::region()].0).then_some(at)) }
 /// The words of one colour, as the game stores them.
 fn colour_words(c: [u8; 4]) -> [u32; 2] { [(c[0] as u32) << 16 | c[1] as u32, (c[2] as u32) << 16 | c[3] as u32] }
 /// The game's own colours of players in menus.
-pub fn colours_of(game: &Path) -> Option<[[[u8; 4]; 3]; 6]> { let b = std::fs::read(game.join("files/rel/StaticR.rel")).ok()?; let at = play::in_file(COLOURS); let b = b.get(at..at + 0x90)?; Some(std::array::from_fn(|s| std::array::from_fn(|c| std::array::from_fn(|k| b[s * 24 + c * 8 + k * 2 + 1])))) }
+pub fn colours_of(game: &Path) -> Option<[[[u8; 4]; 3]; 6]> { let b = std::fs::read(game.join("files/rel/StaticR.rel")).ok()?; let at = play::in_file(play::at(COLOURS)); let b = b.get(at..at + 0x90)?; Some(std::array::from_fn(|s| std::array::from_fn(|c| std::array::from_fn(|k| b[s * 24 + c * 8 + k * 2 + 1])))) }
 impl Dist {
     /// The colours of players in menus as this distribution has them.
     pub fn colours(&self, own: &[[[u8; 4]; 3]; 6]) -> [[[u8; 4]; 3]; 6] { std::array::from_fn(|s| std::array::from_fn(|c| { let w: [u32; 2] = std::array::from_fn(|i| self.code.get(&code_key(COLOURS + (s * 24 + c * 8 + i * 4) as u32)).copied().unwrap_or(colour_words(own[s][c])[i])); [(w[0] >> 16) as u8, w[0] as u8, (w[1] >> 16) as u8, w[1] as u8] })) }
@@ -188,11 +195,11 @@ impl Dist {
 pub fn code_back(game: &Path, theirs: &[u8], large: u32) -> Result<BTreeMap<String, u32>, String> {
     let own = std::fs::read(game.join("files/rel/StaticR.rel")).map_err(|e| e.to_string())?; if own.len() != theirs.len() { return Err("Its game code was put together in another way, so changes to the code weren't taken over.".into()); }
     let mut ours = vec![]; for r in [false, true] { let mut b = own.clone(); play::patch_rel(&mut b, r, 0)?; ours.push(b); } let w = |b: &[u8], i: usize| u32::from_be_bytes(b[i..i + 4].try_into().unwrap());
-    let l: BTreeMap<String, u32> = (0..own.len() / 4 * 4).step_by(4).filter(|i| w(&own, *i) != w(theirs, *i) && ours.iter().all(|o| w(o, *i) == w(&own, *i))).map(|i| (code_key(play::in_memory(i)), w(theirs, i))).filter(|(k, v)| *k != code_key(ROOM) || room_for(large).is_none_or(|r| r > *v)).collect();
+    let l: BTreeMap<String, u32> = (0..own.len() / 4 * 4).step_by(4).filter(|i| w(&own, *i) != w(theirs, *i) && ours.iter().all(|o| w(o, *i) == w(&own, *i))).map(|i| (code_name(play::in_memory(i)), w(theirs, i))).filter(|(k, v)| *k != code_name(play::at(ROOM)) || room_for(large).is_none_or(|r| r > *v)).collect();
     if l.len() > 4000 { return Err("It has a game code of its own, so changes to the code weren't taken over.".into()); } Ok(l)
 }
 /// A song file as the game needs it; other kinds of sound are converted.
-fn song(p: &Path) -> Result<Vec<u8>, String> {
+pub fn song(p: &Path) -> Result<Vec<u8>, String> {
     let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
     if b.starts_with(b"RSTM") { mkw_formats::brstm::Song::parse(&b)?; return Ok(b); }
     mkw_audio::Sound::open(p)?.pack()
@@ -322,7 +329,7 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), 
     let mut t = vec![];
     for (i, r) in rows.iter().enumerate() {
         for s in [&r.e.name, &r.e.by, &tagged[i]] { t.extend(text(&mut out, s).to_be_bytes()); }
-        t.extend([if r.e.slot == AUTO { r.k.slot } else { r.e.slot.min(31) }, if r.e.laps > 0 { r.e.laps } else { r.k.laps }, if r.k.pic { 4 } else { 0 } | if r.song.is_some() { if d.steady { 1 } else { 3 } } else { 0 }, 0]);
+        t.extend([if r.e.slot == AUTO { r.k.slot } else { r.e.slot.min(41) }, if r.e.laps > 0 { r.e.laps } else { r.k.laps }, if r.k.pic { 4 } else { 0 } | if r.song.is_some() { if d.steady { 1 } else { 3 } } else { 0 } | (r.e.coins as u8) << 3, 0]);
         for v in [r.k.n, r.song.unwrap_or(0)] { t.extend((v as u16).to_be_bytes()); }
         t.extend([0; 4]);
     }
@@ -350,18 +357,20 @@ fn loader(o: &play::Options, engine: u32, below: u32) -> Vec<u8> {
     let (hi, lo) = (|a: u32| a >> 16, |a: u32| a & 0xFFFF);
     let set = |r: u32, a: u32| [0x3C00_0000 | r << 21 | hi(a), 0x6000_0000 | r << 21 | r << 16 | lo(a)];
     let mut c: Vec<u32> = vec![0x9421_FFE0, 0x7C08_02A6, 0x9001_0024];
+    // where the console says its second memory ends: with less than expected there's no room for the engine
+    c.extend([0x3D80_8000, 0x818C_3128, 0x3D60_0000 | hi(MEMORY_END), 0x7C0C_5840]); let small = c.len(); c.push(0);
     let call = |c: &mut Vec<u32>, to: u32| c.push(jump(LOAD + c.len() as u32 * 4, to, true));
-    c.extend(set(3, PATH)); c.extend(set(4, INFO)); call(&mut c, 0x8015_E21C);
+    c.extend(set(3, PATH)); c.extend(set(4, INFO)); call(&mut c, play::at(0x8015_E21C));
     c.push(0x2C03_0000);
     let skip = c.len();
     c.push(0);
-    c.extend(set(3, ENGINE_AT)); c.extend(set(4, engine)); call(&mut c, 0x801A_1560);
-    c.extend(set(3, INFO)); c.extend(set(4, ENGINE_AT)); c.extend(set(5, engine)); c.extend([0x38C0_0000, 0x38E0_0002]); call(&mut c, 0x8015_E794);
-    c.extend(set(3, ENGINE_AT)); c.extend(set(4, engine)); call(&mut c, 0x801A_1670);
+    c.extend(set(3, ENGINE_AT)); c.extend(set(4, engine)); call(&mut c, play::at(0x801A_1560));
+    c.extend(set(3, INFO)); c.extend(set(4, ENGINE_AT)); c.extend(set(5, engine)); c.extend([0x38C0_0000, 0x38E0_0002]); call(&mut c, play::at(0x8015_E794));
+    c.extend(set(3, ENGINE_AT)); c.extend(set(4, engine)); call(&mut c, play::at(0x801A_1670));
     // too far for a plain branch
     c.extend(set(12, ENGINE_AT + 16)); c.extend([0x7D89_03A6, 0x4E80_0421]);
     c.extend([0x7C60_1B78, 0x4800_0008]);
-    c[skip] = 0x4182_0000 | (c.len() - skip) as u32 * 4;
+    c[skip] = 0x4182_0000 | (c.len() - skip) as u32 * 4; c[small] = 0x4180_0000 | (c.len() - small) as u32 * 4;
     // no engine: the title screen as usual
     c.extend([0x3800_003F, 0x8061_0024, 0x7C68_03A6, 0x3821_0020, 0x4E80_0020]);
     let mut out = vec![0u8; 0x280];
@@ -371,7 +380,7 @@ fn loader(o: &play::Options, engine: u32, below: u32) -> Vec<u8> {
     put(LOAD, &c);
     // the game asks where its second memory ends: a little lower than before
     let cut = (MEMORY_END - below).div_ceil(0x1_0000);
-    put(TOP, &[0x806D_9CBC, 0x3C63_0000 | (0x1_0000 - cut), 0x4E80_0020]);
+    put(TOP, &[0x806D_9CBC, 0x3D80_0000 | hi(MEMORY_END), 0x7C03_6040, 0x4D80_0020, 0x3C63_0000 | (0x1_0000 - cut), 0x4E80_0020]);
     out[(PATH - CODE) as usize..][..19].copy_from_slice(b"/studio/engine.bin\0");
     out
 }
@@ -450,7 +459,7 @@ pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Optio
     let (table, signs) = pack(d, &rows, o)?;
     let at = (ENGINE_AT - table.len() as u32 - PICS) & !31;
     if MEMORY_END - at > 0x40_0000 { return Err("The track names need too much of the Wii's memory.".into()); }
-    let mut engine = ENGINE.to_vec();
+    let mut engine = ENGINES[play::region()].to_vec();
     engine.resize(engine.len().next_multiple_of(32), 0);
     engine[4..8].copy_from_slice(&at.to_be_bytes());
     engine[8..12].copy_from_slice(&(table.len() as u32).to_be_bytes());
@@ -458,9 +467,9 @@ pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Optio
     write_safely(&out.join(format!("pack{live}.bin")), &table)?;
     write_safely(&out.join(format!("engine{live}.bin")), &engine)?; if !o.live { write_safely(&out.join("letters.txt"), signs.as_bytes())?; }
     let mut rel = std::fs::read(game.join("files/rel/StaticR.rel")).map_err(|e| format!("Couldn't read the game's code: {e}"))?;
-    play::patch_rel(&mut rel, o.pad.wii_remote(), jump(0x8060_408C, LOAD, true))?;
-    if let Some(w) = room_for(large) { rel[play::in_file(ROOM)..][..4].copy_from_slice(&w.to_be_bytes()); }
-    for (k, v) in &d.code { let at = u32::from_str_radix(k, 16).ok().filter(|a| a % 4 == 0 && *a >= 0x8050_0000).map(play::in_file).ok_or_else(|| format!("{k} isn't a place in the game's code"))?; rel.get_mut(at..at + 4).ok_or_else(|| format!("{k} isn't a place in the game's code"))?.copy_from_slice(&v.to_be_bytes()); }
+    play::patch_rel(&mut rel, o.pad.wii_remote(), jump(play::at(0x8060_408C), LOAD, true))?;
+    if let Some(w) = room_for(large) { rel[play::in_file(play::at(ROOM))..][..4].copy_from_slice(&w.to_be_bytes()); }
+    for (k, v) in &d.code { let Some(at) = code_at(k)? else { continue }; let at = play::in_file(at); rel.get_mut(at..at + 4).ok_or_else(|| format!("{k} isn't a place in the game's code"))?.copy_from_slice(&v.to_be_bytes()); }
     write_safely(&out.join(format!("StaticR{live}.rel")), &rel)?;
     let hex: String = loader(o, engine.len() as u32, at).iter().map(|b| format!("{b:02X}")).collect();
     let title = d.name.replace(['&', '<', '>', '"'], " ");
@@ -470,9 +479,9 @@ pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Optio
 <file disc="/studio/engine.bin" external="engine{live}.bin" create="true"/><file disc="/studio/pack.bin" external="pack{live}.bin" create="true"/>
 <folder disc="/studio/t" external="t" create="true"/><folder disc="/studio/p" external="p" create="true"/><folder disc="/studio/m" external="m" create="true"/>
 {more}<memory offset="0x{CODE:X}" value="{hex}"/>
-<memory offset="0x801A100C" value="{:08X}" original="806D9CBC"/>
+<memory offset="0x{:08X}" value="{:08X}" original="806D9CBC"/>
 <memory offset="0x80007B20" value="4800001C" original="4181001C"/>
-</patch></wiidisc>"#, jump(0x801A_100C, TOP, false)).as_bytes())?;
+</patch></wiidisc>"#, play::at(0x801A_100C), jump(play::at(0x801A_100C), TOP, false)).as_bytes())?;
     let slash = |p: &Path| std::path::absolute(p).unwrap_or(p.into()).to_string_lossy().replace('\\', "/");
     let start = out.join(format!("start{live}.json"));
     write_safely(&start, serde_json::json!({"type": "dolphin-game-mod-descriptor", "version": 1, "display-name": d.name, "base-file": slash(&game.join("sys/main.dol")),
@@ -571,7 +580,7 @@ pub fn from_command_line() -> bool {
     }
     true
 }
-pub fn slot_name(s: u8) -> &'static str { SLOTS.get(s as usize).map_or("Automatic", |x| x.0) }
+pub fn slot_name(s: u8) -> &'static str { crate::play::places().nth(s as usize).map_or("Automatic", |x| x.1.0) }
 #[cfg(test)]
 mod script_tests {
     #[test] fn look_alike_letters_follow_their_word() { use super::one_script as f; assert_eq!(f("Κу\u{431}\u{3BF}к One"), "Кубок One"); assert_eq!(f("Midnight Zoo & Möwe"), "Midnight Zoo & Möwe"); assert_eq!(f("Rainbow Cup"), "Rainbow Cup"); assert_eq!(f("Oδός"), "Οδός"); }

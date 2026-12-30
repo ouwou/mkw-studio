@@ -258,11 +258,7 @@ impl Course {
             _ => {}
         }
     }
-    pub fn problems(&self) -> Vec<Problem> {
-        let f = &self.doc.files;
-        let common = |n: &str| f.get(n).is_some() || in_common(n);
-        check(&self.doc.kmp, &common)
-    }
+    pub fn problems(&self) -> Vec<crate::doctor::Found> { crate::doctor::quick(self) }
 }
 static COMMON: OnceLock<Archive> = OnceLock::new();
 /// Files every track can use without having them.
