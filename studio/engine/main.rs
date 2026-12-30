@@ -30,6 +30,9 @@ const TRIAL: u32 = 0x1F;
 const BATTLE: u32 = 0x28;
 /// Looking at a ghost, as the game does it from its own menu.
 const WATCH: u32 = 0x33;
+/// The flight over the track before a race or a battle, which the game keeps on screens of their own. It goes on to the race by itself.
+const FLIGHT: u32 = 0x1A;
+const BATTLE_FLIGHT: u32 = 0x1B;
 const PIC: (u32, u32) = (320, 176);
 const PIC_SIZE: u32 = PIC.0 * PIC.1 / 2;
 const SLOTS: usize = 8;
@@ -47,7 +50,7 @@ fn branch(from: u32, to: u32, link: u32) { poke(from, 0x4800_0000 | to.wrapping_
 
 /// Branches only reach 32 MB, and this code sits far above the game, so hooks go through stepping stones down here.
 const STONES: u32 = 0x8000_2C80;
-/// Room for the two moved instructions, each followed by the way back.
+/// Room for the two moved instructions, each followed by the way back. It lies where stepping stone 6 would be.
 const BRIDGES: u32 = STONES + 0x60;
 fn hook(i: u32, places: &[u32], to: u32, link: u32) {
     let a = STONES + i * 16;
@@ -101,6 +104,7 @@ pub extern "C" fn start() -> u32 {
     hook(1, &[at!(0x8009_1014), at!(0x8009_126C), at!(0x8015_E238), at!(0x8022_2460), at!(0x8052_64A0)], find_file as *const () as u32, 1);
     hook(2, &[at!(0x8060_49D0)], input as *const () as u32, 1);
     hook(5, &[at!(0x8060_4654), at!(0x8060_4A14)], pads as *const () as u32, 1);
+    hook(7, &[at!(0x805D_840C)], message as *const () as u32, 0);
     // the first instruction moves into a small bridge, so the original can still be called
     for (i, (a, f)) in [(at!(0x8060_4BA4), change as *const () as u32), (at!(0x8060_4C30), go as *const () as u32)].into_iter().enumerate() {
         let b = BRIDGES + i as u32 * 8;
@@ -111,7 +115,7 @@ pub extern "C" fn start() -> u32 {
     }
     let (screen, track) = s.pack.start();
     match screen {
-        2 => { s.track = track; s.ours = true; race(); s.moving = 0; way() }
+        2 | 3 => { s.track = track; s.ours = true; s.moving = 0; if screen == 3 { fly() } else { race(false); way() } }
         1 => TITLE,
         _ => { s.open = true; TITLE }
     }
@@ -120,8 +124,10 @@ pub extern "C" fn start() -> u32 {
 /// The track is an arena.
 fn arena() -> bool { s().pack.slot(s().track) > 31 }
 fn way() -> u32 { if arena() { return BATTLE; } match s().pack.mode() { 0 => VS, 3 => WATCH, _ => TRIAL } }
+/// Settles the race and answers with its first screen: the flight, where the track has one.
+fn fly() -> u32 { let s = s(); let f = s.pack.flags(s.track) & 16 != 0 && s.pack.mode() == 0; race(f); if !f { way() } else if arena() { BATTLE_FLIGHT } else { FLIGHT } }
 /// Writes who races, and where, into the game's race settings (the menu's copy and the live one).
-fn race() {
+fn race(flight: bool) {
     let s = s();
     let at = r32(RACE);
     if at == 0 { return; }
@@ -130,7 +136,7 @@ fn race() {
         let laps = s.pack.laps(s.track).clamp(1, 9);
         let battle = arena();
         let mode = if battle { 0 } else { s.pack.mode() };
-        for (o, v) in [(0xB48, s.pack.slot(s.track)), (0xB4C, if mode > 0 { 2 } else { s.set[2].min(2) }), (0xB50, if battle { 3 } else if mode == 0 { 1 } else { 2 }), (0xB54, 0), (0xB58, (battle && s.pack.flags(s.track) & 8 != 0) as u32), (0xB5C, s.set[4]), (0xB60, s.set[5]), (0xB64, 0x00FF_FFFF), (0xB6C, laps << 16), (0xB70, (s.set[2] == 3) as u32)] { poke(base + o, v); }
+        for (o, v) in [(0xB48, s.pack.slot(s.track)), (0xB4C, if mode > 0 { 2 } else { s.set[2].min(2) }), (0xB50, if battle { 3 } else if mode == 0 { 1 } else { 2 }), (0xB54, if flight { 5 } else { 0 }), (0xB58, (battle && s.pack.flags(s.track) & 8 != 0) as u32), (0xB5C, s.set[4]), (0xB60, s.set[5]), (0xB64, 0x00FF_FFFF), (0xB6C, laps << 16), (0xB70, (s.set[2] == 3) as u32)] { poke(base + o, v); }
         let mut next = 0;
         for i in 0..12 {
             let who = if i == 0 { c } else { if next == c { next += 1; } next += 1; next - 1 };
@@ -209,6 +215,17 @@ extern "C" fn change(m: u32, mut id: u32, how: u32) {
 extern "C" fn go(m: u32, wait: u32, colour: u32) {
     if s().open && !s().own && s().moving == 0 { return; }
     call(1, m, wait, colour)
+}
+/// The game fetches a text: a race's course has the name of the track that stands in for it.
+extern "C" fn message(all: u32, i: i32) -> u32 {
+    let (s, info) = (s(), r32(all + 4));
+    if i < 0 || i >= r16(info) as i32 { return 0; }
+    let i = i as u32;
+    if s.ours {
+        let (slot, id) = (s.pack.slot(s.track), r32(r32(all + 0x10) + 8 + 4 * i));
+        if if slot < 32 { id == 9300 + slot || id == 9360 + slot } else { id == 9368 + slot || id == 9388 + slot } { return s.pack.title(s.track); }
+    }
+    r32(all + 8) + (r32(info + 8 + 8 * i) & !1)
 }
 /// The game's own look at the controllers.
 extern "C" fn pads(at: u32) {
@@ -293,10 +310,10 @@ fn think() {
     if fresh & 2 != 0 { s.open = false; return; }
     if fresh & 1 != 0 && n > 0 && s.loading.is_none() {
         s.track = s.pack.member(s.pack.group(s.group).2 + s.row);
-        race();
+        let first = fly();
         (s.ours, s.own) = (true, true);
         let m = r32(SECTION_MGR);
-        change_raw(m, way());
+        change_raw(m, first);
         (s.own, s.open) = (false, false);
     }
 }
@@ -479,7 +496,7 @@ extern "C" fn frame(to: u32, clear: u32) {
         let track = matches!(id, VS | TRIAL | WATCH);
         (s.open, s.ours) = (false, track);
         // the same race again: the last track, with the settings as they were
-        if track { race(); }
+        if track { race(false); }
         if id == TITLE && screen() == TITLE { s.open = true; } else { s.own = true; change_raw(r32(SECTION_MGR), id); s.own = false; }
     }
     if s.open && s.moving == 0 && screen() == TITLE {

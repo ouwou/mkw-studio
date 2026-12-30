@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use egui::{Sense, Ui, vec2};
 use mkw_audio::Sound;
-use mkw_formats::brsar::{Brsar, Id, Kind};
+use mkw_formats::brsar::{Brsar, Effect, Id, Kind, VALUES};
 
 use crate::files::CODES;
 use crate::jobs::{Job, finished};
@@ -13,7 +13,8 @@ use crate::play::CHARACTERS;
 use crate::theme::{icon as ic, *};
 use crate::{App, Page};
 
-pub struct Fx { pub name: String, pub group: usize, pub plays: Vec<(Id, f32)>, pub raw: String }
+pub struct Fx { pub name: String, pub group: usize, pub plays: Vec<(Id, f32)>, pub raw: String, pub own: Effect }
+pub type Values = BTreeMap<String, BTreeMap<String, f32>>;
 #[derive(Default)]
 pub struct Effects {
     pub on: bool, load: Option<Job<Result<(Brsar, Vec<Fx>), String>>>, pub ar: Option<Arc<Brsar>>, pub all: Vec<Fx>,
@@ -71,14 +72,14 @@ fn plain(n: &str) -> Option<(usize, String)> {
     })
 }
 pub fn read(p: &Path) -> Result<(Brsar, Vec<Fx>), String> {
-    let mut b = Brsar::parse(std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?)?;
-    let mut all: Vec<Fx> = std::mem::take(&mut b.effects).into_iter().filter(|e| e.kind != Kind::Song && !e.plays.is_empty()).filter_map(|e| { let (group, name) = plain(&e.name)?; Some(Fx { group, name, plays: e.plays, raw: e.name }) }).collect();
+    let b = Brsar::parse(std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?)?;
+    let mut all: Vec<Fx> = b.effects.clone().into_iter().filter(|e| e.kind != Kind::Song && !e.plays.is_empty()).filter_map(|e| { let (group, name) = plain(&e.name)?; Some(Fx { group, name, plays: e.plays.clone(), raw: e.name.clone(), own: e }) }).collect();
     all.sort_by(|a, b| (a.group, &a.name).cmp(&(b.group, &b.name)));
     Ok((b, all))
 }
 pub fn key(id: Id) -> String { format!("{}/{}", id.0, id.1) }
 /// Puts every chosen sound into the game's archive. Longer ones are stored less finely, and only cut when that isn't enough.
-pub fn apply(b: Vec<u8>, swaps: &BTreeMap<String, std::path::PathBuf>) -> Result<Vec<u8>, String> {
+pub fn apply(b: Vec<u8>, swaps: &BTreeMap<String, std::path::PathBuf>, values: &Values) -> Result<Vec<u8>, String> {
     let mut a = Brsar::parse(b)?;
     let mut have = BTreeMap::<&Path, Sound>::new();
     for (k, p) in swaps {
@@ -87,7 +88,19 @@ pub fn apply(b: Vec<u8>, swaps: &BTreeMap<String, std::path::PathBuf>) -> Result
         let (rate, data) = fit(&a, id, &have[p.as_path()])?;
         a.replace(id, rate, &data)?;
     }
+    let l = std::mem::take(&mut a.effects); for e in &l { for (k, x) in values.get(&e.name).into_iter().flatten() { a.set_value(e, k, *x)?; } }
     Ok(a.data)
+}
+/// The sounds of the archive that play one of the game's songs.
+pub fn songs_of<'a>(a: &'a Brsar, file: &str) -> Vec<&'a Effect> { a.effects.iter().filter(|e| e.kind == Kind::Song && e.file.rsplit('/').next().is_some_and(|f| f.eq_ignore_ascii_case(file))).collect() }
+/// Keeps a new number, or forgets it when it's the game's own.
+pub fn keep(d: &mut Values, a: &Brsar, e: &Effect, key: &str, x: Option<f32>) { let own = a.value(e, key); let m = d.entry(e.name.clone()).or_default(); match x.filter(|x| own.is_some_and(|o| (o - x).abs() > 1e-4)) { Some(x) => { m.insert(key.into(), x); } None => { m.remove(key); } } if m.is_empty() { d.remove(&e.name); } }
+/// Sliders for how sounds are played. True when something changed that should be saved.
+pub fn value_rows(ui: &mut Ui, a: &Brsar, l: &[&Effect], only: &[&str], d: &mut Values) -> bool {
+    let mut save = false; let Some(e) = l.first() else { return false };
+    for v in VALUES.iter().filter(|v| only.is_empty() || only.contains(&v.key)) { let Some(own) = a.value(e, v.key) else { continue }; let now = d.get(&e.name).and_then(|m| m.get(v.key)).copied(); let mut x = now.unwrap_or(own);
+        ui.horizontal(|ui| { let r = ui.scope(|ui| { ui.set_width((ui.available_width() - 40.).clamp(100., 520.)); slide(ui, v.name, &mut x, v.lo..=v.hi, if v.key == "pitch" { "x" } else { "#" }) }).inner.on_hover_text(v.help); if v.key != "pitch" { x = x.round(); } if r.changed() { for e in l { keep(d, a, e, v.key, Some(x)); } } save |= r.drag_stopped() || r.lost_focus() || r.changed() && !r.dragged(); if now.is_some() && ui.small_button(ic::ARROW_COUNTER_CLOCKWISE).on_hover_text(format!("Back to the game's own, {own}")).clicked() { for e in l { keep(d, a, e, v.key, None); } save = true; } });
+    } save
 }
 /// The sound as it will be in the game: short enough for the place, and as loud as the original.
 pub fn fit(a: &Brsar, id: Id, s: &Sound) -> Result<(u32, Vec<[i16; 2]>), String> {
@@ -135,11 +148,11 @@ impl App {
         ui.add(egui::TextEdit::singleline(&mut e.find).hint_text(format!("{}  Find a sound", ic::MAGNIFYING_GLASS)).desired_width(f32::INFINITY));
         ui.add_space(4.);
         let swaps = self.cups.open.as_ref().map(|o| &o.1.effects);
-        ui.horizontal_wrapped(|ui| { for (i, n) in GROUPS.iter().enumerate() { if ui.selectable_label(e.group == i, *n).clicked() { e.group = i; } } if swaps.is_some_and(|s| !s.is_empty()) && ui.selectable_label(e.group == 7, "Replaced").clicked() { e.group = 7; } });
+        ui.horizontal_wrapped(|ui| { for (i, n) in GROUPS.iter().enumerate() { if ui.selectable_label(e.group == i, *n).clicked() { e.group = i; } } if self.cups.open.as_ref().is_some_and(|o| !o.1.effects.is_empty() || !o.1.sound_values.is_empty()) && ui.selectable_label(e.group == 7, "Changed").clicked() { e.group = 7; } });
         ui.add_space(4.);
         if e.load.is_some() { ui.spinner(); }
-        let changed = |f: &Fx| swaps.is_some_and(|s| f.plays.iter().any(|p| s.contains_key(&key(p.0))));
-        let now = Some((e.group, e.find.clone(), swaps.map_or(0, |s| s.len())));
+        let values = self.cups.open.as_ref().map(|o| &o.1.sound_values); let changed = |f: &Fx| swaps.is_some_and(|s| f.plays.iter().any(|p| s.contains_key(&key(p.0)))) || values.is_some_and(|v| v.contains_key(&f.raw));
+        let now = Some((e.group, e.find.clone(), swaps.map_or(0, |s| s.len()) + values.map_or(0, |v| v.len())));
         if e.was != now {
             e.was = now;
             let f = e.find.to_lowercase();
@@ -151,7 +164,7 @@ impl App {
             let i = e.list[k];
             let f = &e.all[i];
             let c = changed(f);
-            if item(ui, if e.sel == Some(i) && self.sounds.speaker.playing() { ic::SPEAKER_HIGH } else { ic::WAVEFORM }, if c { q.accent } else { q.dim }, &f.name, if c { "replaced" } else { "" }, e.sel == Some(i)).clicked() { go = Some((i, f.plays[0])); }
+            if item(ui, if e.sel == Some(i) && self.sounds.speaker.playing() { ic::SPEAKER_HIGH } else { ic::WAVEFORM }, if c { q.accent } else { q.dim }, &f.name, if c { "changed" } else { "" }, e.sel == Some(i)).clicked() { go = Some((i, f.plays[0])); }
         });
         if let Some((i, (id, speed))) = go { self.effects.sel = Some(i); self.hear_effect(id, speed, false); }
     }
@@ -163,7 +176,8 @@ impl App {
         let Some(a) = self.effects.ar.clone() else { return };
         ui.add_space(12.);
         ui.label(egui::RichText::new(&f.name).font(black(26.)));
-        let (plays, raw) = (f.plays.clone(), f.raw.clone());
+        let (mut plays, raw) = (f.plays.clone(), f.raw.clone());
+        if let Some(x) = self.cups.open.as_ref().and_then(|o| o.1.sound_values.get(&raw)?.get("pitch")) { plays.iter_mut().for_each(|p| p.1 = *x); }
         note(ui, if plays.len() == 1 { "Made from one recording.".into() } else { format!("Made from {} recordings that the game picks from, mixes, or plays after each other.", plays.len()) });
         let (mut hear, mut swap, mut done) = (None, None, None);
         let has = self.cups.open.is_some();
@@ -180,7 +194,7 @@ impl App {
                     ui.label(dim(format!("{:.2} seconds{}", w.samples as f32 / w.rate as f32 / speed, if w.loops.is_some() { ", repeats" } else { "" })));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if has && ui.button(format!("{}  Replace...", ic::SWAP)).on_hover_text("Pick any sound file. The game's own files stay as they are").clicked() { swap = Some(*id); }
-                        if ui.button(ic::EXPORT).on_hover_text("Save the original as a .wav file, to change it in another program").clicked() && let Some(to) = rfd::FileDialog::new().set_file_name(format!("{raw} {}.wav", n + 1)).add_filter("Sound", &["wav"]).save_file() { done = Some(a.decode(*id).and_then(|(w, d)| crate::vfs::write_safely(&to, &Sound { rate: w.rate, loop_start: None, data: d }.wav())).map_or_else(|e| e, |()| "Saved".into())); }
+                        if ui.button(ic::EXPORT).on_hover_text("Save the original as a file, to change it in another program").clicked() && let Some(to) = crate::film::ask_sound(&format!("{raw} {}", n + 1)) { done = Some(a.decode(*id).and_then(|(w, d)| crate::film::save_sound(&Sound { rate: w.rate, loop_start: w.loops, data: d }, &to)).map_or_else(|e| e, |()| "Saved".into())); }
                     });
                 });
                 if let Some((_, s, line)) = &now {
@@ -207,6 +221,7 @@ impl App {
             if plays.len() > 1 && wide(ui, &format!("{}  Replace all {} recordings...", ic::SWAP, plays.len())).clicked() { swap = Some((u32::MAX, 0)); }
             if on > 0 { note(ui, "Press Play on the Distributions page to hear it in the game."); }
         } else { note(ui, "Replacements belong to a distribution."); if wide(ui, "Open a distribution").clicked() { self.page = Page::Cups; } }
+        if let Some((file, d)) = &mut self.cups.open && let Some(f) = self.effects.sel.and_then(|i| self.effects.all.get(i)) { ui.add_space(8.); head(ui, "How it's played"); if value_rows(ui, &a, &[&f.own], &[], &mut d.sound_values) && let Err(e) = d.save(file) { done = Some(e); } }
         egui::CollapsingHeader::new("Advanced").show(ui, |ui| { value(ui, "The game's name", &raw); for (id, s) in &plays { value(ui, "File and recording", format!("{} / {}, speed {s:.2}", id.0, id.1)); } });
         if let Some(id) = swap && let Some(f) = rfd::FileDialog::new().add_filter("Sound", &["wav", "mp3", "ogg", "flac", "m4a", "brstm"]).pick_file() {
             done = Some(match Sound::open(&f) {

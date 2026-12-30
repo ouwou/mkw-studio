@@ -288,6 +288,7 @@ impl App {
         if let Start::Track(n) = d.start { note(ui, format!("Starts on {}", d.cups.iter().flat_map(|c| &c.tracks).nth(n as usize).map_or("the last track", |t| &t.name))); }
         let mut fast = !d.steady;
         if ui.checkbox(&mut fast, "Own songs speed up on the last lap").changed() { d.steady = !fast; }
+        let mut fly = !d.no_opening; if ui.checkbox(&mut fly, "Races start with the flight over the track").on_hover_text("A track without a flight goes straight to the race. In the game, A skips it").changed() { d.no_opening = !fly; }
         head(ui, "Mods");
         note(ui, "A mod is a folder with changed game files: characters, karts, textures, menus or sounds. Files are matched by name, and a lower mod wins over a higher one.");
         let (mut gone, mut up) = (None, None);
@@ -305,10 +306,10 @@ impl App {
         if let Some(i) = gone { d.mods.remove(i); }
         if let Some(i) = up { d.mods.swap(i, i - 1); }
         if wide(ui, &format!("{}  Add a mod folder", ic::PUZZLE_PIECE)).clicked() && let Some(f) = rfd::FileDialog::new().pick_folder() { d.mods.push(dist::Mod { name: f.file_name().unwrap_or_default().to_string_lossy().into(), folder: f, off: false }); }
-        let (a, b, fx) = (d.words.len(), d.songs.len(), d.effects.len());
+        let (a, b, fx) = (d.words.len(), d.songs.len(), d.effects.len() + d.sound_values.len());
         if a > 0 && wide(ui, &format!("{}  {a} changed texts", ic::TEXT_T)).clicked() { self.page = Page::Text; }
         if b > 0 && wide(ui, &format!("{}  {b} replaced songs", ic::MUSIC_NOTES)).clicked() { self.effects.on = false; self.page = Page::Sound; }
-        if fx > 0 && wide(ui, &format!("{}  {fx} replaced effects and voices", ic::WAVEFORM)).clicked() { self.effects.on = true; self.page = Page::Sound; }
+        if fx > 0 && wide(ui, &format!("{}  {fx} changed effects and voices", ic::WAVEFORM)).clicked() { self.effects.on = true; self.page = Page::Sound; }
         head(ui, "Arrange");
         if self.cups.per_cup == 0 { self.cups.per_cup = 4; }
         let mut n = self.cups.per_cup as f32;

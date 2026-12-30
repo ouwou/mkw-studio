@@ -19,7 +19,7 @@ pub fn name(at: &str) -> String {
         "banana" => "Banana Cup", "flower" => "Flower Cup", "kinoko" => "Mushroom Cup", "konoha" => "Leaf Cup", "koura" => "Shell Cup", "special" => "Special Cup", "star" => "Star Cup", "thunder" => "Lightning Cup", "battle_cup_select" => "Battle cups", "battle_retro" => "Retro battle courses", "battle_wii" => "Wii battle courses", "battle_select" => "Battle kinds", _ => s };
     format!("{n}{hz}")
 }
-fn w(e: windows::core::Error) -> String { format!("Windows couldn't read or write this video: {}", e.message()) }
+fn w(e: windows::core::Error) -> String { format!("Windows couldn't read or write this: {}", e.message()) }
 fn start() -> Res<()> { unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED); MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(w) } }
 fn media(video: bool, sub: &windows::core::GUID) -> Res<IMFMediaType> { unsafe { let t = MFCreateMediaType().map_err(w)?; t.SetGUID(&MF_MT_MAJOR_TYPE, if video { &MFMediaType_Video } else { &MFMediaType_Audio }).map_err(w)?; t.SetGUID(&MF_MT_SUBTYPE, sub).map_err(w)?; Ok(t) } }
 fn with_bytes(s: &IMFSample, f: &mut dyn FnMut(&[u8])) -> Res<()> { unsafe { let b = s.ConvertToContiguousBuffer().map_err(w)?; let (mut p, mut n) = (std::ptr::null_mut(), 0); b.Lock(&mut p, None, Some(&mut n)).map_err(w)?; f(std::slice::from_raw_parts(p, n as usize)); b.Unlock().map_err(w) } }
@@ -91,6 +91,24 @@ pub fn make(like: &Movie, at: &str, from: &Path, c: &Cut, done: &AtomicU32) -> R
     let mut s = vec![]; if like.channels > 0 && let Some(x) = c.sound.as_deref().and_then(|p| Sound::open(p).ok().or_else(|| sound_of(p))).or_else(|| if still { None } else { sound_of(from) }) { let x = x.at_rate(like.rate); s = x.data.into_iter().skip(if c.sound.is_some() { 0 } else { (c.from * like.rate as f32) as usize }).collect(); }
     write(like, &out, &s, if like.channels > 0 { like.rate } else { 32000 })
 }
+/// Kinds of sound files that can be written.
+pub const SOUNDS: [&str; 5] = ["wav", "flac", "mp3", "m4a", "brstm"];
+/// Saves a sound as what the end of its name says.
+pub fn save_sound(x: &Sound, to: &Path) -> Res<()> {
+    let e = to.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default(); let (sub, form, most) = match &*e { "wav" => return crate::vfs::write_safely(to, &x.wav()), "brstm" => return crate::vfs::write_safely(to, &x.pack()?), "flac" => (MFAudioFormat_FLAC, MFTranscodeContainerType_FLAC, u32::MAX), "mp3" => (MFAudioFormat_MP3, MFTranscodeContainerType_MP3, 40_000), "m4a" => (MFAudioFormat_AAC, MFTranscodeContainerType_MPEG4, 24_000), _ => return Err(format!("The name should end in one of: {}.", SOUNDS.join(", "))) };
+    start()?; let part = to.with_file_name(format!("~{}", to.file_name().unwrap_or_default().to_string_lossy())); let r = (|| unsafe {
+        // the encoder says what it can do: two channels, the sound's own rate if possible, and the finest there is
+        let all = MFTranscodeGetAudioOutputAvailableTypes(&sub, MFT_ENUM_FLAG_ALL.0 as u32, None).map_err(|_| format!("This Windows can't write .{e} files."))?; let mut best: Option<(u32, u32, IMFMediaType)> = None;
+        for i in 0..all.GetElementCount().map_err(w)? { let t: IMFMediaType = windows::core::Interface::cast(&all.GetElement(i).map_err(w)?).map_err(w)?; let g = |k| t.GetUINT32(k).unwrap_or(0); let (rate, flow) = (g(&MF_MT_AUDIO_SAMPLES_PER_SECOND), g(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND)); if g(&MF_MT_AUDIO_NUM_CHANNELS) != 2 || flow > most || !(rate == x.rate || rate == 48000) || e == "flac" && g(&MF_MT_AUDIO_BITS_PER_SAMPLE) != 16 { continue; } let k = (if rate == x.rate { 1 } else { 0 }, flow); if best.as_ref().is_none_or(|b| k > (b.0, b.1)) { best = Some((k.0, k.1, t)); } }
+        let (_, _, o) = best.ok_or_else(|| format!("This Windows can't write .{e} files."))?; let rate = o.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).map_err(w)?; let d = x.at_rate(rate).data;
+        let mut how = None; MFCreateAttributes(&mut how, 1).map_err(w)?; let how = how.ok_or("Windows gave nothing.")?; how.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &form).map_err(w)?; let s = MFCreateSinkWriterFromURL(&HSTRING::from(part.as_path()), None, &how).map_err(w)?; let k = s.AddStream(&o).map_err(w)?;
+        let i = media(false, &MFAudioFormat_PCM)?; for (n, v) in [(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate), (&MF_MT_AUDIO_NUM_CHANNELS, 2), (&MF_MT_AUDIO_BITS_PER_SAMPLE, 16), (&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4), (&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * 4)] { i.SetUINT32(n, v).map_err(w)?; } s.SetInputMediaType(k, &i, None).map_err(w)?; s.BeginWriting().map_err(w)?;
+        for (n, c) in d.chunks(rate as usize).enumerate() { let b: Vec<u8> = c.iter().flatten().flat_map(|v| v.to_le_bytes()).collect(); let f = MFCreateMemoryBuffer(b.len() as u32).map_err(w)?; let mut p = std::ptr::null_mut(); f.Lock(&mut p, None, None).map_err(w)?; std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len()); f.Unlock().map_err(w)?; f.SetCurrentLength(b.len() as u32).map_err(w)?; let x = MFCreateSample().map_err(w)?; x.AddBuffer(&f).map_err(w)?; x.SetSampleTime(n as i64 * 10_000_000).map_err(w)?; x.SetSampleDuration((c.len() as f64 / rate as f64 * 1e7) as i64).map_err(w)?; s.WriteSample(k, &x).map_err(w)?; }
+        s.Finalize().map_err(w)
+    })(); if r.is_err() { _ = std::fs::remove_file(&part); return r; } std::fs::rename(&part, to).map_err(|e| { _ = std::fs::remove_file(&part); format!("{}: {e}", to.display()) })
+}
+/// Asks where to save a sound, and as what.
+pub fn ask_sound(name: &str) -> Option<PathBuf> { let mut d = rfd::FileDialog::new().set_file_name(format!("{name}.wav")); for (n, e) in [("Wave", "wav"), ("FLAC", "flac"), ("MP3", "mp3"), ("M4A", "m4a"), ("The game's own", "brstm")] { d = d.add_filter(n, &[e]); } d.save_file() }
 /// Saves a game video as an ordinary .mp4.
 pub fn save_mp4(m: &Movie, at: &str, to: &Path, done: &AtomicU32) -> Res<()> {
     start()?; let (h, form) = (m.h & !1, shape(at, m)); let wide = ((h as f32 * form / 2.).round() as u32 * 2).max(2); let pair = |a: u32, b: u32| (a as u64) << 32 | b as u64;
@@ -164,6 +182,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A tone saved as each kind and read again: as long and as loud as before.
+    #[test] fn sounds_can_be_saved() {
+        let d = std::env::temp_dir().join(format!("mkw-studio-sounds-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap(); let x = Sound { rate: 32000, loop_start: Some(14336), data: (0..64000).map(|i| { let v = ((i as f32 * 0.08).sin() * 9000.) as i16; [v, v / 2] }).collect() }; let power = |s: &Sound| (s.data.iter().map(|v| (v[0] as f64).powi(2)).sum::<f64>() / s.data.len() as f64).sqrt();
+        for e in SOUNDS { let f = d.join(format!("tone.{e}")); save_sound(&x, &f).unwrap_or_else(|m| panic!("{e}: {m}")); let y = Sound::open(&f).unwrap_or_else(|m| panic!("{e}: {m}")); assert!((y.seconds() - 2.).abs() < 0.15, "{e}: {} seconds", y.seconds()); assert!((power(&y) / power(&x) - 1.).abs() < 0.08, "{e}: {} {}", power(&y), power(&x)); } std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn a_video_goes_out_and_in() {
         let p = crate::settings::Settings::load().files().join("thp/button/drift_select.thp"); let Ok(b) = std::fs::read(p) else { return }; let m = Movie::parse(b).unwrap(); let to = std::env::temp_dir().join(format!("mkw{}.mp4", std::process::id())); let d = AtomicU32::new(0);

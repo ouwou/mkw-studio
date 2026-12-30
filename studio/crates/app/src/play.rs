@@ -14,7 +14,7 @@ use crate::{App, vfs};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
-pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, /** In an arena: collect coins instead of popping balloons. */ pub coins: bool, pub pad: Pad, /** Taken from the track. */ #[serde(skip)] pub laps: u32, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool, /** Of the live game: right into a race. */ #[serde(skip)] pub race: bool, /** Only for races in the studio's window. */ #[serde(skip)] pub way: Way, /** As the running game keeps it. */ #[serde(skip)] pub ghost: Vec<u8> }
+pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, /** In an arena: collect coins instead of popping balloons. */ pub coins: bool, /** Show the flight over the track first. */ pub opening: bool, pub pad: Pad, /** Taken from the track. */ #[serde(skip)] pub laps: u32, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool, /** Of the live game: right into a race. */ #[serde(skip)] pub race: bool, /** Only for races in the studio's window. */ #[serde(skip)] pub way: Way, /** As the running game keeps it. */ #[serde(skip)] pub ghost: Vec<u8> }
 /// Against the computer, alone against the clock, against a ghost, or only looking at one.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Way { #[default] Race, Trial, Against, Watch }
@@ -22,7 +22,7 @@ pub enum Way { #[default] Race, Trial, Against, Watch }
 pub enum Pad { Auto, GameCube, WiiRemote }
 impl Pad { pub fn wii_remote(self) -> bool { match self { Pad::Auto => uses_wii_remote(), p => p == Pad::WiiRemote } } }
 impl Default for Options {
-    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, coins: false, pad: Pad::Auto, laps: 3, live: false, race: false, way: Way::Race, ghost: vec![] } }
+    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, coins: false, opening: false, pad: Pad::Auto, laps: 3, live: false, race: false, way: Way::Race, ghost: vec![] } }
 }
 /// Name and weight class: 0 light, 1 medium, 2 heavy.
 pub const CHARACTERS: [(&str, u32); 24] = [("Mario", 1), ("Baby Peach", 0), ("Waluigi", 2), ("Bowser", 2), ("Baby Daisy", 0), ("Dry Bones", 0), ("Baby Mario", 0), ("Luigi", 1), ("Toad", 0), ("Donkey Kong", 2), ("Yoshi", 1), ("Wario", 2), ("Baby Luigi", 0), ("Toadette", 0), ("Koopa Troopa", 0), ("Daisy", 1), ("Peach", 1), ("Birdo", 1), ("Diddy Kong", 1), ("King Boo", 2), ("Bowser Jr.", 1), ("Dry Bowser", 2), ("Funky Kong", 2), ("Rosalina", 2)];
@@ -68,7 +68,7 @@ pub fn jump(from: u32, to: u32, link: bool) -> u32 { 0x4800_0000 | (to.wrapping_
 
 /// The race itself, as (offset into the game's race settings, value).
 fn race(o: &Options) -> Vec<(u32, u32)> {
-    let mut v = vec![(0xB48, o.slot), (0xB4C, o.cc.min(2)), (0xB50, if o.slot > 31 { 3 } else { 1 }), (0xB54, 0), (0xB58, (o.slot > 31 && o.coins) as u32), (0xB5C, o.level), (0xB60, o.items), (0xB64, 0x00FF_FFFF), (0xB6C, if (1..=9).contains(&o.laps) { o.laps << 16 } else { 3 << 16 }), (0xB70, (o.cc == 3) as u32)];
+    let mut v = vec![(0xB48, o.slot), (0xB4C, o.cc.min(2)), (0xB50, if o.slot > 31 { 3 } else { 1 }), (0xB54, if o.opening { 5 } else { 0 }), (0xB58, (o.slot > 31 && o.coins) as u32), (0xB5C, o.level), (0xB60, o.items), (0xB64, 0x00FF_FFFF), (0xB6C, if (1..=9).contains(&o.laps) { o.laps << 16 } else { 3 << 16 }), (0xB70, (o.cc == 3) as u32)];
     let others = (0..24u32).filter(|c| *c != o.character);
     for (i, c) in std::iter::once(o.character).chain(others).take(12).enumerate() {
         let i = i as u32;
@@ -91,7 +91,7 @@ pub fn join(o: &Options) -> [u32; 15] {
 fn code(o: &Options) -> Vec<u8> {
     // copies the table into the race settings, then answers "first screen: race" where the game asks for the title
     let race_at = at(0x809B_8F68);
-    let boot = [0x3C60_0000 | (race_at + 0x8000) >> 16, 0x8063_0000 | race_at & 0xFFFF, 0x2C03_0000, 0x4182_0028, 0x3C80_8000, 0x6084_0000 | TABLE & 0xFFFF, 0x80A4_0000, 0x2C05_0000, 0x4182_0014, 0x8004_0004, 0x7C03_292E, 0x3884_0008, 0x4BFF_FFE8, 0x3800_0000 | if o.slot > 31 { BATTLE } else { 0x20 }, 0x4E80_0020];
+    let boot = [0x3C60_0000 | (race_at + 0x8000) >> 16, 0x8063_0000 | race_at & 0xFFFF, 0x2C03_0000, 0x4182_0028, 0x3C80_8000, 0x6084_0000 | TABLE & 0xFFFF, 0x80A4_0000, 0x2C05_0000, 0x4182_0014, 0x8004_0004, 0x7C03_292E, 0x3884_0008, 0x4BFF_FFE8, 0x3800_0000 | match (o.slot > 31, o.opening) { (true, false) => BATTLE, (true, true) => 0x1B, (false, true) => 0x1A, _ => 0x20 }, 0x4E80_0020];
     let join = join(o);
     let mut out = vec![];
     for part in [&boot[..], &join[..]] { out.extend(part.iter().flat_map(|w| w.to_be_bytes())); out.resize(out.len().next_multiple_of(0x40), 0); }
@@ -155,7 +155,7 @@ pub fn find_dolphin() -> Option<PathBuf> {
 /// Writes everything Dolphin needs and returns the file to start it with.
 pub fn prepare(game: &Path, dir: &Path, track: &[u8], o: &Options) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let laps = Archive::parse(track).ok().and_then(|a| Kmp::parse(a.get("course.kmp")?).ok()?.rows(b"STGI").first().map(|r| r[0])).unwrap_or(3); let o = &Options { laps: laps as u32, ..o.clone() };
+    let o = &Options { opening: o.opening && Archive::parse(track).ok().and_then(|a| Kmp::parse(a.get("course.kmp")?).ok()).is_some_and(|k| crate::intro::seen(&k, 0.).is_some()), ..o.clone() }; let laps = Archive::parse(track).ok().and_then(|a| Kmp::parse(a.get("course.kmp")?).ok()?.rows(b"STGI").first().map(|r| r[0])).unwrap_or(3); let o = &Options { laps: laps as u32, ..o.clone() };
     let kmp = Archive::parse(track).ok().and_then(|a| Kmp::parse(a.get("course.kmp")?).ok()); let o = &match (kmp.is_some_and(|k| arena(&k)), o.slot > 31) { (true, false) => Options { slot: 33, ..o.clone() }, (false, true) => Options { slot: 8, ..o.clone() }, _ => o.clone() };
     let mut rel = std::fs::read(game.join("files/rel/StaticR.rel")).map_err(|e| format!("Couldn't read the game's code: {e}"))?;
     patch_rel(&mut rel, o.pad.wii_remote(), jump(at(0x8060_408C), CODE, true))?;
@@ -247,6 +247,7 @@ impl App {
         choose(ui, "Stands in for", "The course this track replaces. It decides the music and a few special effects", &mut o.slot, &mut places().map(|(i, p)| (i, if i == 8 { "Automatic" } else { p.0 })));
         if more(ui, "What does this mean?") { learn = true; }
         switch(ui, "Automatic drift", &mut o.auto_drift);
+        switch(ui, "Flight over the track first", &mut o.opening);
         if o.slot > 31 || self.course.as_ref().is_some_and(|c| arena(&c.doc.kmp)) { switch(ui, "Battle for coins", &mut o.coins); }
         if self.page != crate::Page::Live {
         let mut k = o.pad as u32;

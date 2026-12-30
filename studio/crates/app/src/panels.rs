@@ -316,6 +316,7 @@ impl App {
     }
     pub fn swap(&mut self, ctx: &egui::Context, name: &str, b: Vec<u8>) {
         let c = self.course.as_mut().unwrap();
+        let b = match crate::plain::back(name, b, &c.doc.kmp) { Ok(b) => b, Err(e) => return self.say(ctx, e) };
         // course data and collision are open in the editor, so they go through their own readers
         let r = match name {
             "course.kmp" => Kmp::parse(&b).map(|k| { c.mark("replace course.kmp"); c.doc.kmp = k; }),
@@ -496,11 +497,11 @@ impl App {
         ui.add_space(10.);
         if n.ends_with(".brres") && self.course.as_ref().unwrap().models.contains_key(&n) && wide(ui, &format!("{}  Save as a 3D model", ic::CUBE)).on_hover_text("A .glb file for Blender").clicked() { self.save_glb(ctx, &n); }
         if wide(ui, &format!("{}  Replace", ic::SWAP)).clicked() && let Some(p) = rfd::FileDialog::new().pick_file() { match std::fs::read(&p) { Ok(b) => self.swap(ctx, &n, b), Err(e) => self.say(ctx, e.to_string()) } }
-        if wide(ui, &format!("{}  Export", ic::EXPORT)).clicked() && let Some(p) = rfd::FileDialog::new().set_file_name(n.rsplit('/').next().unwrap_or(&n)).save_file() {
+        if wide(ui, &format!("{}  Export", ic::EXPORT)).on_hover_text(match n.as_str() { "course.kmp" => "Also as .json, to read or change it in other programs. Replace takes it back", "course.kcl" => "Also as .json, which Replace takes back, or as .obj for 3D programs", _ => "As it is in the track" }).clicked() && let Some(p) = { let name = n.rsplit('/').next().unwrap_or(&n); let mut d = rfd::FileDialog::new().set_file_name(name); for (a, e) in match n.as_str() { "course.kmp" => &[("Race data", "kmp"), ("Text", "json")][..], "course.kcl" => &[("Ground", "kcl"), ("Text", "json"), ("3D model", "obj")], _ => &[] } { d = d.add_filter(*a, &[*e]); } d.save_file() } {
             let c = self.course.as_ref().unwrap();
             let b = match n.as_str() { "course.kmp" => c.doc.kmp.write(), "course.kcl" => (*c.doc.kcl).clone(), _ => d };
-            let r = std::fs::write(&p, b);
-            self.say(ctx, r.map_or_else(|e| e.to_string(), |()| "Exported".into()));
+            let r = crate::plain::out(&n, b, &p).and_then(|b| crate::vfs::write_safely(&p, &b));
+            self.say(ctx, r.map_or_else(|e| e, |()| "Exported".into()));
         }
         if !matches!(n.as_str(), "course.kmp" | "course.kcl" | "course_model.brres") && wide(ui, &format!("{}  Remove", ic::TRASH)).clicked() {
             let c = self.course.as_mut().unwrap();

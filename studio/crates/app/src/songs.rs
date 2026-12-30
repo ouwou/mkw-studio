@@ -157,6 +157,7 @@ impl App {
             });
         });
         if let Some(b) = &self.sounds.bad { ui.colored_label(q.bad, b); }
+        self.load_effects(ctx);
         let Some((path, s, line)) = self.sounds.now.clone() else { note(ui, "Pick a song on the left to hear it."); return };
         let t = self.sounds.all.iter().find(|t| t.path == path).cloned();
         ui.add_space(12.);
@@ -189,6 +190,7 @@ impl App {
             ui.label(format!("{} / {}", time(at as f32 / s.rate as f32), time(s.seconds())));
             if s.loop_start.is_some() && ui.button("Hear the repeat").on_hover_text("Plays the last seconds and jumps back, to check that the loop sounds smooth").clicked() { self.start_sound(len.saturating_sub(s.rate as usize * 4)); }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(ic::EXPORT).on_hover_text("Save as wav, flac, mp3, m4a or brstm").clicked() && let Some(to) = crate::film::ask_sound(&t.as_ref().map_or_else(|| crate::library::label(&path), |t| t.name.clone())) { let r = crate::film::save_sound(&s, &to); self.say(ctx, r.map_or_else(|e| e, |()| "Saved".into())); }
                 let mut v = self.sounds.volume.unwrap_or(0.6);
                 if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).on_hover_text("Volume in the studio").changed() { self.sounds.volume = Some(v); if std::env::var_os("MKW_STUDIO_MUTE").is_none() { self.sounds.speaker.volume(v * v); } }
                 ui.label(ic::SPEAKER_HIGH);
@@ -222,6 +224,7 @@ impl App {
                 if wide(ui, &format!("{}  Replace it in {}...", ic::SWAP, d.name)).on_hover_text("Pick another song that plays instead. The game's own files stay as they are").clicked()
                     && let Some(f) = rfd::FileDialog::new().add_filter("Sound", &["brstm", "mp3", "ogg", "flac", "wav", "m4a"]).pick_file() { d.songs.insert(key, f); done = Some("Replaced".into()); }
             }
+            if t.as_ref().is_some_and(|t| t.game) && let Some(a) = self.effects.ar.clone() { let l = crate::effects::songs_of(&a, &path.file_name().unwrap_or_default().to_string_lossy()); if !l.is_empty() { head(ui, "In the game"); if crate::effects::value_rows(ui, &a, &l, &["volume"], &mut d.sound_values) && let Err(e) = d.save(file) { done = Some(e); } } }
             if done.is_some() && let Err(e) = d.save(file) { done = Some(e); }
         } else if wide(ui, "Open a distribution").clicked() { self.page = Page::Cups; }
         if let Some(s) = done { self.say(ctx, s); }

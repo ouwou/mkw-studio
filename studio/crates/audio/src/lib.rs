@@ -12,7 +12,7 @@ impl Sound {
     pub fn open(p: &Path) -> Result<Self, String> {
         let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
         if b.starts_with(b"RSTM") { let s = Song::parse(&b)?; return Ok(Self::of(&s, &[0])); }
-        let d = rodio::Decoder::new(std::io::Cursor::new(b)).map_err(|_| "This file has no sound the studio can read".to_owned())?;
+        let n = b.len() as u64; let d = rodio::Decoder::builder().with_data(std::io::Cursor::new(b)).with_byte_len(n).with_seekable(true).build().map_err(|_| "This file has no sound the studio can read".to_owned())?;
         let (ch, mut rate) = (d.channels().get() as usize, d.sample_rate().get());
         let all: Vec<i16> = d.map(|x| (x * 32767.).round().clamp(-32768., 32767.) as i16).collect();
         let mut data: Vec<[i16; 2]> = all.chunks_exact(ch).map(|f| [f[0], f[1.min(ch - 1)]]).collect();
@@ -51,8 +51,10 @@ impl Sound {
     pub fn wav(&self) -> Vec<u8> {
         let size = self.data.len() as u32 * 4;
         let mut o = b"RIFF".to_vec();
-        o.extend((36 + size).to_le_bytes()); o.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0"); o.extend(self.rate.to_le_bytes()); o.extend((self.rate * 4).to_le_bytes()); o.extend(b"\x04\0\x10\0data"); o.extend(size.to_le_bytes());
+        o.extend((36 + size + if self.loop_start.is_some() { 68 } else { 0 }).to_le_bytes()); o.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0"); o.extend(self.rate.to_le_bytes()); o.extend((self.rate * 4).to_le_bytes()); o.extend(b"\x04\0\x10\0data"); o.extend(size.to_le_bytes());
         for v in self.data.iter().flatten() { o.extend(v.to_le_bytes()); }
+        // where it repeats, as audio editors write it
+        if let Some(l) = self.loop_start { o.extend(b"smpl"); for v in [60, 0, 0, 1_000_000_000 / self.rate.max(1), 60, 0, 0, 0, 1, 0, 0, 0, l, (self.data.len() as u32).saturating_sub(1), 0, 0] { o.extend(v.to_le_bytes()); } }
         o
     }
     pub fn seconds(&self) -> f32 { self.data.len() as f32 / self.rate as f32 }

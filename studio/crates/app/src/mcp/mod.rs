@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{course::{Course, set_common}, dist::Dist, drive::Drive, menus::Menu, settings::Settings};
 
-mod data;
+pub mod data;
 mod game;
 mod ghosts;
 mod modcups;

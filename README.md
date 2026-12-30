@@ -6,7 +6,7 @@ All-in-one Mario Kart Wii modding for Windows, in Rust.
 
 - **Tracks:** draw one or bring a 3D model, then edit its shape, surfaces, objects, paths, textures, fog and particles
 - **Distributions:** your own cups with an in-game track browser, or the cups of a Pulsar or LE-CODE mod
-- **The game itself:** menus, characters, karts, sounds, music, text, item odds and vehicle stats
+- **The game itself:** menus, characters, karts, sounds, music, text, item odds, vehicle stats, battles and the race camera
 - **Live:** the real game runs inside the window: pick a driver, race on your track with an Xbox controller, jump to any menu and click a part to change it
 - **Changes:** open anybody's finished mod, see everything before and after, change or undo single things, pack it for a friend
 - **Play:** one key puts you in a race in Dolphin

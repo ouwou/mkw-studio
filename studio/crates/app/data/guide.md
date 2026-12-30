@@ -152,6 +152,7 @@ A track is one packed file with these pieces inside:
 - **The minimap** (map_model.brres).
 - **Extra models** for objects, unless the game always has them loaded.
 - **Light, fog and glow** (the posteffect folder). See [[Fog]], [[Glow (bloom)]] and [[Lights]].
+Under **Files**, *Export* saves any of them. The layout and the collision can also be saved as text (.json), to change them in another program or with a script; *Replace* takes them back. The collision can also be saved as .obj for 3D programs.
 ### What a track needs at least
 - A model and a collision that fit together
 - A [[Start position|start position]]
@@ -233,6 +234,7 @@ The game places the dots of the drivers by the size and place of the map, so wha
 **Cameras** shows a timeline. Move its line to a moment, bring the 3D view to where the camera should be, and press **K**. The camera flies from one moment to the next. *Make one* builds a whole flight around the track to start from.
 
 The game shows each camera for a while and then cuts to the next. A note tells you if one ends too early.
+To see it in the real game, turn on *Flight over the track first* before a test. In your mods races start with it by itself, unless you turn that off under **Distributions**. A skips it.
 
 ## Older versions of a track | history versions compare difference undo restore
 Every save keeps the version before it. **History** lists them. Pick one to see in the 3D view what came, went and moved since. *Go back to this version* brings it back, and that can be undone too.
@@ -394,6 +396,10 @@ There are separate lists for players and for computer drivers. In every place, a
 Some items have extra rules in the game's code: there's never more than one blue shell or lightning on its way, and they don't come right after the start.
 Change the odds under **Rules**, or start from a ready set such as "Only shells". A single [[Item Box|item box]] can also be set to always give one thing.
 
+## The camera behind you | camera distance height view angle field of view fov kart follow
+**Rules > Camera** sets where the camera flies during a race: how far behind, how high, what it looks at and how much fits in the picture. The game has separate numbers for light, medium and heavy vehicles, for races, battles and missions, for 4:3 and wide screens, and for two players.
+*Everywhere at once* moves all of them together. A wide view angle makes everything feel faster.
+
 ## Ghosts | rkg time trial replay staff ghost record watch input editor tas
 **Live > Ghosts** lists the game's own ghosts, yours, and what else you open (.rkg).
 - **Race against it** and **Watch it** start the real game with this ghost.
@@ -459,6 +465,9 @@ Add any song under **Sound**: the studio converts it, finds the length, and can 
 ## Sound effects and voices | brsar sfx engine voice
 All effects, engine noises and voices are in one archive: sound/revo_kart.brsar. Under **Sound**, choose **Effects and voices** to hear each one and swap it for your own.
 Sounds that belong together are loaded together. A replacement should be about as long as the original or shorter, since the game has little memory for them.
+**How it's played** below a sound has its own numbers: how loud it is, its pitch, whether it comes from the left or right, how far it carries, how much its pitch bends when it rushes past, and which sounds stop first when too many play. Not every sound has all of them.
+**Save as a file** writes a sound or song as wav, flac, mp3, m4a or brstm, to work on it in another program. The loop of a song is kept in wav and brstm.
+
 
 ## Colours of players in menus | highlight glow selection yellow blue p1 p2 cursor frame
 The game marks what each player has chosen with a coloured, shining frame: yellow for player 1, blue for 2, red for 3, green for 4. **Changes**, **Colours** sets them. Each has three colours: the shine goes from the first to the second, and the third is the glow around it.

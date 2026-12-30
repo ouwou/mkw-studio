@@ -67,6 +67,9 @@ pub struct Dist {
     pub songs: BTreeMap<String, PathBuf>,
     /// The game's effects and voices that play another file instead, by "file/recording".
     pub effects: BTreeMap<String, PathBuf>,
+    /// How the game plays its sounds: new numbers by the sound's own name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sound_values: crate::effects::Values,
     /// Changed texts by "file/number".
     pub words: BTreeMap<String, String>,
     /// Changed numbers of vehicles, characters and item odds, as `rules.rs` names them.
@@ -75,6 +78,8 @@ pub struct Dist {
     pub code: BTreeMap<String, u32>,
     /// Own songs normally play faster on the last lap.
     pub steady: bool,
+    /// Go straight to the race, without the flight over the track.
+    pub no_opening: bool,
 }
 #[derive(Clone, Default, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
@@ -137,7 +142,7 @@ fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
     let mut want: BTreeMap<String, String> = from.iter().map(|(at, p)| (at.clone(), stamp(p))).collect(); let mut tunes = BTreeMap::new();
     for (name, p) in &d.songs { if let Some(at) = disc.get(&format!("sound/strm/{}", name.to_lowercase())) { want.insert(at.clone(), format!("song|{}", stamp(p))); tunes.insert(at.clone(), p); } }
     let common = disc.get("race/common.szs").filter(|_| !d.rules.is_empty()); if let Some(at) = common { want.insert(at.clone(), format!("rules|{}|{}", stamp(&base(at)), recipe(&d.rules))); }
-    let voices = disc.get("sound/revo_kart.brsar").filter(|_| !d.effects.is_empty()); if let Some(at) = voices { want.insert(at.clone(), format!("sounds|{}|{}", stamp(&base(at)), d.effects.iter().map(|(k, p)| format!("{k}={}", stamp(p))).collect::<Vec<_>>().join("|"))); }
+    let voices = disc.get("sound/revo_kart.brsar").filter(|_| !d.effects.is_empty() || !d.sound_values.is_empty()); if let Some(at) = voices { want.insert(at.clone(), format!("sounds|{}|{:?}|{}", stamp(&base(at)), d.sound_values, d.effects.iter().map(|(k, p)| format!("{k}={}", stamp(p))).collect::<Vec<_>>().join("|"))); }
     let ui: Vec<&String> = if d.words.is_empty() { vec![] } else { let every = d.words.keys().any(|k| !k.contains('@')); disc.iter().filter_map(|(k, v)| Some((v, tongue_of(k)?))).filter(|x| every || d.words.keys().any(|k| k.ends_with(&format!("@{}", x.1)))).map(|x| x.0).collect() }; let words_for = |c: char| { let mut l: Vec<(&str, u32, bool, &str)> = d.words.iter().filter_map(|(k, t)| { let (f, id, only) = word_of(k)?; only.is_none_or(|o| o == c).then_some((f, id, only.is_some(), t.as_str())) }).collect(); l.sort(); l }; for at in &ui { want.insert((*at).clone(), format!("words|{}|{}", stamp(&base(at)), recipe(&words_for(tongue_of(at).unwrap())))); }
     // files of a word change that turn out to have none of the words
     let list = out.join("x.json"); let have: BTreeMap<String, String> = std::fs::read(&list).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); const NONE: &str = "none|";
@@ -151,7 +156,7 @@ fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
         if good(at, w) { return Ok((at.clone(), have[at].clone())); }
         if let Some(p) = tunes.get(at) { put(at, &song(p)?)?; }
         else if Some(at) == common { let mut a = Archive::parse(&read(&base(at))?)?; crate::rules::apply(&mut a, &d.rules)?; put(at, &mkw_formats::archive::yaz0_pack(&a.write(), 16))?; }
-        else if Some(at) == voices { put(at, &crate::effects::apply(read(&base(at))?, &d.effects)?)?; }
+        else if Some(at) == voices { put(at, &crate::effects::apply(read(&base(at))?, &d.effects, &d.sound_values)?)?; }
         else if ui.contains(&at) {
             let mut a = Archive::parse(&read(&base(at))?)?; let mut hit = false;
             // a language's own words come after those for all
@@ -280,11 +285,11 @@ pub fn signs_of(b: &[u8]) -> Result<Vec<char>, String> {
     Ok((0..n).map(|i| row(i).and_then(|r| known.get(&look(&r, &pic)).copied()).unwrap_or('?')).collect())
 }
 #[cfg(test)]
-pub fn pack_for_test(d: &Dist) -> Vec<u8> { let l: Vec<&Entry> = d.cups.iter().flat_map(|c| &c.tracks).collect(); let rows: Vec<Row> = l.iter().map(|e| Row { e, k: Kept { n: 0, laps: 3, slot: 0, pic: false }, song: None }).collect(); pack(d, &rows, &play::Options::default()).unwrap().0 }
+pub fn pack_for_test(d: &Dist) -> Vec<u8> { let l: Vec<&Entry> = d.cups.iter().flat_map(|c| &c.tracks).collect(); let rows: Vec<Row> = l.iter().map(|e| Row { e, k: Kept { n: 0, laps: 3, slot: 0, pic: false, flight: Some(false) }, song: None }).collect(); pack(d, &rows, &play::Options::default()).unwrap().0 }
 struct Row<'a> { e: &'a Entry, k: Kept, song: Option<u32> }
 /// A finished track: the number of its files, its laps and course slot, and whether it has a picture.
 #[derive(Clone, Copy, Serialize, Deserialize)]
-struct Kept { n: u32, laps: u8, slot: u8, pic: bool }
+struct Kept { n: u32, laps: u8, slot: u8, pic: bool, /** Has a flight for before the race. Builds from before don't know. */ #[serde(default)] flight: Option<bool> }
 /// What a built folder holds, by the file each thing came from, so nothing is made twice.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -329,9 +334,10 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), 
     let mut t = vec![];
     for (i, r) in rows.iter().enumerate() {
         for s in [&r.e.name, &r.e.by, &tagged[i]] { t.extend(text(&mut out, s).to_be_bytes()); }
-        t.extend([if r.e.slot == AUTO { r.k.slot } else { r.e.slot.min(41) }, if r.e.laps > 0 { r.e.laps } else { r.k.laps }, if r.k.pic { 4 } else { 0 } | if r.song.is_some() { if d.steady { 1 } else { 3 } } else { 0 } | (r.e.coins as u8) << 3, 0]);
+        t.extend([if r.e.slot == AUTO { r.k.slot } else { r.e.slot.min(41) }, if r.e.laps > 0 { r.e.laps } else { r.k.laps }, if r.k.pic { 4 } else { 0 } | if r.song.is_some() { if d.steady { 1 } else { 3 } } else { 0 } | (r.e.coins as u8) << 3 | ((r.k.flight == Some(true) && !d.no_opening) as u8) << 4, 0]);
         for v in [r.k.n, r.song.unwrap_or(0)] { t.extend((v as u16).to_be_bytes()); }
-        t.extend([0; 4]);
+        // the game marks its own signs with 0x1A, so a name must not hold one
+        out.resize(out.len().next_multiple_of(2), 0); t.extend((out.len() as u32).to_be_bytes()); out.extend(r.e.name.encode_utf16().filter(|c| *c >= 32).take(60).chain([0]).flat_map(u16::to_be_bytes));
     }
     let (mut g, mut members) = (vec![], vec![]);
     for (name, kind, list) in &groups {
@@ -347,7 +353,7 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), 
         out.extend(b);
     }
     out.resize(out.len().next_multiple_of(32), 0);
-    let (screen, track) = match d.start { _ if rows.is_empty() || o.live && !o.race => (1, 0), Start::Browser => (0, 0), Start::Title => (1, 0), Start::Track(i) => (2, i.min(rows.len() as u32 - 1)) };
+    let (screen, track) = match d.start { _ if rows.is_empty() || o.live && !o.race => (1, 0), Start::Browser => (0, 0), Start::Title => (1, 0), Start::Track(i) => (2 + o.opening as u32, i.min(rows.len() as u32 - 1)) };
     for (i, v) in [(0, 0x4D4B_5753), (1, 1), (2, rows.len() as u32), (3, groups.len() as u32), (4, l.rows.len() as u32), (11, l.pic.w), (12, l.pic.h), (13, screen), (14, track), (15, o.character), (16, o.vehicle), (17, o.cc), (18, o.cpus), (19, o.level), (20, o.items), (21, o.auto_drift as u32)] { put(&mut out, i, v); }
     let (ghost, size) = (out.len() as u32, o.ghost.len() as u32); out.extend(&o.ghost); out.resize(out.len().next_multiple_of(32), 0); for (i, v) in [(1, 2), (22, o.way as u32), (23, ghost), (24, size)] { put(&mut out, i, v); }
     let mut signs: Vec<_> = l.of.iter().collect(); signs.sort_by_key(|x| x.1); Ok((out, signs.into_iter().map(|x| *x.0).collect()))
@@ -399,6 +405,7 @@ pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Optio
     let mut old: Store = std::fs::read(out.join("built.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let wanted: BTreeMap<&String, &Entry> = marks.iter().zip(&all).map(|(m, e)| (m, *e)).collect();
     old.tracks.retain(|m, k| wanted.contains_key(m) && out.join(format!("t/{:04}.szs", k.n)).is_file() && (!k.pic || out.join(format!("p/{:04}.tex", k.n)).is_file()));
+    old.tracks.par_iter_mut().filter(|(_, k)| k.flight.is_none()).for_each(|(m, k)| k.flight = Some(wanted.get(m).and_then(|e| Kmp::parse(Archive::parse(&std::fs::read(&e.file).ok()?).ok()?.get("course.kmp")?).ok()).is_some_and(|k| crate::intro::seen(&k, 0.).is_some())));
     let new: Vec<(&String, &Entry)> = wanted.iter().filter(|(m, _)| !old.tracks.contains_key(**m)).map(|(m, e)| (*m, *e)).collect();
     let n = numbers(&old.tracks.values().map(|k| k.n).collect(), new.iter().map(|x| x.0));
     p.all.store(new.len(), Relaxed);
@@ -417,7 +424,7 @@ pub fn build(d: &Dist, game: &Path, previews: &Path, out: &Path, o: &play::Optio
                 let s = image::imageops::resize(i, PIC.0, PIC.1, image::imageops::FilterType::Triangle);
                 write_safely(&out.join(format!("p/{n:04}.tex")), &tex::encode(14, &tex::Image { w: PIC.0, h: PIC.1, rgba: s.into_raw() })?)?;
             }
-            Ok(Kept { n, laps: k.rows(b"STGI").first().map_or(3, |r| r[0]).clamp(1, 9), slot: slot_for(&k), pic: img.is_some() })
+            Ok(Kept { n, laps: k.rows(b"STGI").first().map_or(3, |r| r[0]).clamp(1, 9), slot: slot_for(&k), pic: img.is_some(), flight: Some(crate::intro::seen(&k, 0.).is_some()) })
         };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("the studio couldn't read it".into()));
         p.done.fetch_add(1, Relaxed);

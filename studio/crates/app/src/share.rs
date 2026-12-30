@@ -105,7 +105,7 @@ fn count(d: &Path) -> usize { std::fs::read_dir(d).into_iter().flatten().flatten
 /// Changed texts and numbers out of the copied files, so they show up in the editors for them.
 fn recover(d: &mut Dist, game: &Path) -> Res<()> {
     for c in dist::tongues(&game.join("files")) { recover_words(d, game, c)?; } let read = |p: PathBuf| -> Res<Archive> { Archive::parse(&std::fs::read(&p).map_err(why(&p))?) };
-    let at = "Race/Common.szs"; if d.own.join(at).is_file() && let (Ok(o), Ok(mut n)) = (read(game.join("files").join(at)), read(d.own.join(at))) && let Some(r) = rules_back(&o, &n) && !r.is_empty() { for f in ["kartParam.bin", "driverParam.bin", "ItemSlot.bin", "minigame.kmg"] { if let Some(b) = o.get(f) { n.set(f, b.to_vec()); } } settle(&d.own, at, &o, &n)?; d.rules = r; } Ok(())
+    let at = "Race/Common.szs"; if d.own.join(at).is_file() && let (Ok(o), Ok(mut n)) = (read(game.join("files").join(at)), read(d.own.join(at))) && let Some(r) = rules_back(&o, &n) && !r.is_empty() { for f in ["kartParam.bin", "driverParam.bin", "ItemSlot.bin", "minigame.kmg", "kartCameraParam.bin"] { if let Some(b) = o.get(f) { n.set(f, b.to_vec()); } } settle(&d.own, at, &o, &n)?; d.rules = r; } Ok(())
 }
 /// The changed texts of one language.
 fn recover_words(d: &mut Dist, game: &Path, c: char) -> Res<()> {

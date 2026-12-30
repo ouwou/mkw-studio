@@ -12,7 +12,23 @@ pub type Id = (u32, u32);
 pub enum Kind { Notes, Song, Recording }
 #[derive(Clone, Debug)]
 pub struct Effect { pub name: String, pub kind: Kind, /// What it plays and how many times faster than recorded.
-    pub plays: Vec<(Id, f32)> }
+    pub plays: Vec<(Id, f32)>, /// The file of a song, as the archive names it.
+    pub file: String, /// Where its description is, and where its pitch and side are.
+    at: usize, tone: Vec<usize> }
+/// A number that says how a sound is played.
+pub struct Value { pub key: &'static str, pub name: &'static str, pub help: &'static str, pub lo: f32, pub hi: f32 }
+const fn v(key: &'static str, name: &'static str, help: &'static str, lo: f32, hi: f32) -> Value { Value { key, name, help, lo, hi } }
+pub const VALUES: [Value; 9] = [
+    v("volume", "Loudness", "127 is as loud as it was recorded, 0 is silent.", 0., 127.),
+    v("pitch", "Pitch", "How fast it plays: 2 is twice as fast and an octave higher. Only sounds that are a single recording have it.", 0.1, 8.),
+    v("side", "Left or right", "0 is all on the left, 64 the middle, 127 all on the right. Only sounds that are a single recording have it.", 0., 127.),
+    v("priority", "Importance", "When too many sounds of one sort play at once, the one with the lowest number stops. 64 is usual.", 0., 127.),
+    v("channels", "Holds its place", "The same, for the 96 voices the Wii can play in all. 90 is usual for shouts, 64 for effects.", 0., 127.),
+    v("distance", "Carries far", "How much of it is left with every step away. 128 is usual, higher carries further.", 0., 255.),
+    v("curve", "Way it gets quieter", "1: quickly at first, then slowly. 2: evenly.", 1., 2.),
+    v("doppler", "Doppler effect", "How much its pitch bends when it rushes past. 0 is not at all.", 0., 255.),
+    v("remote", "Muffled in the Wii Remote", "How much of its high tones are taken away when it plays from the Wii Remote.", 0., 127.),
+];
 #[derive(Clone, Copy, Debug)]
 pub struct Wave { pub rate: u32, pub samples: u32, pub channels: usize, pub loops: Option<u32>, /// Bytes for each channel.
     pub room: usize }
@@ -112,7 +128,7 @@ impl Brsar {
         for i in 0..n(b, sounds)? {
             let o = row(sounds, i)?;
             let (file, d) = (n(b, o + 4)? as u32, to(o + 24)?);
-            let mut plays = vec![];
+            let (mut plays, mut tone) = (vec![], vec![]);
             let kind = match byte(b, o + 22)? { 1 => Kind::Notes, 2 => Kind::Song, _ => Kind::Recording };
             if let Some((at, _)) = files.get(&file).and_then(|f| f.first()).copied() {
                 let base = at + n(b, at + 16)? + 8;
@@ -121,6 +137,7 @@ impl Brsar {
                     if k < n(b, base)? {
                         let w = base + n(b, base + 4 + k * 8 + 4)?;
                         let l = base + n(b, w + 20)?;
+                        for (at, _) in &files[&file] { let base = at + n(b, at + 16)? + 8; let w = base + n(b, base + 4 + k * 8 + 4)?; tone.push(base + n(b, w + 4)?); }
                         for j in 0..n(b, l)?.min(16) { let e = base + n(b, l + 4 + j * 8 + 4)?; let speed = f32_at(b, base + n(b, w + 4)?); plays.push(((file, n(b, e)? as u32), if speed > 0.1 && speed < 10. { speed } else { 1. })); }
                     }
                 } else if kind == Kind::Notes && b.get(at..at + 4) == Some(b"RSEQ") {
@@ -134,11 +151,23 @@ impl Brsar {
             plays.retain(|p| waves.contains_key(&p.0));
             let mut seen = BTreeSet::new();
             plays.retain(|p| seen.insert(p.0));
-            effects.push(Effect { name: name(n(b, o)?), kind, plays });
+            let song = if kind == Kind::Song { let f = row(table(3)?, file as usize)?; let at = to(f + 12)?; b.get(at..).map_or(String::new(), |s| s.iter().take(80).take_while(|c| **c > 0).map(|c| *c as char).collect()) } else { String::new() };
+            effects.push(Effect { name: name(n(b, o)?), kind, plays, file: song, at: o, tone });
         }
         Ok(Self { effects, waves, data })
     }
     pub fn recordings(&self) -> usize { self.waves.len() }
+    /// Where a value of a sound is, everywhere it's written down.
+    fn spots(&self, e: &Effect, key: &str) -> Vec<usize> {
+        let b = &self.data[..]; let Ok(info) = n(b, 0x18).map(|i| i + 8) else { return vec![] }; let to = |at: usize| n(b, at + 4).ok().map(|x| info + x); let far = |k: usize| to(e.at + 12).map(|d| d + k).into_iter().collect();
+        match key { "volume" => vec![e.at + 20], "priority" => vec![e.at + 21], "remote" => vec![e.at + 23], "curve" => far(4), "distance" => far(5), "doppler" => far(6), "channels" if e.kind != Kind::Song => to(e.at + 24).map(|d| d + if e.kind == Kind::Notes { 12 } else { 8 }).into_iter().collect(), "pitch" => e.tone.clone(), "side" => e.tone.iter().map(|t| t + 4).collect(), _ => vec![] }
+    }
+    /// A number of `VALUES`; none if this sort of sound doesn't have it.
+    pub fn value(&self, e: &Effect, key: &str) -> Option<f32> { let at = *self.spots(e, key).first()?; if key == "pitch" { Some(f32_at(&self.data, at)) } else { self.data.get(at).map(|v| *v as f32) } }
+    pub fn set_value(&mut self, e: &Effect, key: &str, x: f32) -> Result<()> {
+        let v = VALUES.iter().find(|v| v.key == key).ok_or_else(|| format!("Sounds have no value called {key}"))?; let l = self.spots(e, key); if l.is_empty() { return Err(format!("{} has no {}", e.name, v.name.to_lowercase())); } let x = if x.is_finite() { x.clamp(v.lo, v.hi) } else { return Err("That isn't a number".into()) };
+        for at in l { if key == "pitch" { self.data.get_mut(at..at + 4).ok_or(CUT)?.copy_from_slice(&x.to_be_bytes()); } else { *self.data.get_mut(at).ok_or(CUT)? = x.round() as u8; } } Ok(())
+    }
     fn at(&self, id: Id) -> Result<usize> { self.waves.get(&id).map(|w| w[0]).ok_or_else(|| "There is no such recording".into()) }
     /// Beginning of the description, and of each channel's description and samples.
     fn parts(&self, at: usize) -> Result<(usize, Vec<(usize, usize)>)> {
@@ -215,5 +244,17 @@ impl Brsar {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+    /// Every number of every sound can be set and read again, and nothing else changes. Needs the game's own files.
+    #[test] fn numbers_of_sounds() {
+        let Ok(b) = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../game/files/sound/revo_kart.brsar")) else { return }; let mut a = Brsar::parse(b.clone()).unwrap(); let l = a.effects.clone(); let mut n = [0; VALUES.len()];
+        for e in l.iter().step_by(13) { for (i, v) in VALUES.iter().enumerate() { let Some(own) = a.value(e, v.key) else { continue }; assert!(own >= 0. && own <= v.hi || v.key == "pitch", "{} {} {own}", e.name, v.key); a.set_value(e, v.key, v.hi).unwrap(); assert_eq!(a.value(e, v.key), Some(v.hi)); n[i] += 1; a.set_value(e, v.key, own).unwrap(); } }
+        assert!(n.iter().all(|n| *n > 100), "{n:?}"); let bad = a.data.iter().zip(&b).filter(|(a, b)| a != b).count(); assert_eq!(bad, 0);
+        assert!(l.iter().any(|e| e.kind == Kind::Song && e.file.ends_with("o_Option_32.brstm")));
     }
 }
