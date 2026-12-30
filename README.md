@@ -44,3 +44,7 @@ claude mcp add mkw-studio -- "C:\path\to\mkw-studio.exe" --mcp
 cd studio
 cargo build --release
 ```
+
+## License
+
+[MIT](LICENSE). The typeface in `studio/crates/app/assets` has its own, the [Open Font License](studio/crates/app/assets/OFL.txt).
