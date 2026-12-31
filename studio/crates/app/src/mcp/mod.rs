@@ -27,7 +27,7 @@ pub type Res<T> = Result<T, String>;
 /// What the server keeps in mind between two calls.
 pub struct Desk {
     pub set: Settings, pub c: Option<Course>, pub gpu: Option<Renderer>, pub parts: Option<HashMap<String, PathBuf>>, pub dist: Option<(PathBuf, Dist)>,
-    pub menu: Option<Menu>, pub menu_undo: Vec<game::Change>, pub drive: Option<Drive>, pub built: Option<(PathBuf, Dist)>, /** A finished mod whose cups are being changed. */ pub pack: Option<crate::modcups::Mod>, pub playing: Option<Course>, token: Option<Value>,
+    pub menu: Option<Menu>, pub menu_undo: Vec<game::Change>, pub drive: Option<Drive>, pub built: Option<(PathBuf, Dist)>, /** A finished mod whose cups are being changed. */ pub pack: Option<crate::modcups::Mod>, pub playing: Option<Course>, /** The track wasn't chosen here but in the game's menus, where the next race can be on another. */ pub guessed: bool, token: Option<Value>,
     /// Files of the distribution as they were before the present call changed them.
     pub kept: Files, /** A piece copied out of a track. */ pub held: Option<crate::shape::Held>, /** The running game can be sent to any menu. */ pub live: bool, pub dist_undo: Vec<Before>, pub dist_redo: Vec<Before>,
 }
@@ -113,7 +113,7 @@ impl Desk {
     fn new() -> Self {
         let set = Settings::load(); mkw_formats::archive::set_originals(set.original_folders()); set_common(&set.files());
         let dist = set.dist.as_ref().and_then(|p| Some((p.clone(), Dist::load(p).ok()?)));
-        Self { set, c: None, gpu: None, parts: None, dist, menu: None, menu_undo: vec![], drive: None, built: None, pack: None, playing: None, token: None, kept: vec![], held: None, live: false, dist_undo: vec![], dist_redo: vec![] }
+        Self { set, c: None, gpu: None, parts: None, dist, menu: None, menu_undo: vec![], drive: None, built: None, pack: None, playing: None, guessed: false, token: None, kept: vec![], held: None, live: false, dist_undo: vec![], dist_redo: vec![] }
     }
     pub fn course(&mut self) -> Res<&mut Course> { self.c.as_mut().ok_or_else(|| "No track is open. Use track_open or track_new first.".into()) }
     pub fn gpu(&mut self) -> Res<&mut Renderer> { if self.gpu.is_none() { self.gpu = Some(Renderer::headless()?); } Ok(self.gpu.as_mut().unwrap()) }

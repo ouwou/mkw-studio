@@ -70,7 +70,7 @@ Ctrl Z takes back what you do on this page.
 - **Show my changes** starts the game again with what you changed, and goes back to the same screen.
 The live game has its own save, copied from yours the first time. Nothing you do in it touches your real one.
 
-## Racing in the studio | race test drive controller xbox triggers character vehicle live start corner restart
+## Racing in the studio | race test drive split screen multiplayer two players controller xbox triggers character vehicle live start corner restart
 **Live** on a track, or F7, races on it inside the studio's window, with everything you changed, saved or not. Shift F7 starts where the camera is.
 - Click a driver and a vehicle first. The pictures and names are those of the open distribution.
 - On the left are the open track, the tracks of the distribution and your library. One click races on it.
@@ -80,6 +80,12 @@ The live game has its own save, copied from yours the first time. Nothing you do
 - **Show this place in the editor** jumps from the race to the same spot of the track. The race waits meanwhile.
 - F11 shows only the game, on the whole screen. Esc goes back.
 The picture is as sharp as a real Wii's. **Play** opens the race in Dolphin's own window instead, which can be sharper.
+
+### Two to four players
+**Players** in the race's options shares the screen, in races against the computer and in battles. Each player has a character and a vehicle.
+- In Dolphin's own window and on a Wii, everyone after the first presses **A** once on a controller of their own before the race.
+- In this window the first player can use the keyboard, if there is one controller less than players.
+- The track browser of a distribution has the same choice: press **X** there for the race options.
 
 ## Giving it to a friend | share package zip netplay online together send version
 **Pack for a friend** on the **Changes** page makes one .zip. Your friend unpacks it and opens **START.bat**. The first time, it asks where their game and Dolphin are.

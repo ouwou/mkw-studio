@@ -130,11 +130,15 @@ impl App {
         }
         l.fps = l.fps * 0.95 + 0.05 / ctx.input(|i| i.stable_dt).max(0.001);
         let laps = l.race.as_ref().map_or(0, |r| r.laps); if l.race.is_some() { l.hud.take(&d.state()); } let over = l.race.as_ref().is_some_and(|r| r.way != play::Way::Race && l.hud.lap > r.laps as u16);
-        let g = l.pads.read().filter(|_| l.pads.fake.is_some() || ctx.input(|i| i.focused)); l.pads.note(g); let again = l.race.is_some() && l.pads.now & 0x20 > 0; let gas = self.set.triggers && l.hud.driving(laps); let (mut on, mut stick) = if l.garage { ([0; 2], [0.; 2]) } else { held(ctx, keys, g, gas) }; let up = l.since.map_or(0., |s| s.elapsed().as_secs_f32());
+        let front = ctx.input(|i| i.focused); let mut g = l.pads.read().filter(|_| l.pads.fake.is_some() || front);
+        // split screen: everyone has a controller, or the first player has the keyboard
+        let n = if l.race.as_ref().is_some_and(|r| r.way == play::Way::Race) { self.set.play.players.clamp(1, 4) as usize } else { 1 };
+        if n > 1 { let mut all: Vec<_> = l.pads.more(n - 1).into_iter().filter(|_| front).collect(); if all.len() < n - 1 && let Some(first) = g.take() { all.insert(0, first); } for i in 1..n { let (on, stick) = all.get(i - 1).map_or_else(Default::default, |g| crate::race::mapped(g, self.set.triggers && l.hud.driving(laps))); d.pad_as(i, on, stick); } }
+        l.pads.note(g); let again = l.race.is_some() && l.pads.now & 0x20 > 0; let gas = self.set.triggers && l.hud.driving(laps); let (mut on, mut stick) = if l.garage { ([0; 2], [0.; 2]) } else { held(ctx, keys, g, gas) }; let up = l.since.map_or(0., |s| s.elapsed().as_secs_f32());
         // the very first start makes a save file, which wants to be agreed to
         if !l.saved { if up < 45. && (up * 2.) as u32 % 3 == 0 { on[1] |= 0x40; } let f = home(&self.set).join("Wii").join(play::save_end()); anew = std::fs::metadata(f).is_ok_and(|m| m.len() >= 0x2B_C000 && m.modified().is_ok_and(|w| w.elapsed().is_ok_and(|e| e.as_secs() >= 3))); }
         // the flight over the track is skipped
-        if l.race.is_some() && !l.hud.begun && l.section.is_some() { (on, stick) = (if up % 0.8 < 0.12 { bits("A") } else { [0; 2] }, [0.; 2]); }
+        if l.race.is_some() && !l.hud.begun && l.section.is_some() { (on, stick) = (if up % 0.8 < 0.12 { bits("A") } else { [0; 2] }, [0.; 2]); for i in 1..n { d.pad_as(i, on, stick); } }
         let late = l.race.is_some() && l.hud.late(up); let lost = l.hud.again.is_some_and(|t| t.elapsed().as_secs() > 15); if l.saved && let Some(t) = &mut l.trip { let (b, end) = t.step(d); on = b; match end { Some(true) => { l.place = t.to.name; l.trip = None; } Some(false) => if l.again { l.trip = None; l.again = false; stuck = true; } else { l.again = true; anew = true; }, None => {} } }
         d.pad(on, stick);
         // some screens leave the game in a state it doesn't come out of; a new start takes three seconds

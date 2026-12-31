@@ -324,7 +324,7 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), 
     for (m, k) in [(tags, 1), (makers, 2), (az.into_iter().map(|(c, v)| (c.to_string(), v)).collect(), 3)] { for (t, mut v) in m { v.dedup(); if k != 2 || v.len() > 1 { by_name(&mut v); groups.push((t, k, v)); } } }
 
     let l = letters(rows.iter().flat_map(|r| r.e.name.chars().chain(r.e.by.chars())).chain(tagged.iter().flat_map(|t| t.chars())).chain(groups.iter().flat_map(|g| g.0.chars())).chain(words::WORDS.iter().flat_map(|w| w.chars())));
-    let mut out = vec![0u8; 25 * 4];
+    let mut out = vec![0u8; 32 * 4];
     let put = |out: &mut Vec<u8>, i: usize, v: u32| out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
     let mut seen = HashMap::<String, u32>::new();
     let mut text = |out: &mut Vec<u8>, s: &str| -> u32 {
@@ -362,7 +362,7 @@ fn pack(d: &Dist, rows: &[Row], o: &play::Options) -> Result<(Vec<u8>, String), 
     out.resize(out.len().next_multiple_of(32), 0);
     let (screen, track) = match d.start { _ if rows.is_empty() || o.live && !o.race => (1, 0), Start::Browser => (0, 0), Start::Title => (1, 0), Start::Track(i) => (2 + o.opening as u32, i.min(rows.len() as u32 - 1)) };
     for (i, v) in [(0, 0x4D4B_5753), (1, 1), (2, rows.len() as u32), (3, groups.len() as u32), (4, l.rows.len() as u32), (11, l.pic.w), (12, l.pic.h), (13, screen), (14, track), (15, o.character), (16, o.vehicle), (17, o.cc), (18, o.cpus), (19, o.level), (20, o.items), (21, o.auto_drift as u32)] { put(&mut out, i, v); }
-    let (ghost, size) = (out.len() as u32, o.ghost.len() as u32); out.extend(&o.ghost); out.resize(out.len().next_multiple_of(32), 0); for (i, v) in [(1, 2), (22, o.way as u32), (23, ghost), (24, size)] { put(&mut out, i, v); }
+    let (ghost, size) = (out.len() as u32, o.ghost.len() as u32); out.extend(&o.ghost); out.resize(out.len().next_multiple_of(32), 0); for (i, v) in [(1, 2), (22, o.way as u32), (23, ghost), (24, size), (25, o.players.clamp(1, 4))] { put(&mut out, i, v); } for (i, f) in o.friends.iter().enumerate() { put(&mut out, 26 + 2 * i, f.0.min(23)); put(&mut out, 27 + 2 * i, f.1.min(35)); }
     let mut signs: Vec<_> = l.of.iter().collect(); signs.sort_by_key(|x| x.1); Ok((out, signs.into_iter().map(|x| *x.0).collect()))
 }
 /// The code below the game that loads the engine, and the cut in memory that makes room for it.
@@ -388,7 +388,7 @@ fn loader(o: &play::Options, engine: u32, below: u32) -> Vec<u8> {
     c.extend([0x3800_003F, 0x8061_0024, 0x7C68_03A6, 0x3821_0020, 0x4E80_0020]);
     let mut out = vec![0u8; 0x280];
     let mut put = |at: u32, w: &[u32]| for (i, v) in w.iter().enumerate() { let k = (at - CODE) as usize + i * 4; out[k..k + 4].copy_from_slice(&v.to_be_bytes()); };
-    put(JOIN, &play::join(o));
+    put(JOIN, &play::join(o)); put(play::PRESS, &play::press(o.pad.wii_remote()));
     assert!(c.len() * 4 <= (PATH - LOAD) as usize);
     put(LOAD, &c);
     // the game asks where its second memory ends: a little lower than before

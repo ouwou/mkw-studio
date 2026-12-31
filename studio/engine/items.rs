@@ -27,7 +27,6 @@ static mut TABLE: Table = Table([0; 7 * ROWS]);
 static mut ITEMS: (u32, u32) = (0, 0);
 /// Who used what and hasn't got its effects yet: racer and number, one more than it is so that 0 is nothing.
 static mut USED: [u32; 12] = [0; 12];
-static mut DICE: u32 = 0;
 /// Letters to mods in Rust: how many were written so far, then the last sixteen of them: the effect's name as a number
 /// and who it's for, then who used the item and the value.
 static mut MAIL: [u32; 33] = [0; 33];
@@ -47,17 +46,17 @@ pub fn load(file: u32) {
 fn table() -> u32 { &raw const TABLE as u32 }
 fn upper(code: u32, to: u32) -> u32 { code & 0xFFFF_0000 | to.wrapping_add(0x8000) >> 16 }
 fn item(id: u32) -> Option<u32> { let (at, n) = unsafe { ITEMS }; (id >= FIRST && id < FIRST + n).then(|| at + (id - FIRST) * SIZE) }
+/// The race's own dice: a replay is the race driven again with the same buttons, and has to roll the same.
 fn dice(n: u32) -> u32 {
-    let tick: extern "C" fn() -> u32 = unsafe { transmute(at!(0x801A_ACD4) as usize) };
-    let d = unsafe { &mut *(&raw mut DICE) };
-    if *d == 0 { *d = tick() | 1; } *d ^= *d << 13; *d ^= *d >> 17; *d ^= *d << 5; *d % n
+    let r = r32(at!(0x809B_8F70)); let own = if r == 0 { 0 } else { r32(r + 4) }; if own == 0 { return 0; }
+    let f: extern "C" fn(u32, u32) -> u32 = unsafe { transmute(at!(0x8054_F5AC) as usize) }; f(own, n) % n
 }
 /// What an item box gives. The game decides first, so that its own bookkeeping goes on.
 extern "C" fn decide(slots: u32, kind: u32, place: u32, human: u32, triple: u32, player: u32) -> u32 {
     let f: extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 = unsafe { transmute(DECIDE as usize) };
     let theirs = f(slots, kind, place, human, triple, player);
     // others online may not have these items, and nothing in what's sent tells them
-    if rules::now().online { return theirs; }
+    if rules::now().online || unsafe { ITEMS.1 } == 0 { return theirs; }
     let ids = FIRST..FIRST + unsafe { ITEMS.1 };
     let chance = |id: u32| item(id).map_or(0, |i| if human & 0xFF == 0 && r8(i + 1) & 1 == 0 { 0 } else { r16(i + 20 + 2 * (place & 0xFF).clamp(1, 12) - 2) as u32 });
     // together more than always: then they share it

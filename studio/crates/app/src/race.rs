@@ -47,7 +47,7 @@ pub fn mapped(g: &XINPUT_GAMEPAD, gas: bool) -> ([u8; 2], [f32; 2]) {
 }
 /// The first Xbox controller that is plugged in.
 #[derive(Default)]
-pub struct Pads { slot: Option<u32>, looked: Option<Instant>, was: u16, /** What went down just now. */ pub now: u16, /** For the self-test. */ pub fake: Option<XINPUT_GAMEPAD> }
+pub struct Pads { rest: Vec<u32>, searched: Option<Instant>, slot: Option<u32>, looked: Option<Instant>, was: u16, /** What went down just now. */ pub now: u16, /** For the self-test. */ pub fake: Option<XINPUT_GAMEPAD> }
 impl Pads {
     pub fn here(&self) -> bool { self.slot.is_some() || self.fake.is_some() }
     pub fn read(&mut self) -> Option<XINPUT_GAMEPAD> {
@@ -55,6 +55,12 @@ impl Pads {
         if let Some(k) = self.slot { let g = get(k); if g.is_none() { self.slot = None; } return g; }
         // asking for controllers that aren't there is slow
         if self.looked.is_some_and(|t| t.elapsed().as_secs() < 2) { return None; } self.looked = Some(Instant::now()); (0..4).find_map(|k| get(k).inspect(|_| self.slot = Some(k)))
+    }
+    /// The controllers after the first, for further players at the same screen.
+    pub fn more(&mut self, n: usize) -> Vec<XINPUT_GAMEPAD> {
+        let get = |k: u32| { let mut s = XINPUT_STATE::default(); (unsafe { XInputGetState(k, &mut s) } == 0).then_some(s.Gamepad) };
+        if self.rest.len() < n && self.searched.is_none_or(|t| t.elapsed().as_secs() >= 2) { self.searched = Some(Instant::now()); self.rest = (0..4).filter(|k| Some(*k) != self.slot && get(*k).is_some()).collect(); }
+        let l: Vec<_> = self.rest.iter().take(n).map_while(|k| get(*k)).collect(); if l.len() < self.rest.len().min(n) { self.rest.clear(); } l
     }
     /// Notes the buttons that went down since the last time.
     pub fn note(&mut self, g: Option<XINPUT_GAMEPAD>) { let b = g.map_or(0, |g| g.wButtons.0); self.now = b & !self.was; self.was = b; }

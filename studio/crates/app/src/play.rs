@@ -15,7 +15,7 @@ use crate::{App, vfs};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
-pub struct Options { /** Mods in Rust that run in test races. */ pub code: Vec<String>, pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, /** In an arena: collect coins instead of popping balloons. */ pub coins: bool, /** Show the flight over the track first. */ pub opening: bool, pub pad: Pad, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool, /** For tests: which of the eight lots is drawn for objects that appear by lot. 0 is by chance. */ #[serde(skip)] pub lot: u32, /** Of the live game: right into a race. */ #[serde(skip)] pub race: bool, /** Only for races in the studio's window. */ #[serde(skip)] pub way: Way, /** As the running game keeps it. */ #[serde(skip)] pub ghost: Vec<u8> }
+pub struct Options { /** Mods in Rust that run in test races. */ pub code: Vec<String>, pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, /** At this console, in split screen: 1 to 4. */ pub players: u32, /** Character and vehicle of the second to fourth. */ pub friends: [(u32, u32); 3], pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, /** In an arena: collect coins instead of popping balloons. */ pub coins: bool, /** Show the flight over the track first. */ pub opening: bool, pub pad: Pad, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool, /** For tests: which of the eight lots is drawn for objects that appear by lot. 0 is by chance. */ #[serde(skip)] pub lot: u32, /** Of the live game: right into a race. */ #[serde(skip)] pub race: bool, /** Only for races in the studio's window. */ #[serde(skip)] pub way: Way, /** As the running game keeps it. */ #[serde(skip)] pub ghost: Vec<u8> }
 /// Against the computer, alone against the clock, against a ghost, or only looking at one.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Way { #[default] Race, Trial, Against, Watch }
@@ -23,7 +23,7 @@ pub enum Way { #[default] Race, Trial, Against, Watch }
 pub enum Pad { Auto, GameCube, WiiRemote }
 impl Pad { pub fn wii_remote(self) -> bool { match self { Pad::Auto => uses_wii_remote(), p => p == Pad::WiiRemote } } }
 impl Default for Options {
-    fn default() -> Self { Self { code: vec![], character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, coins: false, opening: false, pad: Pad::Auto, live: false, lot: 0, race: false, way: Way::Race, ghost: vec![] } }
+    fn default() -> Self { Self { code: vec![], character: 0, vehicle: 0x13, cc: 2, cpus: 11, players: 1, friends: [(7, 0x13), (16, 0x13), (10, 0x13)], level: 1, items: 0, auto_drift: false, slot: 8, coins: false, opening: false, pad: Pad::Auto, live: false, lot: 0, race: false, way: Way::Race, ghost: vec![] } }
 }
 /// Name and weight class: 0 light, 1 medium, 2 heavy.
 pub const CHARACTERS: [(&str, u32); 24] = [("Mario", 1), ("Baby Peach", 0), ("Waluigi", 2), ("Bowser", 2), ("Baby Daisy", 0), ("Dry Bones", 0), ("Baby Mario", 0), ("Luigi", 1), ("Toad", 0), ("Donkey Kong", 2), ("Yoshi", 1), ("Wario", 2), ("Baby Luigi", 0), ("Toadette", 0), ("Koopa Troopa", 0), ("Daisy", 1), ("Peach", 1), ("Birdo", 1), ("Diddy Kong", 1), ("King Boo", 2), ("Bowser Jr.", 1), ("Dry Bowser", 2), ("Funky Kong", 2), ("Rosalina", 2)];
@@ -43,6 +43,7 @@ pub fn arena(k: &Kmp) -> bool { k.rows(b"KTPT").len() > 1 && k.rows(b"CKPT").is_
 /// Unused memory below the game, clear of what the console sets up from 0x80003000.
 pub const CODE: u32 = 0x8000_2A00;
 pub const JOIN: u32 = CODE + 0x40;
+pub const PRESS: u32 = CODE + 0x80;
 #[path = "../../../engine/regions.rs"]
 mod regions;
 /// Discs the studio can race on: the letter in their name, and what people call them.
@@ -72,6 +73,13 @@ pub fn join(o: &Options) -> [u32; 15] {
         all, 0x8063_0008, 0x3800_0000 | o.auto_drift as u32, 0x9803_0051, jump(JOIN + 52, at(0x805E_B0C4), false), jump(JOIN + 56, at(0x805E_B2D8), false),
     ]
 }
+/// Where the game, looking for a player's controller, passes over one whose A button isn't pressed, and how far that is.
+fn passes(wii_remote: bool) -> (u32, u32) { if wii_remote { (0x8051_FB2C, 0x4C) } else { (0x8051_FC08, 0x48) } }
+/// Player 1 gets a controller that's plugged in without pressing A. Everybody else says which is theirs.
+pub fn press(wii_remote: bool) -> [u32; 8] {
+    let (a, far) = passes(wii_remote); let a = at(a);
+    [0x4082_0018, 0x2C1A_0000, 0x4082_0014, if wii_remote { 0x881F_0050 } else { 0x8804_0050 }, 0x2C00_0000, 0x4182_0008, jump(PRESS + 24, a + 4, false), jump(PRESS + 28, a + far, false)]
+}
 /// `first` is what replaces the instruction that picks the first screen.
 pub fn patch_rel(rel: &mut [u8], wii_remote: bool, first: u32) -> Result<(), String> {
     // only the American game has a second start screen
@@ -85,8 +93,7 @@ pub fn patch_rel(rel: &mut [u8], wii_remote: bool, first: u32) -> Result<(), Str
     put(0x805E_AFF4, 0x4800_02E4, jump(at(0x805E_AFF4), JOIN, false))?;
     // the game keeps to 3 laps outside of tournaments; now it always asks the race settings
     for (at, was) in [(0x8052_DD68, 0x4182_001C), (0x8052_E4B4, 0x4182_0018), (0x8052_EB70, 0x4D82_0020), (0x8052_F808, 0x4182_001C), (0x8053_0074, 0x4182_001C), (0x8053_01AC, 0x4182_001C)] { put(at, was, 0x6000_0000)?; }
-    // don't wait for the A button on the kind of controller in use
-    if wii_remote { put(0x8051_FB2C, 0x4182_004C, 0x6000_0000) } else { put(0x8051_FC08, 0x4182_0048, 0x6000_0000) }
+    let (a, far) = passes(wii_remote); put(a, 0x4182_0000 | far, jump(at(a), PRESS, false))
 }
 /// What Dolphin is set up for: a Wii Remote only when no GameCube controller is plugged in.
 pub fn uses_wii_remote() -> bool {
@@ -202,6 +209,10 @@ impl App {
         let mut n = o.cpus as f32;
         slide(ui, "Opponents", &mut n, 0.0..=11.0, "#");
         o.cpus = n.round() as u32;
+        let mut n = o.players as f32;
+        slide(ui, "Players", &mut n, 1.0..=4.0, "#").on_hover_text("More than one share the screen. Each presses A on a controller of their own when the race loads. Only against the computer and in battles");
+        o.players = n.round() as u32;
+        for i in 1..o.players as usize { let w = &mut o.friends[i - 1]; ui.push_id(i, |ui| { choose(ui, &format!("Player {}", i + 1), "Who drives", &mut w.0, &mut CHARACTERS.iter().enumerate().map(|(i, c)| (i as u32, c.0))); let k = CHARACTERS[w.0 as usize].1; w.1 = w.1 / 3 * 3 + k; choose(ui, "in", "Vehicles that suit the character's weight", &mut w.1, &mut (0..36).filter(|v| v % 3 == k).map(|v| (v, VEHICLES[v as usize]))); }); }
         choose(ui, "They drive", "How good the computer drivers are", &mut o.level, &mut [(0, "Easy"), (1, "Normal"), (2, "Hard")].into_iter());
         choose(ui, "Items", "What item boxes give", &mut o.items, &mut [(0, "Balanced"), (1, "Frantic"), (2, "Strategic"), (3, "None")].into_iter());
         choose(ui, "Stands in for", "The course this track replaces. It decides the music and a few special effects", &mut o.slot, &mut places().map(|(i, p)| (i, if i == 8 { "Automatic" } else { p.0 })));

@@ -2,7 +2,8 @@
 //!
 //! Header (big-endian words): "MKWS", version, tracks, groups, glyphs, offsets of tracks, groups, members, words, glyphs,
 //! font picture, font width, font height, start screen (0 browser, 1 title, 2 race, 3 race with its flight), start track, options (7 words), way to play
-//! (0 race, 1 time trial, 2 against the ghost, 3 watch the ghost), offset and size of the ghost.
+//! (0 race, 1 time trial, 2 against the ghost, 3 watch the ghost), offset and size of the ghost, players at this console, then character and
+//! vehicle of the second to fourth.
 use crate::gfx::Tex;
 pub const TRACK: u32 = 24;
 pub const GROUP: u32 = 16;
@@ -39,6 +40,9 @@ impl Pack {
     pub fn font(self) -> Tex { Tex { addr: self.0 + self.h(10), w: self.h(11), h: self.h(12), fmt: 0 } }
     pub fn start(self) -> (u32, u32) { (self.h(13), self.h(14)) }
     pub fn option(self, i: u32) -> u32 { self.h(15 + i) }
+    pub fn players(self) -> u32 { self.h(25) }
+    /// Character and vehicle of a further player, 0 being the second.
+    pub fn friend(self, i: u32) -> (u32, u32) { (self.h(26 + 2 * i), self.h(27 + 2 * i)) }
     pub fn mode(self) -> u32 { self.h(22) }
     pub fn ghost(self) -> (u32, u32) { (self.0 + self.h(23), self.h(24)) }
 }

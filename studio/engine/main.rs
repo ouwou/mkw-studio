@@ -78,7 +78,12 @@ struct State {
     group: u32, row: u32, scroll: f32, slide: f32,
     kind: u32,
     options: Option<u32>,
-    set: [u32; 6], // character, vehicle, engine, opponents, level, items
+    set: [u32; 6], // -, -, engine, opponents, level, items
+    who: [(u32, u32); 4], // character and vehicle of everyone at this console
+    players: u32,
+    whose: u32, // the player whose character is being chosen
+    joining: bool, // the race begins once every player has a controller
+    quick: bool, // without the flight over the track
     drift: u32,
     keys: u32, held: u32, since: u32,
     clock: u32,
@@ -89,7 +94,7 @@ struct State {
     path: [u8; 32],
     seed: u32,
 }
-static mut S: State = State { pack: Pack(0), open: false, ours: false, moving: 0, own: false, track: 0, group: 0, row: 0, scroll: 0., slide: 0., kind: 0, options: None, set: [0; 6], drift: 0, keys: 0, held: 0, since: 0, clock: 0, pics: [(0, 0); SLOTS], loading: None, info: [0; 16], pics_at: 0, path: [0; 32], seed: 1 };
+static mut S: State = State { pack: Pack(0), open: false, ours: false, moving: 0, own: false, track: 0, group: 0, row: 0, scroll: 0., slide: 0., kind: 0, options: None, set: [0; 6], who: [(0, 0); 4], players: 1, whose: 0, joining: false, quick: false, drift: 0, keys: 0, held: 0, since: 0, clock: 0, pics: [(0, 0); SLOTS], loading: None, info: [0; 16], pics_at: 0, path: [0; 32], seed: 1 };
 fn s() -> &'static mut State { unsafe { &mut *(&raw mut S) } }
 
 /// Called once, before the first screen is chosen. Answers with that screen's number.
@@ -105,6 +110,8 @@ pub extern "C" fn start() -> u32 {
     s.pics_at = at + size;
     for i in 0..6 { s.set[i as usize] = s.pack.option(i); }
     s.drift = s.pack.option(6);
+    s.who[0] = (s.set[0], s.set[1]); for i in 0..3 { s.who[i as usize + 1] = s.pack.friend(i); }
+    s.players = s.pack.players().clamp(1, 4);
     hook(0, &[at!(0x8024_33FC)], frame as *const () as u32, 1);
     hook(1, &[at!(0x8009_1014), at!(0x8009_126C), at!(0x8015_E238), at!(0x8022_2460), at!(0x8052_64A0)], find_file as *const () as u32, 1);
     hook(2, &[at!(0x8060_49D0)], input as *const () as u32, 1);
@@ -117,7 +124,8 @@ pub extern "C" fn start() -> u32 {
     rules::install();
     let (screen, track) = s.pack.start();
     match screen {
-        2 | 3 => { s.track = track; s.ours = true; s.moving = 0; if screen == 3 { fly() } else { race(false); way() } }
+        2 | 3 if { s.track = track; players() > 1 } => { (s.open, s.joining, s.quick) = (true, true, screen == 2); TITLE }
+        2 | 3 => { s.ours = true; s.moving = 0; if screen == 3 { fly() } else { race(false); way() } }
         1 => TITLE,
         _ => { s.open = true; TITLE }
     }
@@ -125,7 +133,14 @@ pub extern "C" fn start() -> u32 {
 /// The screen a race of the wanted kind belongs to.
 /// The track is an arena.
 fn arena() -> bool { s().pack.slot(s().track) > 31 }
-fn way() -> u32 { if arena() { return BATTLE; } match s().pack.mode() { 0 => VS, 3 => WATCH, _ => TRIAL } }
+fn way() -> u32 { let more = players() - 1; if arena() { return BATTLE + more; } match s().pack.mode() { 0 => VS + more, 3 => WATCH, _ => TRIAL } }
+/// How many race at this console: against the clock it's always one.
+fn players() -> u32 { if arena() || s().pack.mode() == 0 { s().players } else { 1 } }
+/// What the game keeps about a player's controller: which it was, which it is now (0 for none), and 0 when all is well, 1 while it waits for
+/// somebody to press A, 3 while it wants A once more from the same one.
+fn seat(i: u32) -> u32 { r32(SECTION_MGR) + 0x38 + 0x10 * i }
+/// The first player who has no controller yet.
+fn missing() -> Option<u32> { (0..players()).find(|i| r32(seat(*i) + 4) == 0 || r32(seat(*i) + 8) != 0) }
 /// Settles the race and answers with its first screen: the flight, where the track has one.
 fn fly() -> u32 { let s = s(); let f = s.pack.flags(s.track) & 16 != 0 && s.pack.mode() == 0; race(f); if !f { way() } else if arena() { BATTLE_FLIGHT } else { FLIGHT } }
 /// Writes who races, and where, into the game's race settings (the menu's copy and the live one).
@@ -133,7 +148,7 @@ fn race(flight: bool) {
     let s = s();
     let at = r32(RACE);
     if at == 0 { return; }
-    let c = s.set[0];
+    let n = players();
     for base in [at + 0xC10, at + 0x20] {
         let laps = s.pack.laps(s.track).clamp(1, 127);
         let battle = arena();
@@ -141,12 +156,11 @@ fn race(flight: bool) {
         for (o, v) in [(0xB48, s.pack.slot(s.track)), (0xB4C, if mode > 0 { 2 } else { s.set[2].min(2) }), (0xB50, if battle { 3 } else if mode == 0 { 1 } else { 2 }), (0xB54, if flight { 5 } else { 0 }), (0xB58, (battle && s.pack.flags(s.track) & 8 != 0) as u32), (0xB5C, s.set[4]), (0xB60, s.set[5]), (0xB64, 0x00FF_FFFF), (0xB6C, laps << 16), (0xB70, (s.set[2] == 3) as u32)] { poke(base + o, v); }
         let mut next = 0;
         for i in 0..12 {
-            let who = if i == 0 { c } else { if next == c { next += 1; } next += 1; next - 1 };
-            let ride = if i == 0 { s.set[1] } else { WEIGHT[who as usize] as u32 + if i & 1 == 1 { 18 } else { 0 } };
+            let (who, ride) = if i < n { s.who[i as usize & 3] } else { while (0..n).any(|k| s.who[k as usize & 3].0 == next) { next += 1; } next += 1; (next - 1, WEIGHT[next as usize - 1 & 31] as u32 + if i & 1 == 1 { 18 } else { 0 }) };
             let p = base + 8 + 0xF0 * i;
             poke(p + 8, ride);
             poke(p + 12, who);
-            poke(p + 16, if i == 0 { 0 } else if mode == 0 && i <= s.set[3] { 1 } else { 5 });
+            poke(p + 16, if i < n { 0 } else if mode == 0 && i < n + s.set[3] { 1 } else { 5 });
             // two teams in battles, none in races
             poke(p + 0xCC, if battle { i & 1 } else { 2 });
         }
@@ -171,9 +185,10 @@ fn race(flight: bool) {
         poke(at + 0xC0C, at + 0x23F0);
         poke(at + 0x17FC, at + 0x23F0);
     }
-    let pad = r32(r32(INPUT) + 8);
-    if pad != 0 { unsafe { ((pad + 0x51) as *mut u8).write_volatile(s.drift as u8) } }
+    drift();
 }
+/// Everyone at this console drifts as the options say.
+fn drift() { for i in 0..players() { let pad = r32(r32(INPUT) + 8 + 0xEC * i); if pad != 0 { unsafe { ((pad + 0x51) as *mut u8).write_volatile(s().drift as u8) } } } }
 fn has(p: &[u8], what: &[u8]) -> bool { p.windows(what.len()).any(|w| w.iter().zip(what).all(|(a, b)| a.to_ascii_lowercase() == *b)) }
 fn put_path(folder: &[u8], n: u32, end: &[u8]) -> *const u8 {
     let p = &mut s().path;
@@ -233,6 +248,12 @@ extern "C" fn message(all: u32, i: i32) -> u32 {
 extern "C" fn pads(at: u32) {
     let f: extern "C" fn(u32) = unsafe { transmute(at!(0x805E_AEE4) as usize) };
     f(at);
+    let s = s();
+    if s.joining {
+        let ask: extern "C" fn(u32, u32) = unsafe { transmute(at!(0x805E_B6B0) as usize) };
+        for i in 0..players() { let a = seat(i); let how = r32(a + 8); if r32(a + 4) == 0 { if how != 1 { ask(at, i); } } else if how == 3 { poke(a, r32(a + 4)); poke(a + 8, 0); } }
+        drift();
+    }
     if screen() != WATCH { return; }
     // whoever only watches never picked up a controller, and the game would ask for it
     if r32(at + 4) == 0 { poke(at + 4, r32(at + 8)); }
@@ -286,22 +307,25 @@ fn think() {
     s.seed = s.seed.wrapping_mul(1664525).wrapping_add(1013904223 ^ k);
     if let Some(o) = s.options {
         let by = if on & 0x40 != 0 { 1 } else if on & 0x20 != 0 { -1 } else { 0 };
-        if on & 8 != 0 { s.options = Some(turn(o, -1, 7)); }
-        if on & 0x10 != 0 { s.options = Some(turn(o, 1, 7)); }
+        if on & 8 != 0 { s.options = Some(turn(o, -1, 9)); }
+        if on & 0x10 != 0 { s.options = Some(turn(o, 1, 9)); }
         if by != 0 {
             match o {
-                0 => { s.set[0] = turn(s.set[0], by, 24); s.set[1] = s.set[1] / 3 * 3 + WEIGHT[s.set[0] as usize] as u32; }
-                1 => s.set[1] = turn(s.set[1], by * 3, 36),
-                2 => s.set[2] = turn(s.set[2], by, 4),
-                3 => s.set[3] = turn(s.set[3], by, 12),
-                4 => s.set[4] = turn(s.set[4], by, 3),
-                5 => s.set[5] = turn(s.set[5], by, 4),
+                0 => { s.players = turn(s.players - 1, by, 4) + 1; s.whose = 0; }
+                1 => s.whose = turn(s.whose, by, s.players),
+                2 => { let w = &mut s.who[s.whose as usize & 3]; w.0 = turn(w.0, by, 24); w.1 = w.1 / 3 * 3 + WEIGHT[w.0 as usize & 31] as u32; }
+                3 => { let w = &mut s.who[s.whose as usize & 3]; w.1 = turn(w.1, by * 3, 36); }
+                4 => s.set[2] = turn(s.set[2], by, 4),
+                5 => s.set[3] = turn(s.set[3], by, 12),
+                6 => s.set[4] = turn(s.set[4], by, 3),
+                7 => s.set[5] = turn(s.set[5], by, 4),
                 _ => s.drift ^= 1,
             }
         }
         if fresh & 0x103 != 0 { s.options = None; }
         return;
     }
+    if s.joining { if fresh & 2 != 0 { (s.joining, s.quick) = (false, false); } else if missing().is_none() { s.joining = false; go_race(); } return; }
     let n = count();
     if on & 8 != 0 && n > 0 { s.row = turn(s.row, -1, n); }
     if on & 0x10 != 0 && n > 0 { s.row = turn(s.row, 1, n); }
@@ -312,12 +336,16 @@ fn think() {
     if fresh & 2 != 0 { s.open = false; return; }
     if fresh & 1 != 0 && n > 0 && s.loading.is_none() {
         s.track = s.pack.member(s.pack.group(s.group).2 + s.row);
-        let first = fly();
-        (s.ours, s.own) = (true, true);
-        let m = r32(SECTION_MGR);
-        change_raw(m, first);
-        (s.own, s.open) = (false, false);
+        if players() > 1 { s.joining = true; } else { go_race(); }
     }
+}
+fn go_race() {
+    let s = s();
+    let first = if s.quick { race(false); way() } else { fly() };
+    s.quick = false;
+    (s.ours, s.own) = (true, true);
+    change_raw(r32(SECTION_MGR), first);
+    (s.own, s.open) = (false, false);
 }
 fn change_raw(m: u32, id: u32) { s().moving = id; call(0, m, id, 0); call(1, m, 0, 0xFF); }
 fn picture(t: u32) -> Option<Tex> {
@@ -468,21 +496,27 @@ fn draw(wide: f32) {
     number(n, word(10, e, y + 3., 15., DIM), y + 3., 15., DIM);
     if let Some(o) = s.options {
         flat(R { x: 0., y: 0., w: wide, h: 480. }, 0x0000_00B0);
-        let b = R { x: wide / 2. - 230., y: 60., w: 460., h: 360. };
+        let b = R { x: wide / 2. - 230., y: 24., w: 460., h: 432. };
         flat(b, 0x2226_2CFF);
         word(27, b.x + 24., b.y + 18., 24., WHITE);
-        let vals = [CHARACTER + s.set[0], VEHICLE + s.set[1], 38 + s.set[2], 0, 42 + s.set[4], 45 + s.set[5], 37 - s.drift];
+        let me = s.who[s.whose as usize & 3];
+        let vals = [s.players, s.whose + 1, CHARACTER + me.0, VEHICLE + me.1, 38 + s.set[2], s.set[3], 42 + s.set[4], 45 + s.set[5], 37 - s.drift];
         for (i, v) in vals.into_iter().enumerate() {
             let y = b.y + 62. + i as f32 * 36.;
             let on = i as u32 == o;
             flat(R { x: b.x + 16., y, w: b.w - 32., h: 32. }, if on { AMBER } else { 0x2C31_38FF });
             let c = if on { DARK } else { WHITE };
-            word(28 + i as u32, b.x + 28., y + 7., 16., if on { DARK } else { DIM });
+            word(if i < 2 { PLAYERS + i as u32 } else { 26 + i as u32 }, b.x + 28., y + 7., 16., if on { DARK } else { DIM });
             let x = b.x + 220.;
-            if i == 3 { number(s.set[3], x, y + 7., 17., c); } else { word(v, x, y + 7., 17., c); }
+            if matches!(i, 0 | 1 | 5) { number(v, x, y + 7., 17., c); } else { word(v, x, y + 7., 17., c); }
             if on { for (x, d) in [(x - 10., -7.), (b.x + b.w - 34., 7.)] { shape([(x, y + 9.), (x + d, y + 16.), (x, y + 23.), (x, y + 16.)], DARK, u); } }
         }
         key(19, 15, b.x + 24., b.y + b.h - 34.);
+    }
+    if s.joining && let Some(i) = missing() {
+        flat(R { x: 0., y: 0., w: wide, h: 480. }, 0x0000_00B0);
+        let e = word(PLAYERS + 2, wide / 2. - 230., 226., 24., WHITE);
+        number(i + 1, e, 226., 24., AMBER);
     }
 }
 /// Runs in place of the call that puts a finished frame on screen.
