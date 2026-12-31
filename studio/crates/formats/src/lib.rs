@@ -14,3 +14,4 @@ pub mod lex;
 pub mod objects;
 pub mod post;
 pub mod pulsar;
+pub mod tex;

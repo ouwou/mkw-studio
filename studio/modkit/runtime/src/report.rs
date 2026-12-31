@@ -4,7 +4,7 @@ use core::fmt::Write;
 
 use crate::{base, control, guard, set_control};
 use mkw::abi::{self, crash, ctl};
-use mkw::{draw::{self, Color}, host::Text, mem, places};
+use mkw::{draw::{self, Color}, host::Text, mem, places, tiny};
 
 /// The console's saved registers, as its exception handlers have them.
 #[repr(C)]
@@ -156,14 +156,14 @@ pub fn draw_banner() {
     let (bytes, len, left) = unsafe { (&BANNER.0, BANNER.1, BANNER.2) };
     if left == 0 { return; }
     unsafe { BANNER.2 -= 1 };
-    draw::new_frame();
+    draw::begin_frame();
     let size = 16.;
     let columns = ((draw::width() - 60.) / (size * 5. / 7.)) as usize;
     let text = core::str::from_utf8(&bytes[..len]).unwrap_or("");
     let lines = || text.split('\n').flat_map(|l| l.as_bytes().chunks(columns.max(10)));
     draw::rect(20., 20., draw::width() - 40., 16. + 22. * lines().count() as f32, Color(0x8A_1C_20_E8));
     for (i, l) in lines().enumerate() {
-        draw::text(30., 30. + 22. * i as f32, size, Color::WHITE, core::str::from_utf8(l).unwrap_or(""));
+        tiny::text(30., 30. + 22. * i as f32, size, Color::WHITE, core::str::from_utf8(l).unwrap_or(""));
     }
 }
 

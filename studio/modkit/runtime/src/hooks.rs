@@ -1,29 +1,35 @@
-//! Hooks of mods on any instruction of the game. Each gets a stepping stone in low memory, near enough for a
-//! plain branch, which saves the registers, calls the mod and runs the instruction that was there.
+//! Hooks of mods on any instruction of the game. Each place gets a stepping stone in low memory, near enough for a
+//! plain branch, which saves the registers, calls the mods and runs the instruction that was there.
 use crate::{flush, guard};
 use mkw::abi::{HookFn, Regs};
 use mkw::{mem, places};
 
-const COUNT: usize = 28;
-const STONES: u32 = 0x8000_1C00;
-const STONE: u32 = 128;
-/// Where the stone goes on when the mod says to leave the function at once.
-const SKIP: u32 = 36;
+/// The room in low memory: what all stones share, then the stones.
+const ROOM: u32 = 0x8000_1C00;
+const SKIP: u32 = ROOM + 0x20;
+const STONES: u32 = ROOM + 0x40;
+const STONE: u32 = 44;
+const PLACES: usize = ((0x8000_2A00 - STONES) / STONE) as usize;
+const HOOKS_MOST: usize = 256;
 
+/// A place that is hooked: where, the instruction that was there, and the one that leads to the stone.
 #[derive(Clone, Copy)]
-struct Hook { at: u32, was: u32, now: u32, f: Option<HookFn>, user: u32, owner: u32 }
-const FREE: Hook = Hook { at: 0, was: 0, now: 0, f: None, user: 0, owner: 0 };
-static mut HOOKS: [Hook; COUNT] = [FREE; COUNT];
+struct Place { at: u32, was: u32, now: u32 }
+static mut PLACE: [Place; PLACES] = [Place { at: 0, was: 0, now: 0 }; PLACES];
+/// Who wants to be called there. Several can share a place; they are called in this order.
+#[derive(Clone, Copy)]
+struct Hook { place: usize, f: HookFn, user: u32, owner: u32 }
+static mut HOOKS: [Option<Hook>; HOOKS_MOST] = [None; HOOKS_MOST];
+static mut SHARED: bool = false;
 
 core::arch::global_asm!(
     ".section .text.mkw_hook, \"ax\"",
     ".globl mkw_hook_common",
-    // r0 is the hook's number, r1 the stone's frame of 0x2B0 bytes with the registers to be filled in at 0x10
+    // r1 is the stone's frame of 0x2B0 bytes, with r0 and lr in it, the way back at 0x2A8, and the registers to be filled in at 0x10
     "mkw_hook_common:",
     "stw 2, 0x18(1)",
     "stmw 3, 0x1C(1)",
-    "mr 31, 0",
-    "mflr 30",
+    "lwz 30, 0x2A8(1)",
     "lwz 0, 8(1)", "stw 0, 0x10(1)",
     "addi 0, 1, 0x2B0", "stw 0, 0x14(1)",
     "lwz 0, 12(1)", "stw 0, 0x90(1)",
@@ -36,13 +42,14 @@ core::arch::global_asm!(
     "stfd 0, 0xA0(1)", "stfd 1, 0xA8(1)", "stfd 2, 0xB0(1)", "stfd 3, 0xB8(1)", "stfd 4, 0xC0(1)", "stfd 5, 0xC8(1)", "stfd 6, 0xD0(1)",
     "stfd 7, 0xD8(1)", "stfd 8, 0xE0(1)", "stfd 9, 0xE8(1)", "stfd 10, 0xF0(1)", "stfd 11, 0xF8(1)", "stfd 12, 0x100(1)", "stfd 13, 0x108(1)",
     "li 0, 0", "stw 0, 0x110(1)",
-    "mr 3, 31",
+    "mr 3, 30",
     "addi 4, 1, 0x10",
     "bl mkw_hook_dispatch",
     "lwz 0, 0x110(1)",
     "cmpwi 0, 0",
     "beq 1f",
-    "addi 30, 30, 36",
+    "lis 30, 0x8000",
+    "ori 30, 30, 0x1C20",
     "1:",
     "mtlr 30",
     "lwz 0, 0x90(1)", "stw 0, 12(1)",
@@ -61,60 +68,93 @@ core::arch::global_asm!(
 unsafe extern "C" { fn mkw_hook_common(); }
 
 #[unsafe(no_mangle)]
-extern "C" fn mkw_hook_dispatch(i: u32, regs: *mut Regs) {
-    let h = unsafe { HOOKS[(i as usize).min(COUNT - 1)] };
-    let Some(f) = h.f else { return };
-    guard::run(h.owner, || f(regs, h.user));
+extern "C" fn mkw_hook_dispatch(back: u32, regs: *mut Regs) {
+    let place = (back.wrapping_sub(STONES) / STONE) as usize;
+    for i in 0..HOOKS_MOST {
+        // read again each time: a hook may take itself or others out
+        let Some(h) = (unsafe { HOOKS[i] }).filter(|h| h.place == place) else { continue };
+        guard::run(h.owner, || (h.f)(regs, h.user));
+        if unsafe { (*regs).skip } != 0 { return; }
+    }
 }
 
 fn poke(at: u32, v: u32) { unsafe { (at as *mut u32).write_volatile(v) } }
+fn poke_all(at: u32, code: &[u32]) { for (k, w) in code.iter().enumerate() { poke(at + 4 * k as u32, *w); } flush(at, 4 * code.len() as u32); }
 fn branch(from: u32, to: u32) -> u32 { 0x4800_0000 | (to.wrapping_sub(from) & 0x03FF_FFFC) }
 fn say(text: &str) -> u32 { crate::report::log_bytes(text.as_ptr(), text.len() as u32); 0 }
+/// Gives r0 and lr back and lets go of the frame.
+const RESTORE: [u32; 4] = [0x8001_000C, 0x7C08_03A6, 0x8001_0008, 0x3821_02B0];
 
 pub extern "C" fn hook(at: u32, f: HookFn, user: u32) -> u32 {
     let owner = guard::current().map_or(mkw::host::LIBRARY, |x| x.0);
-    if !(0x8000_4000..0x8180_0000).contains(&at) || at & 3 != 0 || (places::copy_display()..places::copy_display() + 4).contains(&at) { return say("hook: not a place in the game's code that can be hooked"); }
-    if unsafe { HOOKS.iter().any(|h| h.f.is_some() && h.at == at) } { return say("hook: that instruction is hooked already"); }
-    let Some(i) = (unsafe { HOOKS.iter().position(|h| h.f.is_none()) }) else { return say("hook: there is no room for more hooks") };
-    let Some(was) = mem::read::<u32>(at).filter(|w| *w != 0) else { return say("hook: there is no code there") };
-    let stone = STONES + i as u32 * STONE;
-    let common = mkw_hook_common as *const () as u32;
-    let restore = [0x8001_000C, 0x7C08_03A6, 0x8001_0008, 0x3821_02B0];
-    let mut code = [0x6000_0000u32; 23];
-    code[..9].copy_from_slice(&[0x9421_FD50, 0x9001_0008, 0x7C08_02A6, 0x9001_000C, 0x3C00_0000 | common >> 16, 0x6000_0000 | common & 0xFFFF, 0x7C08_03A6, 0x3800_0000 | i as u32, 0x4E80_0021]);
-    code[9..13].copy_from_slice(&restore);
-    // the instruction that was there
-    match was >> 26 {
-        18 => {
-            let offset = ((was & 0x03FF_FFFC) << 6) as i32 >> 6;
-            let to = if was & 2 != 0 { offset as u32 } else { at.wrapping_add(offset as u32) };
-            code[13..17].copy_from_slice(&[0x3D80_0000 | to >> 16, 0x618C_0000 | to & 0xFFFF, 0x7D89_03A6, 0x4E80_0420 | was & 1]);
-        }
-        16 => return say("hook: that's a conditional branch; hook the instruction before or after it"),
-        _ => code[13] = was,
-    }
-    code[17] = branch(stone + 17 * 4, at + 4);
-    code[18..22].copy_from_slice(&restore);
-    code[22] = 0x4E80_0020;
-    debug_assert!(9 * 4 + SKIP == 18 * 4);
-    for (k, w) in code.iter().enumerate() { poke(stone + 4 * k as u32, *w); }
-    flush(stone, STONE);
-    let now = branch(at, stone);
-    unsafe { HOOKS[i] = Hook { at, was, now, f: Some(f), user, owner } };
-    poke(at, now);
-    flush(at, 4);
+    if !(0x8000_4000..0x8180_0000).contains(&at) || at & 3 != 0 || at == places::copy_display() { return say("hook: not a place in the game's code that can be hooked"); }
+    // after the last one, so that the order at a place is the order they came in
+    let last = unsafe { HOOKS.iter().rposition(Option::is_some) }.map_or(0, |i| i + 1);
+    if last == HOOKS_MOST { tidy(); }
+    let Some(i) = (unsafe { HOOKS.iter().rposition(Option::is_some) }).map_or(Some(0), |i| (i + 1 < HOOKS_MOST).then_some(i + 1)) else { return say("hook: there is no room for more hooks") };
+    let place = match unsafe { PLACE.iter().position(|p| p.at == at) } {
+        Some(p) => p,
+        None => match lay(at) { Ok(p) => p, Err(why) => return say(why) },
+    };
+    unsafe { HOOKS[i] = Some(Hook { place, f, user, owner }) };
     1
 }
-fn remove(i: usize) {
-    let h = unsafe { HOOKS[i] };
-    if h.f.is_none() { return; }
-    // if something else has been put there since, it isn't ours to undo
-    if mem::read(h.at) == Some(h.now) {
-        poke(h.at, h.was);
-        flush(h.at, 4);
-    }
-    unsafe { HOOKS[i] = FREE };
+/// Closes the gaps between hooks.
+fn tidy() {
+    let mut to = 0;
+    for i in 0..HOOKS_MOST { if let Some(h) = unsafe { HOOKS[i].take() } { unsafe { HOOKS[to] = Some(h) }; to += 1; } }
 }
-pub extern "C" fn unhook(at: u32) { for i in 0..COUNT { if unsafe { HOOKS[i].at } == at { remove(i); } } }
-pub fn remove_of(owner: u32) { for i in 0..COUNT { if unsafe { HOOKS[i].owner } == owner { remove(i); } } }
-pub fn remove_all() { for i in 0..COUNT { remove(i); } }
+/// Makes a stone for a place and leads the game over it.
+fn lay(at: u32) -> Result<usize, &'static str> {
+    let free = unsafe { PLACE.iter().position(|p| p.at == 0) }.ok_or("hook: there is no room for more hooks in other places")?;
+    let was = mem::read::<u32>(at).filter(|w| *w != 0).ok_or("hook: there is no code there")?;
+    let common = mkw_hook_common as *const () as u32;
+    if unsafe { !SHARED } {
+        unsafe { SHARED = true }
+        // lr, which leads back to the stone, is kept in the frame; then on to the part that is too far for a branch
+        poke_all(ROOM, &[0x9001_000C, 0x7C08_02A6, 0x9001_02A8, 0x3C00_0000 | common >> 16, 0x6000_0000 | common & 0xFFFF, 0x7C08_03A6, 0x4E80_0020]);
+        poke_all(SKIP, &[RESTORE[0], RESTORE[1], RESTORE[2], RESTORE[3], 0x4E80_0020]);
+    }
+    let stone = STONES + free as u32 * STONE;
+    let here = stone + 8 * 4;
+    let near = |from: u32, to: u32| (to.wrapping_sub(from) as i32).unsigned_abs() < 0x1F0_0000;
+    let mut code = [0x6000_0000u32; 11];
+    code[..4].copy_from_slice(&[0x9421_FD50, 0x9001_0008, 0x7C08_02A6, 0x4800_0001 | (ROOM.wrapping_sub(stone + 12) & 0x03FF_FFFC)]);
+    code[4..8].copy_from_slice(&RESTORE);
+    // the instruction that was there, and back
+    let target = |bits: u32, sign: u32| { let o = ((was & bits) ^ sign).wrapping_sub(sign); if was & 2 != 0 { o } else { at.wrapping_add(o) } };
+    match was >> 26 {
+        18 => {
+            let to = target(0x03FF_FFFC, 0x0200_0000);
+            if !near(here, to) { return Err("hook: that instruction jumps too far away"); }
+            code[8] = branch(here, to) | was & 1;
+            code[9] = branch(here + 4, at + 4);
+        }
+        16 if was & 1 != 0 => return Err("hook: that's a conditional call; hook the instruction before or after it"),
+        16 => {
+            // to the third instruction from here if it jumps, else on to the next
+            code[8] = was & 0xFFFF_0000 | 8;
+            code[9] = branch(here + 4, at + 4);
+            code[10] = branch(here + 8, target(0xFFFC, 0x8000));
+        }
+        _ => { code[8] = was; code[9] = branch(here + 4, at + 4); }
+    }
+    poke_all(stone, &code);
+    let now = branch(at, stone);
+    unsafe { PLACE[free] = Place { at, was, now } };
+    poke_all(at, &[now]);
+    Ok(free)
+}
+fn remove(i: usize) {
+    let Some(h) = (unsafe { HOOKS[i].take() }) else { return };
+    if unsafe { HOOKS.iter().flatten().any(|o| o.place == h.place) } { return; }
+    let p = unsafe { PLACE[h.place] };
+    // if something else has been put there since, it isn't ours to undo
+    if mem::read(p.at) == Some(p.now) { poke_all(p.at, &[p.was]); }
+    unsafe { PLACE[h.place] = Place { at: 0, was: 0, now: 0 } };
+}
+fn remove_where(f: impl Fn(&Hook) -> bool) { for i in 0..HOOKS_MOST { if unsafe { HOOKS[i].as_ref() }.is_some_and(&f) { remove(i); } } }
+/// Takes out the caller's own hooks at a place.
+pub extern "C" fn unhook(at: u32) { let owner = guard::current().map_or(mkw::host::LIBRARY, |x| x.0); remove_where(|h| h.owner == owner && unsafe { PLACE[h.place].at } == at); }
+pub fn remove_of(owner: u32) { remove_where(|h| h.owner == owner); }
+pub fn remove_all() { remove_where(|_| true); }

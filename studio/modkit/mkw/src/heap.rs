@@ -17,7 +17,14 @@ pub struct Heap;
 // only the game's main thread runs mods
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        if l.align() > UNIT { return core::ptr::null_mut(); }
+        if l.align() > UNIT {
+            // a larger piece, with where it begins written just before the part that's given out
+            let whole = unsafe { self.alloc(Layout::from_size_align_unchecked(l.size() + l.align() + UNIT, UNIT)) };
+            if whole.is_null() { return whole; }
+            let at = (whole as usize + UNIT + l.align() - 1) & !(l.align() - 1);
+            unsafe { ((at - 4) as *mut *mut u8).write(whole) };
+            return at as *mut u8;
+        }
         let want = (l.size().max(1) + UNIT - 1) & !(UNIT - 1);
         unsafe {
             let mut link = &raw mut FREE;
@@ -37,6 +44,7 @@ unsafe impl GlobalAlloc for Heap {
         core::ptr::null_mut()
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if l.align() > UNIT { return unsafe { self.dealloc((p.sub(4) as *mut *mut u8).read(), Layout::from_size_align_unchecked(l.size() + l.align() + UNIT, UNIT)) }; }
         let size = (l.size().max(1) + UNIT - 1) & !(UNIT - 1);
         unsafe {
             let mut link = &raw mut FREE;

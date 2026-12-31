@@ -1,6 +1,6 @@
 //! What the resident code, a compiled set of mods and the studio agree on. All numbers are big-endian words.
 
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 2;
 pub const MAGIC_RUNTIME: u32 = 0x4D4B_5254;
 pub const MAGIC_IMAGE: u32 = 0x4D4B_494D;
 pub const MAGIC_CONTROL: u32 = 0x4D4B_4354;
@@ -16,6 +16,9 @@ pub const CRASH: u32 = 0x1_5000;
 /// How the race stands, written every frame for the studio: eight words, then sixteen for each of twelve racers.
 pub const TELEMETRY: u32 = 0x1_6000;
 pub const MAGIC_TELEMETRY: u32 = 0x4D4B_544D;
+/// What `watch!` showed in the last frame, for the studio: its length, then lines of a name, a tab and a value.
+pub const WATCHES: u32 = 0x1_8000;
+pub const WATCHES_SIZE: u32 = 0x4000;
 pub const STATE: u32 = 0x2_0000;
 pub const STATE_SIZE: u32 = 0x2_0000;
 /// The stack of the mods: below `TRAP` spare room for the handlers, above it the part that may be used.
@@ -55,6 +58,8 @@ pub mod ctl {
     pub const CRASHES: u32 = 24;
     /// Time budget of one call into a mod, in milliseconds.
     pub const BUDGET: u32 = 25;
+    /// Frames since the start, not counting those the game was paused.
+    pub const CLOCK: u32 = 26;
     pub const WORDS: u32 = 32;
     /// From here on, one entry per mod.
     pub const TABLE: u32 = 0x100;
@@ -103,7 +108,7 @@ pub mod crash {
     pub const GAME: u32 = 5;
 }
 
-/// Every register at a hook, for [`crate::raw::hook`].
+/// Every register at a hook, for [`raw::hook`](crate::raw::hook).
 #[repr(C)]
 pub struct Regs {
     /// r0 to r31. r1 is the stack pointer and can't be changed.
@@ -132,6 +137,10 @@ pub struct Env {
     pub hook: extern "C" fn(at: u32, f: HookFn, user: u32) -> u32,
     pub unhook: extern "C" fn(at: u32),
     pub announce: extern "C" fn(id: u32, name: *const u8, len: u32),
+    /// The mod that is running; [`ctl::MAX_MODS`] is the library.
+    pub who: extern "C" fn() -> u32,
+    /// Stops (0) or starts (1) the time a call may take.
+    pub clock: extern "C" fn(on: u32),
 }
 
 /// The start of a compiled set of mods.

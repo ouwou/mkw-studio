@@ -12,8 +12,11 @@ mod link;
 pub mod project;
 pub mod test;
 pub mod toolchain;
+pub mod names;
+mod tune;
 
 pub use build::{AREA_SIZE, Built, Builder, Failed, Layout, Message, Patch, riivolution};
 pub use api::list as api_list;
 pub use crash::{Crash, Frame};
+pub use tune::{Kind, Tune};
 pub use link::{Command, Effect, Link, Memory, ModState, Status};

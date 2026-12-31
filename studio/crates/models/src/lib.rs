@@ -13,6 +13,6 @@ pub mod motion;
 pub mod render;
 pub mod scene;
 pub mod tev;
-pub mod tex;
+pub use mkw_formats::tex;
 pub mod thp;
 pub mod tpl;

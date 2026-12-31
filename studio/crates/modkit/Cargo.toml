@@ -5,5 +5,7 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+image.workspace = true
+mkw-formats.workspace = true
 serde.workspace = true
 serde_json.workspace = true

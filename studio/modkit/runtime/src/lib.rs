@@ -8,7 +8,7 @@ mod hooks;
 mod report;
 
 use mkw::abi::{self, ctl};
-use mkw::{math::Vec3, mem, places};
+use mkw::{math::Vec3, mem, places, racer::Power};
 
 /// The first words of the file: the boot code calls `frame`.
 #[repr(C)]
@@ -33,7 +33,7 @@ static mut BASE: u32 = 0;
 static mut IMAGE: Option<&'static abi::Image> = None;
 static mut ENV: abi::Env = abi::Env {
     abi: abi::ABI, base: 0, guard: guard::guard, fail: report::fail, log: report::log_bytes,
-    hook: hooks::hook, unhook: hooks::unhook, announce,
+    hook: hooks::hook, unhook: hooks::unhook, announce, who, clock,
 };
 static mut SLOW: u32 = 0;
 static mut STEPS: u32 = 0;
@@ -45,6 +45,8 @@ pub(crate) fn base() -> u32 { unsafe { BASE } }
 pub(crate) fn control(word: u32) -> u32 { unsafe { ((base() + abi::CONTROL + 4 * word) as *const u32).read_volatile() } }
 pub(crate) fn set_control(word: u32, v: u32) { unsafe { ((base() + abi::CONTROL + 4 * word) as *mut u32).write_volatile(v) } }
 
+extern "C" fn who() -> u32 { guard::current().map_or(ctl::MAX_MODS, |c| c.0) }
+extern "C" fn clock(on: u32) { if on != 0 { report::arm() } else { report::disarm() } }
 extern "C" fn announce(id: u32, name: *const u8, len: u32) {
     if id >= ctl::MAX_MODS { return; }
     let at = base() + abi::CONTROL + ctl::TABLE + id * ctl::ENTRY_SIZE;
@@ -138,35 +140,27 @@ fn command() {
         abi::command::STEP => { unsafe { STEPS = arg(0) }; set_control(ctl::FROZEN, 0); true }
         abi::command::SLOW => { unsafe { SLOW = arg(0).min(60) }; true }
         abi::command::PLACE => racer.map(|r| { r.set_position(Vec3::new(float(1), float(2), float(3))); r.set_speed(0.) }).is_some(),
-        abi::command::ITEM => racer.map(|r| r.give(arg(1), arg(2))).is_some(),
+        abi::command::ITEM => racer.map(|r| r.give(mkw::Item(arg(1)), arg(2))).is_some(),
         abi::command::LAPS => { mkw::race::set_laps(arg(0)); mkw::race::active() }
         abi::command::PLACE_CHECKPOINT => racer.is_some_and(|r| {
             let placed = r.place_at_checkpoint(arg(1) as usize);
             if placed && !mkw::race::started() { unsafe { AT_GO[r.index()] = Some(arg(1)) } }
             placed
         }),
-        abi::command::SET_LAP => racer.and_then(|r| r.info()).map(|i| unsafe {
-            let lap = arg(1).clamp(1, mkw::race::laps()) as u16;
-            mem::write(i + 0x24, lap);
-            mem::write(i + 0x26, lap as u8);
-        }).is_some(),
+        abi::command::SET_LAP => racer.map(|r| r.set_lap(arg(1))).is_some(),
         abi::command::EFFECT => racer.map(|r| match arg(1) {
-            0 => r.mushroom(),
-            1 => r.star(),
-            2 => r.mega(),
-            3 => r.ink(),
+            0 => r.start(Power::Mushroom),
+            1 => r.start(Power::Star),
+            2 => r.start(Power::Mega),
+            3 => r.start(Power::Ink),
             4 => r.respawn(),
             5 => r.finish(),
-            n => { r.damage(damage(n - 16)); }
+            n => { if let Some(how) = mkw::racer::Damage::ALL.get(n.wrapping_sub(16) as usize) { r.hurt(*how); } }
         }).is_some(),
         _ => false,
     };
     set_control(ctl::COMMAND_RESULT, !ok as u32);
     set_control(ctl::COMMAND_DONE, seq);
-}
-fn damage(n: u32) -> mkw::racer::Damage {
-    use mkw::racer::Damage::*;
-    [Banana, Goomba, Shell, Star, Chomp, Car, Bullet, Explosion, Cataquack, Fire, Shock, Pow, Thwomp, Mega, CarSquash, Zapper, SquashRespawn, ThunderCloud][(n as usize).min(17)]
 }
 /// Writes down how the race stands.
 fn telemetry() {
@@ -177,15 +171,16 @@ fn telemetry() {
     put(2, racing as u32);
     put(3, if racing { mkw::race::frames() } else { 0 });
     put(4, mkw::race::laps());
-    put(5, mkw::race::course());
+    put(5, mkw::race::course().0);
+    put(7, mkw::race::paused() as u32);
     put(6, if racing { mkw::objects::count() as u32 } else { 0 });
     for i in 0..12 {
         let base = 8 + 16 * i as u32;
         let Some(r) = mkw::racer::get(i).filter(|_| racing) else { put(base, 0); continue };
         let p = r.position();
-        let (item, count) = r.item().unwrap_or((0, 0));
-        let flags = r.on_ground() as u32 | (r.boosting() as u32) << 1 | (r.hit() as u32) << 2 | (r.human() as u32) << 3;
-        for (k, v) in [1, p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), r.speed().to_bits(), r.lap(), r.checkpoint(), r.place(), r.finished() as u32, item, count, flags, r.progress().to_bits(), r.character(), r.vehicle(), 0].into_iter().enumerate() { put(base + k as u32, v); }
+        let (item, count) = r.item().map_or((0, 0), |i| (i.0.0, i.1));
+        let flags = r.on_ground() as u32 | (r.boosting() as u32) << 1 | (r.reeling() as u32) << 2 | (r.human() as u32) << 3;
+        for (k, v) in [1, p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), r.speed().to_bits(), r.lap(), r.checkpoint() as u32, r.place(), r.finished() as u32, item, count, flags, r.progress().to_bits(), r.character().0, r.vehicle().0, 0].into_iter().enumerate() { put(base + k as u32, v); }
     }
     put(0, abi::MAGIC_TELEMETRY);
 }

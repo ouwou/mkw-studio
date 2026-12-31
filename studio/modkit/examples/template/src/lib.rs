@@ -1,6 +1,6 @@
 //! An empty mod that shows the speed.
-//! Every function here is optional: keep the ones you need, or add others from `Mod`
-//! (lap, finish, item, hit, boost, race_end and so on). `log!` writes to the studio.
+//! Every function here is optional: keep the ones you need, or add others from `Mod` (lap, hit, item, trick, allow_hit
+//! and so on). `log!` writes to the studio, `watch!(value)` shows a value on the screen, `tune!` makes sliders.
 #![no_std]
 use mkw::prelude::*;
 
@@ -9,11 +9,11 @@ struct MyMod;
 
 impl Mod for MyMod {
     fn race_start(&mut self) {
-        log!("A race with {} laps has been loaded", race::laps());
+        log!("{} laps on {}, and you are {}", race::laps(), race::course(), racer::player());
     }
     fn draw(&mut self) {
         if race::started() {
-            draw::text(20., 440., 16., Color::WHITE, text!("speed {:.0}", racer::player().speed()).as_str());
+            draw::text(draw::width() / 2., 440., text!("{:.0} km/h", racer::player().speed())).size(24.).center();
         }
     }
 }

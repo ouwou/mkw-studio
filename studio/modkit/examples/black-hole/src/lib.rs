@@ -3,62 +3,62 @@
 //! On the page of the item choose "From a mod", call it "Black hole", and pick "Everyone else". The value is how hard
 //! it pulls: 200 is a good one, and below 100 karts at full speed get away.
 #![no_std]
-use mkw::{math::{PI, cos, sin}, prelude::*};
+use mkw::prelude::*;
 
-const LASTS: u32 = 240;
-const REACH: f32 = 20_000.;
+tune! {
+    /// Seconds it stays open.
+    LASTS: f32 = 4., 1. ..=15.;
+    /// How far away it still catches someone.
+    REACH: f32 = 20000., 2000. ..=60000.;
+}
 
 #[derive(Default)]
-struct BlackHole { pulls: [Pull; 12], holes: [u32; 12] }
-#[derive(Default, Clone, Copy)]
-struct Pull { frames: u32, to: usize, by: f32 }
+struct BlackHole { holes: [Tween; 12], pulls: [Option<Pull>; 12] }
+#[derive(Clone, Copy)]
+struct Pull { to: Racer, by: f32 }
 fn middle(from: Racer) -> Vec3 { from.position() + from.forward() * 2900. + Vec3::UP * 800. }
 
 impl Mod for BlackHole {
     fn effect(&mut self, which: Effect, who: Racer, from: Racer, value: i32) {
         if !which.is("Black hole") { return; }
-        self.holes[from.index()] = LASTS;
+        self.holes[from] = Tween::seconds(LASTS.get());
         let far = who.position().distance(middle(from));
-        log!("racer {}: {} away from the hole of racer {}", who.index(), far as i32, from.index());
-        if who != from && far < REACH { self.pulls[who.index()] = Pull { frames: LASTS, to: from.index(), by: value as f32 }; }
+        log!("{who:?}: {far:.0} away from the hole of {from:?}");
+        if who != from && far < REACH.get() { self.pulls[who] = Some(Pull { to: from, by: value as f32 }); }
     }
-    fn frame(&mut self) {
-        for h in &mut self.holes { *h = h.saturating_sub(1); }
+    fn racing(&mut self) {
         for who in racer::all() {
-            let p = &mut self.pulls[who.index()];
-            if p.frames == 0 { continue; }
-            p.frames -= 1;
-            let Some(from) = racer::get(p.to) else { continue };
+            let Some(pull) = self.pulls[who] else { continue };
+            let hole = self.holes[pull.to];
+            if hole.done() { self.pulls[who] = None; continue; }
             // each has a place of its own on the way around, so that nobody ends up inside another
-            let turn = who.index() as f32 * PI / 6. + p.frames as f32 * 0.09;
-            let side = from.forward().cross(Vec3::UP).normalize();
-            let to = middle(from) + side * (cos(turn) * 1000.) + Vec3::UP * (sin(turn) * 680.);
-            let way = to - who.position();
-            who.set_position(if way.length() > p.by { who.position() + way.normalize() * p.by } else { to });
+            let turn = who.index() as f32 * PI / 6. - hole.value() * LASTS.get() * 5.4;
+            let side = pull.to.forward().cross(Vec3::UP).normalize();
+            let to = middle(pull.to) + side * (turn.cos() * 1000.) + Vec3::UP * (turn.sin() * 680.);
+            who.set_position(who.position().approach(to, pull.by));
             who.gravity(0.);
         }
     }
     fn draw(&mut self) {
         for from in racer::all() {
-            let left = self.holes[from.index()];
-            if left == 0 { continue; }
-            let Some((x, y, size)) = camera::screen(middle(from)) else { continue };
+            let hole = self.holes[from];
+            if hole.done() { continue; }
+            let Some(at) = camera::screen(middle(from)) else { continue };
             // opens and closes
-            let r = 420. * size * (left.min(LASTS - left).min(20) as f32 / 20.);
-            let at = |angle: f32, far: f32| (x + cos(angle) * far, y + sin(angle) * far * 0.8);
+            let age = hole.value();
+            let r = 420. * at.scale * (age.min(1. - age) * 12.).min(1.);
+            let place = |angle: f32, far: f32| vec2(at.x + angle.cos() * far, at.y + angle.sin() * far * 0.8);
             for arm in 0..5 {
-                let start = arm as f32 * 2. * PI / 5. - left as f32 * 0.12;
+                let start = arm as f32 * 2. * PI / 5. + time::now() * 7.;
                 for i in 0..14u8 {
                     let (a, b) = (i as f32 / 14., (i + 1) as f32 / 14.);
                     let shade = Color::rgba(150 - 5 * i, 60, 255, 230 - 15 * i);
-                    draw::line(at(start + a * 2.4, r * (0.8 + a)), at(start + b * 2.4, r * (0.8 + b)), r * 0.36 * (1. - a) + 1., shade);
+                    draw::line(place(start + a * 2.4, r * (0.8 + a)), place(start + b * 2.4, r * (0.8 + b)), r * 0.36 * (1. - a) + 1., shade);
                 }
             }
-            for (part, c) in [(1.08, Color::rgba(190, 120, 255, 255)), (0.98, Color::BLACK)] {
-                for i in 0..12 {
-                    let step = |n: usize| at(n as f32 * PI / 12., r * part);
-                    draw::shape([(x, y), step(2 * i), step(2 * i + 1), step(2 * i + 2)], c);
-                }
+            for (part, c) in [(1.08, Color::rgb(190, 120, 255)), (0.98, Color::BLACK)] {
+                let edge: Vec<Vec2> = (0..24).map(|n| place(n as f32 * PI / 12., r * part)).collect();
+                draw::shape(&edge, c);
             }
         }
     }

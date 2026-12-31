@@ -1,6 +1,7 @@
 //! A running game, seen from outside: swapping the mods, reading what they say, giving commands.
 use crate::build::{Built, IMAGE_SIZE, Layout, STAGE};
 use crate::crash::{self, Crash};
+use crate::tune::Tune;
 
 /// How the game's memory is reached.
 pub trait Memory {
@@ -13,7 +14,9 @@ const LOG: u32 = 0x1_1000;
 const LOG_SIZE: u32 = 0x4000;
 const CRASH: u32 = 0x1_5000;
 const MAGIC_CONTROL: u32 = 0x4D4B_4354;
-const ABI: u32 = 1;
+const ABI: u32 = 2;
+const WATCHES: u32 = 0x1_8000;
+const WATCHES_SIZE: usize = 0x4000;
 // words of the control block, as `mkw::abi::ctl`
 const COMMAND_SEQ: usize = 4;
 const COMMAND_DONE: usize = 14;
@@ -70,11 +73,15 @@ impl Effect {
 }
 pub struct Link {
     pub layout: Layout,
+    /// The numbers of the mods in the game that can be turned; see [`Link::knows`].
+    pub tunes: Vec<Tune>,
     log_read: u32,
 }
 fn word(b: &[u8], i: usize) -> u32 { crate::elf::u32be(b, 4 * i) }
 impl Link {
-    pub fn new(layout: Layout) -> Self { Link { layout, log_read: 0 } }
+    pub fn new(layout: Layout) -> Self { Link { layout, tunes: vec![], log_read: 0 } }
+    /// Says which mods the game has, so their numbers can be turned. [`Link::load`] does it by itself.
+    pub fn knows(&mut self, built: &Built) { self.tunes = built.tunes.clone(); }
     fn control(&self) -> u32 { self.layout.base + CONTROL }
     /// Nothing until the loader is running in the game.
     pub fn status(&self, m: &mut impl Memory) -> Option<Status> {
@@ -92,7 +99,7 @@ impl Link {
     fn get(&self, m: &mut impl Memory, index: usize) -> Option<u32> { m.read(self.control() + 4 * index as u32, 4).map(|b| word(&b, 0)) }
     /// Hands new code to the running game, which swaps it in between two frames. Answers with the swap's number:
     /// it's done when [`Status::loaded`] reaches it.
-    pub fn load(&self, m: &mut impl Memory, built: &Built) -> Result<u32, String> {
+    pub fn load(&mut self, m: &mut impl Memory, built: &Built) -> Result<u32, String> {
         if built.layout != self.layout { return Err("These mods were built for another place in memory.".into()); }
         let status = self.status(m).ok_or("The mod loader isn't running in the game.")?;
         if built.image.len() > IMAGE_SIZE as usize { return Err("The mods are too large.".into()); }
@@ -102,6 +109,7 @@ impl Link {
         self.put(m, 17, built.image.len() as u32)?;
         self.put(m, 18, sum)?;
         self.put(m, LOAD_SEQ, seq)?;
+        self.knows(built);
         Ok(seq)
     }
     /// What a swap's result means.
@@ -144,6 +152,25 @@ impl Link {
     /// Whether a command has been carried out, and if it could be.
     pub fn done(&self, m: &mut impl Memory, seq: u32) -> Option<bool> {
         (self.get(m, COMMAND_DONE)? == seq).then(|| self.get(m, COMMAND_RESULT) == Some(0))
+    }
+    /// The bits a number of `tune!` has now.
+    pub fn tune(&self, m: &mut impl Memory, t: &Tune) -> Option<u32> { m.read(t.at, 4).map(|b| word(&b, 0)) }
+    /// Turns it. The mod sees it from the next frame on, and it stays when the code is swapped.
+    pub fn turn(&self, m: &mut impl Memory, t: &Tune, bits: u32) -> Result<(), String> { if m.write(t.at, &bits.to_be_bytes()) { Ok(()) } else { Err("Couldn't write into the game's memory.".into()) } }
+    /// The number of this name; `mod/NAME` when several mods have one.
+    pub fn find_tune(&self, name: &str) -> Result<Tune, String> {
+        let l: Vec<&Tune> = self.tunes.iter().filter(|t| t.name == name || format!("{}/{}", t.owner, t.name) == name).collect();
+        match l[..] {
+            [t] => Ok(t.clone()),
+            [] => Err(format!("There's no tune! called {name}. There are: {}.", self.tunes.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "))),
+            _ => Err(format!("Several mods have a tune! called {name}: say {}.", l.iter().map(|t| format!("{}/{}", t.owner, t.name)).collect::<Vec<_>>().join(" or "))),
+        }
+    }
+    /// What the mods show with `watch!` in this frame: name and value.
+    pub fn watches(&self, m: &mut impl Memory) -> Vec<(String, String)> {
+        let Some(b) = m.read(self.layout.base + WATCHES, WATCHES_SIZE) else { return vec![] };
+        let n = (word(&b, 0) as usize).min(WATCHES_SIZE - 4);
+        String::from_utf8_lossy(&b[4..4 + n]).lines().filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.into(), b.into())).collect()
     }
     /// How long a mod may take in one call before it's stopped, in milliseconds (100 unless changed).
     pub fn set_budget(&self, m: &mut impl Memory, ms: u32) -> Result<(), String> { self.put(m, BUDGET as usize, ms) }

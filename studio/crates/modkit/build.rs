@@ -11,7 +11,7 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn main() {
     let home = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../modkit");
     let slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
-    let mut out = String::from("const SDK: &[(&str, &str)] = &[\n");
+    let mut out = String::from("pub const SDK: &[(&str, &str)] = &[\n");
     for folder in ["mkw", "runtime", "stub", "link"] {
         println!("cargo:rerun-if-changed={}", slash(&home.join(folder)));
         let mut all = vec![];

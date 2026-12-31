@@ -1,4 +1,4 @@
-//! Reading and writing the game's memory, with addresses that are checked first.
+//! Reading and writing the game's memory, with addresses that are checked first. [`raw`](crate::raw) has the game's functions and hooks.
 
 /// Whether `len` bytes at `at` are ordinary memory of the console.
 pub fn valid(at: u32, len: u32) -> bool {
@@ -33,3 +33,7 @@ pub fn chain(at: u32, offsets: &[u32]) -> Option<u32> {
 pub trait Plain: Copy {}
 macro_rules! plain { ($($t:ty)*) => { $(impl Plain for $t {})* } }
 plain!(u8 u16 u32 u64 i8 i16 i32 i64 f32 f64);
+
+pub(crate) fn vec3(at: u32) -> crate::Vec3 { crate::Vec3::new(read(at).unwrap_or(0.), read(at + 4).unwrap_or(0.), read(at + 8).unwrap_or(0.)) }
+/// Only for places of the game that hold a position, a direction or a size; a value that isn't a number would spread through its physics.
+pub(crate) fn set_vec3(at: u32, v: crate::Vec3) { if v.is_finite() { unsafe { write(at, v.x); write(at + 4, v.y); write(at + 8, v.z); } } }

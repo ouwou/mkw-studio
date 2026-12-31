@@ -7,7 +7,7 @@ use std::time::{Instant, SystemTime};
 use egui::text::LayoutJob;
 use egui::{Color32, Key, Modifiers, TextFormat, Ui, vec2};
 use mkw_modkit::test::{Pad, Report, Run, Step};
-use mkw_modkit::{AREA_SIZE, Builder, Built, Command, Layout, Link, Message, Status, project, toolchain};
+use mkw_modkit::{AREA_SIZE, Builder, Built, Command, Kind, Layout, Link, Message, Status, Tune, names, project, toolchain};
 
 use crate::drive::Drive;
 use crate::jobs::{Job, finished};
@@ -37,8 +37,8 @@ pub fn put_in(names: &[String], at: u32, game: &Path, out: &Path, live: &str) ->
 }
 
 /// The mods in a running game.
-pub struct Running { pub built: Arc<Built>, link: Link, pub status: Option<Status>, pub log: String, pub crash: Option<String>, crashes: u32 }
-impl Running { pub fn new(built: Arc<Built>) -> Self { Self { link: Link::new(built.layout), built, status: None, log: String::new(), crash: None, crashes: 0 } } }
+pub struct Running { pub built: Arc<Built>, link: Link, /** The numbers of `tune!` and what they are now. */ pub dials: Vec<(Tune, u32)>, /** What `watch!` shows. */ pub watches: Vec<(String, String)>, pub status: Option<Status>, pub log: String, pub crash: Option<String>, crashes: u32 }
+impl Running { pub fn new(built: Arc<Built>) -> Self { let mut link = Link::new(built.layout); link.knows(&built); Self { link, dials: vec![], watches: vec![], built, status: None, log: String::new(), crash: None, crashes: 0 } } }
 /// What a test drive wants from the controller, passed on after each look.
 #[derive(Default)]
 struct Hands { keys: Vec<(String, bool)>, stick: Option<(f32, f32)> }
@@ -48,7 +48,7 @@ pub const DRIVE: &str = "test.json";
 const FIRST_DRIVE: &str = r#"[
   {"do": "until", "when": {"time": 1}},
   {"do": "checkpoint", "racer": 0, "checkpoint": 5},
-  {"do": "item", "racer": 0, "kind": 4, "count": 3},
+  {"do": "item", "racer": 0, "kind": "Mushroom", "count": 3},
   {"do": "hold", "button": "A"},
   {"do": "until", "when": {"faster": {"racer": 0, "than": 40}}, "seconds": 10},
   {"do": "release", "button": "A"}
@@ -63,9 +63,13 @@ impl Drive {
     }
     /// Reads what the mods said and whether one failed.
     pub fn code_look(&mut self) {
-        let Some(mut c) = self.code.take() else { return }; if let Some(s) = c.link.status(self) { c.log += &c.link.log(self); if c.log.len() > 400_000 { let mut n = c.log.len() - 300_000; while !c.log.is_char_boundary(n) { n += 1; } c.log.drain(..n); } if s.crashes != c.crashes { c.crashes = s.crashes; c.crash = c.link.crash(self, &c.built).map(|x| x.text()); } c.status = Some(s); } self.code = Some(c);
+        let Some(mut c) = self.code.take() else { return }; if let Some(s) = c.link.status(self) { c.log += &c.link.log(self); if c.log.len() > 400_000 { let mut n = c.log.len() - 300_000; while !c.log.is_char_boundary(n) { n += 1; } c.log.drain(..n); } if s.crashes != c.crashes { c.crashes = s.crashes; c.crash = c.link.crash(self, &c.built).map(|x| x.text()); } c.status = Some(s); c.dials = c.link.tunes.iter().filter_map(|t| Some((t.clone(), c.link.tune(self, t)?))).collect(); c.watches = c.link.watches(self); } self.code = Some(c);
     }
     fn code_with<T>(&mut self, f: impl FnOnce(&mut Running, &mut Self) -> Res<T>) -> Res<T> { let mut c = self.code.take().ok_or("This game was started without mods in Rust.")?; let r = f(&mut c, self); self.code = Some(c); r }
+    /// Turns a number of `tune!` in the running game.
+    pub fn code_turn(&mut self, t: &Tune, bits: u32) -> Res<()> { self.code_with(|c, d| { c.link.turn(d, t, bits)?; if let Some(x) = c.dials.iter_mut().find(|x| x.0 == *t) { x.1 = bits; } Ok(()) }) }
+    /// The same by its name, with a value as people write it.
+    pub fn code_tune(&mut self, name: &str, v: &serde_json::Value) -> Res<()> { let t = self.code.as_ref().ok_or("This game was started without mods in Rust.")?.link.find_tune(name)?; let b = t.bits(v)?; self.code_turn(&t, b) }
     /// Puts new code into the running game, and waits a moment until it has it.
     pub fn code_swap(&mut self, b: Arc<Built>) -> Res<()> {
         self.code_with(|c, d| { let seq = c.link.load(d, &b)?; c.crash = None; c.built = b; let t = Instant::now(); while t.elapsed().as_millis() < 1500 { if let Some(s) = c.link.status(d) && s.loaded == seq { let r = s.load_result; c.status = Some(s); return Link::load_problem(r).map_or(Ok(()), |p| Err(p.into())); } std::thread::sleep(std::time::Duration::from_millis(4)); } Err("The game doesn't answer. If it hangs, start it again.".into()) })
@@ -74,12 +78,14 @@ impl Drive {
     pub fn code_ask(&mut self, what: Command) -> Res<bool> { self.code_with(|c, d| { let n = c.link.command(d, what)?; let t = Instant::now(); while t.elapsed().as_millis() < 1500 { if let Some(r) = c.link.done(d, n) { return Ok(r); } std::thread::sleep(std::time::Duration::from_millis(4)); } Err("The game doesn't answer.".into()) }) }
 }
 
+/// `HOW_FAR` as people read it.
+fn words(s: &str) -> String { let s = s.replace('_', " ").to_lowercase(); let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }
 type Checked = (Vec<Message>, String, Option<Arc<Built>>);
 #[derive(Default)]
 pub struct Code {
     /// The file that is open, its text, and when the disk had it last.
     pub open: Option<PathBuf>, pub text: String, saved: bool, stamp: Option<SystemTime>, tools: Option<Result<String, toolchain::Missing>>, look: Option<Job<Res<Result<String, toolchain::Missing>>>>, mods: Vec<String>, looked: Option<Instant>,
-    run: Option<Run>, pub report: Option<Res<Report>>, /** Drive again after every new version. */ again: bool,
+    glanced: Option<Instant>, run: Option<Run>, pub report: Option<Res<Report>>, /** Drive again after every new version. */ again: bool,
     job: Option<Job<Res<Checked>>>, pub messages: Vec<Message>, pub said: String, stamps: BTreeMap<PathBuf, SystemTime>, name: String, api: Option<String>, find: String, slow: u32, jump: Option<usize>, from_scratch: usize,
 }
 impl Code {
@@ -91,7 +97,24 @@ impl Code {
 fn stamp(p: &Path) -> Option<SystemTime> { p.metadata().and_then(|m| m.modified()).ok() }
 /// The source files of a mod.
 pub fn files(dir: &Path) -> Vec<PathBuf> { let mut o = vec![]; fn walk(d: &Path, o: &mut Vec<PathBuf>) { for e in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if p.is_dir() { walk(&p, o); } else { o.push(p); } } } walk(&dir.join("src"), &mut o); o.push(dir.join("Cargo.toml")); o.sort(); o }
+fn watched(dir: &Path, name: &str) -> Vec<PathBuf> { let mut l = files(&dir.join(name)); l.extend(project::pictures(dir, name).into_iter().map(|p| p.1)); l }
 const WORDS: [&str; 37] = ["as", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async"];
+/// Writes a turned number into the source of its mod, as the value it starts with from now on. Gives the file.
+pub fn keep_tune(dir: &Path, t: &Tune, bits: u32) -> Res<PathBuf> {
+    for f in files(&dir.join(&t.owner)).into_iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) { let s = std::fs::read_to_string(&f).map_err(|e| e.to_string())?; if let Some(n) = t.write_into(&s, bits) { crate::vfs::write_safely(&f, n.as_bytes())?; return Ok(f); } } Err(format!("Couldn't find {} in the source of {}.", t.name, t.owner))
+}
+/// A slider, switch, colour or list for a number of `tune!`. Gives the new bits.
+fn dial(ui: &mut Ui, t: &Tune, bits: u32) -> Option<u32> {
+    let all = |of: &str, ui: &mut Ui| { let mut n = bits; let l = names::all(of); egui::ComboBox::from_id_salt((&t.owner, &t.name)).width(190.).selected_text(l.iter().find(|x| x.0 == bits).map_or(format!("{of} {bits}"), |x| x.2.to_owned())).show_ui(ui, |ui| for x in &l { ui.selectable_value(&mut n, x.0, x.2); }); n };
+    let new = match t.kind {
+        Kind::Float => { let mut v = f32::from_bits(bits); match t.range { Some((a, b)) => { let (a, b) = (f32::from_bits(a), f32::from_bits(b)); ui.add(egui::Slider::new(&mut v, a..=b).clamping(egui::SliderClamping::Never)); } None => { let speed = (v.abs() * 0.01).max(0.01); ui.add(egui::DragValue::new(&mut v).speed(speed)); } } v.to_bits() }
+        Kind::Whole => { let mut v = bits; match t.range { Some((a, b)) => { ui.add(egui::Slider::new(&mut v, a..=b).clamping(egui::SliderClamping::Never)); } None => { ui.add(egui::DragValue::new(&mut v)); } } v }
+        Kind::Signed => { let mut v = bits as i32; match t.range { Some((a, b)) => { ui.add(egui::Slider::new(&mut v, a as i32..=b as i32).clamping(egui::SliderClamping::Never)); } None => { ui.add(egui::DragValue::new(&mut v)); } } v as u32 }
+        Kind::Switch => { let mut v = bits != 0; ui.checkbox(&mut v, ""); v as u32 }
+        Kind::Color => { let mut c = bits.to_be_bytes(); if ui.color_edit_button_srgba_unmultiplied(&mut c).changed() { u32::from_be_bytes(c) } else { bits } }
+        Kind::Item => all("Item", ui), Kind::Sound => all("Sound", ui),
+    }; (new != bits).then_some(new)
+}
 /// Rust in colours.
 fn colours(s: &str, size: f32) -> LayoutJob {
     let q = p(); let light = is_light(); let pick = |a: u32, b: u32| { let c = if light { b } else { a }; Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8) }; let (word, text, talk, number, name) = (pick(0xE78BD0, 0xA02A86), pick(0xA6D189, 0x3F7A1C), pick(0x7F8596, 0x77808F), pick(0xEFA06B, 0xAD5410), pick(0x7FC4E8, 0x1C6E9A));
@@ -116,7 +139,7 @@ impl App {
     pub fn code_build(&mut self, ctx: &egui::Context) {
         if self.code.job.is_some() || !self.code_save() { return; } let mut names = self.code_names(); let dir = self.code_folder(); let layout = self.live.drive.as_ref().and_then(|d| d.code.as_ref()).map(|c| c.built.layout);
         if let Some(n) = self.code.open.as_ref().and_then(|f| f.strip_prefix(&dir).ok()).and_then(|p| p.iter().next()).map(|n| n.to_string_lossy().into_owned()) && layout.is_none() && !names.contains(&n) { names.push(n); } if names.is_empty() { self.code.said = "Turn on a mod first.".into(); return; }
-        self.code.said = "Building".into(); for n in &names { for f in files(&dir.join(n)) { if let Some(t) = stamp(&f) { self.code.stamps.insert(f, t); } } }
+        self.code.said = "Building".into(); for n in &names { for f in watched(&dir, n) { if let Some(t) = stamp(&f) { self.code.stamps.insert(f, t); } } }
         self.code.job = Some(Job::start(ctx, "Building the mods", move || Ok(match compile(&dir, &names, layout.unwrap_or_default()) { Ok(b) => (b.warnings.clone(), String::new(), Some(Arc::new(b))), Err(t) => (t.messages, t.text, None) })));
     }
     /// Takes finished builds, and builds again when a file was changed in another program.
@@ -126,10 +149,12 @@ impl App {
             Ok((m, t, None)) => { self.code.said = t; self.code.messages = m; } Err(e) => self.code.said = e } }
         if let Some(mut r) = self.code.run.take() { match self.live.drive.as_mut().ok_or("The game is closed.".to_owned()).and_then(|d| d.code_drive(&mut r, ctx.input(|i| i.time))) { Ok(None) => { self.code.run = Some(r); ctx.request_repaint_after(std::time::Duration::from_millis(50)); } Ok(Some(x)) => self.code.report = Some(Ok(x)), Err(e) => self.code.report = Some(Err(e)) } }
         if let Some(Ok(t)) = finished(&mut self.code.look) { self.code.tools = Some(t); } if self.page != Page::Code && self.live.drive.as_ref().is_none_or(|d| d.code.is_none()) { return; }
+        // while someone looks, what the mods show follows closely
+        if self.page == Page::Code && self.code.run.is_none() && self.code.glanced.is_none_or(|t| t.elapsed().as_millis() >= 150) && let Some(d) = self.live.drive.as_mut().filter(|d| d.code.is_some()) { self.code.glanced = Some(Instant::now()); d.code_look(); ctx.request_repaint_after(std::time::Duration::from_millis(160)); }
         if self.code.looked.is_some_and(|t| t.elapsed().as_millis() < 700) { return; } self.code.looked = Some(Instant::now()); let dir = self.code_folder(); self.code.mods = project::list(&dir); ctx.request_repaint_after(std::time::Duration::from_millis(750));
         if self.code.run.is_none() && let Some(d) = &mut self.live.drive { d.code_look(); }
         if let Some(f) = self.code.open.clone() && self.code.saved && stamp(&f).is_some() && stamp(&f) != self.code.stamp { self.code_open(f); }
-        if self.code.job.is_none() && self.live.drive.as_ref().is_some_and(|d| d.code.is_some()) { let new = self.code_names().iter().flat_map(|n| files(&dir.join(n))).any(|f| { let t = stamp(&f); t.is_some() && self.code.stamps.get(&f).is_some_and(|o| Some(*o) != t) }); if new { self.code_build(ctx); } }
+        if self.code.job.is_none() && self.live.drive.as_ref().is_some_and(|d| d.code.is_some()) { let new = self.code_names().iter().flat_map(|n| watched(&dir, n)).any(|f| { let t = stamp(&f); t.is_some() && self.code.stamps.get(&f) != t.as_ref() }); if new { self.code_build(ctx); } }
     }
     pub fn code_page(&mut self, ui: &mut Ui) {
         let q = p(); let ctx = ui.ctx().clone(); let dir = self.code_folder();
@@ -142,7 +167,9 @@ impl App {
                 let here = self.code.open.as_ref().is_some_and(|f| f.starts_with(dir.join(m))); if item(ui, ic::CODE, if self.code_names().contains(m) { q.accent } else { q.dim }, m, "", here).clicked() { open = Some(dir.join(m).join("src/lib.rs")); }
                 ui.horizontal(|ui| { ui.add_space(20.); let l = &mut self.set.play.code; let mut on = l.contains(m); if ui.checkbox(&mut on, "In test races").changed() { if on { l.push(m.clone()); } else { l.retain(|x| x != m); } turned = true; }
                     if let (Some(n), Some((file, x))) = (&has, self.cups.open.as_mut()) { let mut on = x.code_mods.contains(m); if ui.checkbox(&mut on, "In the distribution").on_hover_text(n).changed() { if on { x.code_mods.push(m.clone()); } else { x.code_mods.retain(|y| y != m); } if let Err(e) = x.save(file) { self.code.said = e; } turned = true; } } });
-                if here { for f in files(&dir.join(m)) { let n = f.strip_prefix(dir.join(m)).unwrap_or(&f).to_string_lossy().replace('\\', "/"); ui.horizontal(|ui| { ui.add_space(20.); if ui.selectable_label(self.code.open.as_ref() == Some(&f), n).clicked() { open = Some(f.clone()); } }); } }
+                if here { for (n, f) in project::pictures(&dir, m) { ui.horizontal(|ui| { ui.add_space(20.); if ui.selectable_label(false, format!("{}  {n}", ic::IMAGE)).on_hover_text(format!("picture!(\"{n}\")  Click to copy")).clicked() { ctx.copy_text(format!("picture!(\"{n}\")")); } if tool(ui, ic::FOLDER_OPEN, false, "Show the file").clicked() { _ = std::process::Command::new("explorer").arg("/select,").arg(&f).spawn(); } }); }
+                    ui.horizontal(|ui| { ui.add_space(20.); if ui.button(format!("{}  Add a picture", ic::PLUS)).on_hover_text("Copied into the mod, for picture! in its code").clicked() && let Some(f) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif"]).pick_file() { let to = dir.join(m).join("pictures"); if let Err(e) = std::fs::create_dir_all(&to).and_then(|()| std::fs::copy(&f, to.join(f.file_name().unwrap_or_default()))) { self.code.said = e.to_string(); } } });
+                    for f in files(&dir.join(m)) { let n = f.strip_prefix(dir.join(m)).unwrap_or(&f).to_string_lossy().replace('\\', "/"); ui.horizontal(|ui| { ui.add_space(20.); if ui.selectable_label(self.code.open.as_ref() == Some(&f), n).clicked() { open = Some(f.clone()); } }); } }
             }
             if turned { _ = self.set.save(); if self.live.drive.as_ref().is_some_and(|d| d.code.is_some()) { self.code_build(&ctx); } } if let Some(f) = open && self.code_save() { self.code_open(f); self.code.api = None; }
             head(ui, "New"); ui.add(egui::TextEdit::singleline(&mut self.code.name).hint_text("Name, like moon-gravity").desired_width(f32::INFINITY)); let t = project::TEMPLATES; self.code.from_scratch = self.code.from_scratch.min(t.len() - 1);
@@ -165,6 +192,22 @@ impl App {
         });
         match &self.code.report { Some(Ok(r)) => { ui.label(egui::RichText::new(if r.passed { format!("{}  All of it worked", ic::CHECK) } else { format!("{}  Something didn't work", ic::WARNING) }).color(if r.passed { q.accent } else { Color32::from_rgb(235, 90, 80) })); for d in r.steps.iter().filter(|d| !d.ok || !d.note.is_empty()) { ui.label(dim(format!("{}. {} at {:.1} s  {}", d.step + 1, if d.ok { "done" } else { "failed" }, d.time, d.note))); } } Some(Err(e)) => { ui.label(egui::RichText::new(e).color(Color32::from_rgb(235, 90, 80))); } None => {} }
     }
+    /// The numbers of the mods in the game, to turn while it runs, and what they show.
+    fn code_dials(&mut self, ui: &mut Ui) {
+        let Some(c) = self.live.drive.as_ref().and_then(|d| d.code.as_ref()) else { return }; let (dials, watches) = (c.dials.clone(), c.watches.clone()); let several = dials.iter().any(|x| x.0.owner != dials[0].0.owner); let mut turn = None; let mut keep = None;
+        if !dials.is_empty() { head(ui, "Dials"); }
+        for (n, (t, bits)) in dials.iter().enumerate() {
+            if several && (n == 0 || dials[n - 1].0.owner != t.owner) { ui.label(dim(&t.owner)); }
+            ui.horizontal(|ui| {
+                let r = ui.allocate_ui(vec2(120., 20.), |ui| { ui.set_min_width(120.); ui.add(egui::Label::new(words(&t.name)).truncate()) }).inner; if !t.about.is_empty() { r.on_hover_text(&t.about); } if let Some(b) = dial(ui, t, *bits) { turn = Some((t.clone(), b)); }
+                if *bits != t.start { if tool(ui, ic::ARROW_COUNTER_CLOCKWISE, false, &format!("Back to {}", t.code(t.start))).clicked() { turn = Some((t.clone(), t.start)); } if tool(ui, ic::PENCIL_SIMPLE, false, "Write this into the code").clicked() { keep = Some((t.clone(), *bits)); } }
+            });
+        }
+        if let Some((t, b)) = turn && let Some(d) = &mut self.live.drive && let Err(e) = d.code_turn(&t, b) { self.code.said = e; }
+        // the changed file is noticed and built like one changed anywhere else
+        if let Some((t, b)) = keep && self.code_save() { let was = self.code.open.clone(); match keep_tune(&self.code_folder(), &t, b) { Ok(f) => { self.code.said = format!("{} is {} in the code now.", t.name, t.code(b)); if was.as_ref() == Some(&f) { self.code_open(f); } } Err(e) => self.code.said = e } }
+        if !watches.is_empty() { head(ui, "Watched"); egui::Grid::new("watched").num_columns(2).spacing([16., 4.]).show(ui, |ui| for (a, b) in &watches { ui.label(dim(a)); ui.label(egui::RichText::new(b).monospace()); ui.end_row(); }); }
+    }
     fn code_game(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let q = p(); let on = self.live.drive.is_some(); let busy = !self.live.job_idle();
         if on || busy { let w = ui.available_width(); ui.allocate_ui(vec2(w, w * 9. / 16.), |ui| { ui.set_min_size(vec2(w, w * 9. / 16.)); self.live_small(ui, ctx); }); note(ui, "Click the picture to drive. A controller works too."); }
@@ -177,7 +220,7 @@ impl App {
             for m in &s.mods { ui.horizontal(|ui| { ui.label(egui::RichText::new(if m.failed { ic::WARNING } else { ic::CHECK }).color(if m.failed { Color32::from_rgb(235, 90, 80) } else { q.accent })); ui.label(&m.name); if m.failed { ui.label(dim("stopped. It runs again after the next save")); } }); }
         } else { note(ui, "Waiting for the game to load its code."); }
         if let Some(a) = ask && let Err(e) = d.code_ask(a) { self.code.said = e; }
-        self.code_drives(ui); let Some(d) = &mut self.live.drive else { return };
+        self.code_dials(ui); self.code_drives(ui); let Some(d) = &mut self.live.drive else { return };
         if let Some(x) = crash { head(ui, "What went wrong"); egui::ScrollArea::vertical().id_salt("crash").max_height(220.).show(ui, |ui| ui.add(egui::Label::new(egui::RichText::new(x).monospace()).selectable(true))); }
         ui.horizontal(|ui| { head(ui, "What the mods say"); if !log.is_empty() && tool(ui, ic::TRASH, false, "Empty").clicked() && let Some(c) = d.code.as_mut() { c.log.clear(); } }); egui::ScrollArea::vertical().id_salt("log").stick_to_bottom(true).auto_shrink(false).show(ui, |ui| ui.add(egui::Label::new(egui::RichText::new(if log.is_empty() { "Nothing yet. log! writes here." } else { &log }).monospace()).selectable(true)));
     }

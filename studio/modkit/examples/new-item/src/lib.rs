@@ -1,17 +1,21 @@
-//! A new item: the blooper becomes a banana rain on everyone ahead.
+//! Another use for an item: the blooper becomes a rain of bananas on everyone ahead.
 #![no_std]
 use mkw::prelude::*;
-use mkw::items::{self, thing};
 
 #[derive(Default)]
 struct BananaRain;
 impl Mod for BananaRain {
-    fn item_used(&mut self, who: Racer, kind: u32) {
-        if kind != item::BLOOPER { return; }
-        log!("banana rain from racer {}", who.index());
+    fn item_used(&mut self, who: Racer, item: Item) {
+        if item != Item::BLOOPER { return; }
+        announce!("{who} makes it rain!");
         for other in racer::all().filter(|r| r.place() < who.place()) {
-            let ahead = other.position() + other.forward() * 900. + Vec3::UP * 400.;
-            items::spawn(thing::BANANA, who.index(), ahead);
+            // three times, half a second apart
+            task::run(async move {
+                for _ in 0..3 {
+                    items::spawn(Item::BANANA, who, other.position() + other.forward() * 1200. + Vec3::UP * 400.);
+                    task::wait(0.5).await;
+                }
+            });
         }
     }
 }

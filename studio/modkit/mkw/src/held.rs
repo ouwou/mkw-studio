@@ -10,7 +10,7 @@ impl<T: Copy> Held<T> {
     pub fn get(&self) -> Option<T> { if unsafe { FRAME }.wrapping_sub(self.0) <= 1 { self.1 } else { None } }
 }
 /// Puts one of the library's own hooks into the game, once.
-pub fn hook_once(done: &mut bool, at: u32, f: crate::raw::HookFn) {
+pub fn hook_once(done: &mut bool, at: u32, f: crate::abi::HookFn) {
     // as the library, so that it stays when the mod that asked first fails
-    if !*done { crate::host::guarded(crate::host::LIBRARY, || *done = crate::raw::hook(at, f, 0)); }
+    if !*done { crate::host::guarded(crate::host::LIBRARY, || *done = crate::host::hook(at, f, 0)); }
 }

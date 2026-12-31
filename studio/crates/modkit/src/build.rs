@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use crate::{elf::{self, Elf}, project, toolchain::{self, TARGET, Toolchain}};
+use crate::{elf::{self, Elf}, project, tune::{self, Tune}, toolchain::{self, TARGET, Toolchain}};
 
 /// Where in the console's memory the mods live. See `mkw::abi` for what's inside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,8 @@ pub struct Built {
     pub loader_elf: Vec<u8>,
     boot_elf: Vec<u8>,
     pub warnings: Vec<Message>,
+    /// The numbers that can be turned while the game runs.
+    pub tunes: Vec<Tune>,
     /// Each stack check: where it was put, and the instruction it belongs to.
     pub(crate) checks: Vec<(u32, u32)>,
 }
@@ -70,9 +72,11 @@ impl Builder {
         project::prepare(&self.folder, mods)?;
         let inside = self.folder.join(project::INSIDE);
         let mut warnings = vec![];
-        let (boot_elf, _) = self.link(&inside.join("sdk/stub"), "mkw_stub", &["mkw_stub", "mkw_stub_back", "mkw_stub_mem2", "HEAD"], &[], &mut warnings)?;
-        let (loader_elf, mut file) = self.link(&inside.join("sdk/runtime"), "mkw_runtime", &["MKW_RUNTIME"], &[format!("--defsym=BASE={:#x}", layout.base)], &mut warnings)?;
-        let (image_elf, mut image) = self.link(&inside.join("image"), "mkw_image", &["MKW_IMAGE"], &[format!("--defsym=BASE={:#x}", layout.base + IMAGE)], &mut warnings)?;
+        let (boot_elf, _) = self.link(&[], &inside.join("sdk/stub"), "mkw_stub", &["mkw_stub", "mkw_stub_back", "mkw_stub_mem2", "HEAD"], &[], &mut warnings)?;
+        let (loader_elf, mut file) = self.link(&[], &inside.join("sdk/runtime"), "mkw_runtime", &["MKW_RUNTIME"], &[format!("--defsym=BASE={:#x}", layout.base)], &mut warnings)?;
+        let (image_elf, mut image) = self.link(mods, &inside.join("image"), "mkw_image", &["MKW_IMAGE"], &[format!("--defsym=BASE={:#x}", layout.base + IMAGE)], &mut warnings)?;
+        let mut tunes = tune::find(&image_elf, &image, layout.base + IMAGE)?;
+        tune::as_written(&mut tunes, &self.folder, mods);
         let checks = guard_stack(&mut image, &image_elf, layout)?;
         if image.len() > IMAGE_SIZE as usize { return Err(Failed::from(format!("The mods are too large: {} KB of {} KB.", image.len() / 1024, IMAGE_SIZE / 1024))); }
         image.resize(image.len().next_multiple_of(32), 0);
@@ -83,10 +87,10 @@ impl Builder {
         file[12..16].copy_from_slice(&at.to_be_bytes());
         file[16..20].copy_from_slice(&(image.len() as u32).to_be_bytes());
         file.extend(&image);
-        Ok(Built { layout, mods: mods.to_vec(), image, image_elf, file, loader_elf, boot_elf, warnings, checks })
+        Ok(Built { layout, mods: mods.to_vec(), image, image_elf, file, loader_elf, boot_elf, warnings, tunes, checks })
     }
     /// Compiles one crate to a library and links it at its place.
-    fn link(&self, package: &Path, name: &str, keep: &[&str], more: &[String], warnings: &mut Vec<Message>) -> Result<(Vec<u8>, Vec<u8>), Failed> {
+    fn link(&self, mods: &[String], package: &Path, name: &str, keep: &[&str], more: &[String], warnings: &mut Vec<Message>) -> Result<(Vec<u8>, Vec<u8>), Failed> {
         let target = self.target.clone().unwrap_or_else(|| self.folder.join(project::INSIDE).join("target"));
         let root = self.folder.to_string_lossy().into_owned();
         let flags = ["-Ctarget-cpu=750", "-Crelocation-model=static", &format!("--remap-path-prefix={root}{}=", std::path::MAIN_SEPARATOR)].join("\u{1f}");
@@ -98,7 +102,9 @@ impl Builder {
         let messages = messages(&String::from_utf8_lossy(&out.stdout));
         if !out.status.success() {
             let first = messages.iter().find(|m| m.level == "error").map(|m| m.text.clone()).unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.starts_with("error") || l.starts_with("Caused") || l.starts_with("  ")).take(8).collect::<Vec<_>>().join("\n"));
-            return Err(Failed { message: format!("The mods didn't compile: {first}"), messages });
+            let old: Vec<&str> = mods.iter().filter(|m| !project::is_current(&self.folder, m)).map(String::as_str).collect();
+            let hint = if old.is_empty() { String::new() } else { format!(" (Written for an older studio: {}. \"How it works\" says what has changed, under \"Moving from 0.6\". When it's done, write version = \"0.2\" behind the path of mkw in Cargo.toml.)", old.join(", ")) };
+            return Err(Failed { message: format!("The mods didn't compile: {first}{hint}"), messages });
         }
         warnings.extend(messages);
         let library = target.join(TARGET).join("release").join(format!("lib{name}.a"));
@@ -124,11 +130,20 @@ fn messages(json: &str) -> Vec<Message> {
         if !matches!(level.as_str(), "error" | "warning" | "note") { return None; }
         let span = m["spans"].as_array().and_then(|s| s.iter().find(|s| s["is_primary"] == true));
         Some(Message {
-            level, text: m["message"].as_str()?.to_owned(), rendered: m["rendered"].as_str().unwrap_or("").to_owned(),
+            level, text: plain(m["message"].as_str()?), rendered: plain(m["rendered"].as_str().unwrap_or("")),
             file: span.and_then(|s| s["file_name"].as_str()).map(|f| f.replace('\\', "/").trim_start_matches("../../").to_owned()),
             line: span.and_then(|s| s["line_start"].as_u64()).unwrap_or(0) as u32, column: span.and_then(|s| s["column_start"].as_u64()).unwrap_or(0) as u32,
         })
     }).collect()
+}
+/// The compiler doesn't know why it looks for a file; a missing picture is said in our words.
+fn plain(text: &str) -> String {
+    let t = text.replace('\\', "/");
+    let Some((_, name)) = t.split_once("/.modkit/pictures/").filter(|_| t.contains("couldn't read")) else { return text.to_owned() };
+    let name = name.split(".bin").next().unwrap_or(name);
+    let name = name.split_once('/').map_or(name, |n| n.1);
+    let more = t.split_once('\n').map_or("", |x| x.1);
+    format!("there's no picture \"{name}\": put {name}.png into the mod's folder \"pictures\"{}{more}", if more.is_empty() { "" } else { "\n" })
 }
 /// Puts a check after every place where mod code takes room on the stack: too little left, and it traps.
 /// The instruction becomes a branch to: the instruction, the check, back.
