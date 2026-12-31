@@ -77,6 +77,7 @@ impl<T: Mod> Dyn for T {
             Event::ItemUsed(r, k) => self.item_used(r, k),
             Event::Hit(r) => self.hit(r),
             Event::Boost(r) => self.boost(r),
+            Event::Effect(e, who, from, v) => self.effect(e, who, from, v),
         }
     }
 }

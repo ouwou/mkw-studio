@@ -1,7 +1,7 @@
 //! Where the same things are in the game's code: American, European, Japanese disc.
 //! Found by comparing the code itself: each place has the same instructions around it in all three.
 
-pub const PLACES: [[u32; 3]; 68] = [
+pub const PLACES: [[u32; 3]; 81] = [
     [0x8000_7B20, 0x8000_7B20, 0x8000_7B20], [0x8009_1014, 0x8009_10B4, 0x8009_0FD4], [0x8009_126C, 0x8009_130C, 0x8009_122C],
     [0x8015_DEAC, 0x8015_DF4C, 0x8015_DE6C], [0x8015_E21C, 0x8015_E2BC, 0x8015_E1DC], [0x8015_E238, 0x8015_E2D8, 0x8015_E1F8],
     [0x8015_E6AC, 0x8015_E74C, 0x8015_E66C], [0x8015_E794, 0x8015_E834, 0x8015_E754], [0x8016_FB98, 0x8016_FC38, 0x8016_FB58],
@@ -40,6 +40,11 @@ pub const PLACES: [[u32; 3]; 68] = [
     [0x808B_1428, 0x808B_5CE8, 0x808B_4E48],
     [0x808C_6048, 0x808C_B550, 0x808C_A6A0],
     [0x809B_8F78, 0x809B_D738, 0x809B_C798],
+    // items of a distribution's own
+    [0x807A_B700, 0x807B_A160, 0x807B_97CC], [0x807A_C9CC, 0x807B_B42C, 0x807B_AA98], [0x807A_DF1C, 0x807B_C97C, 0x807B_BFE8], [0x8083_BEA4, 0x8086_0AF0, 0x8086_015C],
+    [0x809B_EE98, 0x809C_36A0, 0x809C_2700], [0x809B_EE20, 0x809C_3618, 0x809C_2678],
+    [0x8057_8B74, 0x8057_F3D8, 0x8057_ED58], [0x8057_9A04, 0x8058_0268, 0x8057_FBE8], [0x8057_A2B0, 0x8058_0B14, 0x8058_0494], [0x8057_B1F4, 0x8058_1A58, 0x8058_13D8], [0x8057_B8C8, 0x8058_212C, 0x8058_1AAC],
+    [0x8056_325C, 0x8056_75DC, 0x8056_6F5C], [0x8056_ECB0, 0x8057_3B00, 0x8057_3480],
 ];
 /// The place on the disc of `region` (0 American, 1 European, 2 Japanese) of what the American one has at `us`.
 pub const fn place(us: u32, region: usize) -> u32 {

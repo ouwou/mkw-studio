@@ -51,6 +51,7 @@ pub mod prelude {
     pub use crate::objects::{self, Object};
     pub use crate::race;
     pub use crate::racer::{self, Racer};
+    pub use crate::events::Effect;
     pub use crate::{Keep, Mod, export, keep, log, text};
 }
 

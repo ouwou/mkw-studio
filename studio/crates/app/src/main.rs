@@ -50,6 +50,7 @@ mod theme;
 mod tour;
 mod vfs;
 mod labour;
+mod items;
 mod kinds;
 mod nature;
 mod code;

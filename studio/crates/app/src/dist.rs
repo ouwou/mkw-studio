@@ -77,6 +77,8 @@ pub struct Dist {
     pub words: BTreeMap<String, String>,
     /// Changed numbers of vehicles, characters and item odds, as `rules.rs` names them.
     pub rules: BTreeMap<String, f32>,
+    /// Items the game never had.
+    pub items: Vec<crate::items::Item>,
     /// Changed words of the game's code, by address. The colours of players in menus are among them.
     pub code: BTreeMap<String, u32>,
     /// Own songs normally play faster on the last lap.
@@ -144,7 +146,8 @@ fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
     // what each file is made of
     let mut want: BTreeMap<String, String> = from.iter().map(|(at, p)| (at.clone(), stamp(p))).collect(); let mut tunes = BTreeMap::new();
     for (name, p) in &d.songs { if let Some(at) = disc.get(&format!("sound/strm/{}", name.to_lowercase())) { want.insert(at.clone(), format!("song|{}", stamp(p))); tunes.insert(at.clone(), p); } }
-    let common = disc.get("race/common.szs").filter(|_| !d.rules.is_empty()); if let Some(at) = common { want.insert(at.clone(), format!("rules|{}|{}", stamp(&base(at)), recipe(&d.rules))); }
+    let common = disc.get("race/common.szs").filter(|_| !d.rules.is_empty() || !d.items.is_empty()); if let Some(at) = common { want.insert(at.clone(), format!("rules|{}|{}|{}", stamp(&base(at)), recipe(&d.rules), recipe(&d.items))); }
+    let shelf = disc.get("scene/ui/race.szs").filter(|_| d.items.iter().any(|i| i.picture.is_some())); if let Some(at) = shelf { want.insert(at.clone(), format!("items|{}|{}", stamp(&base(at)), d.items.iter().map(|i| i.picture.as_ref().map(|p| stamp(p)).unwrap_or_default()).collect::<Vec<_>>().join("|"))); }
     let voices = disc.get("sound/revo_kart.brsar").filter(|_| !d.effects.is_empty() || !d.sound_values.is_empty()); if let Some(at) = voices { want.insert(at.clone(), format!("sounds|{}|{:?}|{}", stamp(&base(at)), d.sound_values, d.effects.iter().map(|(k, p)| format!("{k}={}", stamp(p))).collect::<Vec<_>>().join("|"))); }
     let ui: Vec<&String> = if d.words.is_empty() { vec![] } else { let every = d.words.keys().any(|k| !k.contains('@')); disc.iter().filter_map(|(k, v)| Some((v, tongue_of(k)?))).filter(|x| every || d.words.keys().any(|k| k.ends_with(&format!("@{}", x.1)))).map(|x| x.0).collect() }; let words_for = |c: char| { let mut l: Vec<(&str, u32, bool, &str)> = d.words.iter().filter_map(|(k, t)| { let (f, id, only) = word_of(k)?; only.is_none_or(|o| o == c).then_some((f, id, only.is_some(), t.as_str())) }).collect(); l.sort(); l }; for at in &ui { want.insert((*at).clone(), format!("words|{}|{}", stamp(&base(at)), recipe(&words_for(tongue_of(at).unwrap())))); }
     // files of a word change that turn out to have none of the words
@@ -158,7 +161,8 @@ fn changes(d: &Dist, game: &Path, out: &Path) -> Result<(String, u32), String> {
     let made: Vec<Result<(String, String), String>> = want.par_iter().map(|(at, w)| {
         if good(at, w) { return Ok((at.clone(), have[at].clone())); }
         if let Some(p) = tunes.get(at) { put(at, &song(p)?)?; }
-        else if Some(at) == common { let mut a = Archive::parse(&read(&base(at))?)?; crate::rules::apply(&mut a, &d.rules)?; put(at, &mkw_formats::archive::yaz0_pack(&a.write(), 16))?; }
+        else if Some(at) == common { let mut a = Archive::parse(&read(&base(at))?)?; crate::rules::apply(&mut a, &d.rules)?; if !d.items.is_empty() { crate::items::put_tables(&mut a, &d.items); } put(at, &mkw_formats::archive::yaz0_pack(&a.write(), 16))?; }
+        else if Some(at) == shelf { let mut a = Archive::parse(&read(&base(at))?)?; crate::items::put_pictures(&mut a, &d.items)?; put(at, &mkw_formats::archive::yaz0_pack(&a.write(), 16))?; }
         else if Some(at) == voices { put(at, &crate::effects::apply(read(&base(at))?, &d.effects, &d.sound_values)?)?; }
         else if ui.contains(&at) {
             let mut a = Archive::parse(&read(&base(at))?)?; let mut hit = false;

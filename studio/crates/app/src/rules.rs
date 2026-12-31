@@ -111,7 +111,7 @@ pub fn apply(a: &mut Archive, rules: &BTreeMap<String, f32>) -> Result<(), Strin
     Ok(())
 }
 #[derive(Default)]
-pub struct Rules { /** The rules of the open track, not of the distribution. */ pub track: bool, own: Option<(usize, BTreeMap<String, f32>)>, pub base: Option<Result<Base, String>>, pub tab: usize, vehicle: usize, person: usize, who: usize, battle: usize, camera: usize, level: usize }
+pub struct Rules { /** The rules of the open track, not of the distribution. */ pub track: bool, own: Option<(usize, BTreeMap<String, f32>)>, pub base: Option<Result<Base, String>>, pub tab: usize, vehicle: usize, person: usize, who: usize, battle: usize, camera: usize, level: usize, new_item: usize }
 impl Rules { pub fn open_camera(&mut self, i: usize) { self.camera = i; } }
 /// Race odds: for the player in Grand Prix, VS and online, then for the computer's drivers.
 pub const WHO: [(&str, &[usize]); 2] = [("Players", &[0, 2, 4]), ("Computer drivers", &[1, 3])];
@@ -149,12 +149,12 @@ impl App {
             return;
         }
         if let Some(Err(e)) = &self.rules.base { ui.colored_label(p().bad, e); return; }
-        let mine = self.rules.track; let mut d = if mine { Sheet { rules: self.track_rules() } } else { Sheet { rules: std::mem::take(&mut self.cups.open.as_mut().unwrap().1.rules) } };
-        let before = d.rules.clone();
+        let mine = self.rules.track; let mut d = if mine { Sheet { rules: self.track_rules(), items: None } } else { let x = &mut self.cups.open.as_mut().unwrap().1; Sheet { rules: std::mem::take(&mut x.rules), items: Some(std::mem::take(&mut x.items)) } };
+        let before = (d.rules.clone(), d.items.clone());
         self.rules.sheet(ui, &mut d, has);
-        let changed = d.rules != before; let held = ctx.input(|i| i.pointer.any_down());
+        let changed = d.rules != before.0 || d.items != before.1; let held = ctx.input(|i| i.pointer.any_down());
         if mine { self.rules.own = Some((self.course.as_ref().map_or(0, |c| c.undo.len()), d.rules)); if changed { self.rules_dirty = true; } if self.rules_dirty && !held { self.rules_dirty = false; if let Err(e) = self.keep_track_rules() { self.say(&ctx, e); } } return; }
-        let (file, x) = self.cups.open.as_mut().unwrap(); x.rules = d.rules; if changed { self.rules_dirty = true; }
+        let (file, x) = self.cups.open.as_mut().unwrap(); x.rules = d.rules; x.items = d.items.unwrap_or_default(); if changed { self.rules_dirty = true; }
         if self.rules_dirty && !held { self.rules_dirty = false; if let Err(e) = x.save(file) { self.say(&ctx, e); } }
     }
     /// The open track's own rules, read again when it changed.
@@ -169,7 +169,7 @@ impl App {
     }
 }
 /// The numbers that differ from the game's own.
-pub struct Sheet { pub rules: BTreeMap<String, f32> }
+pub struct Sheet { pub rules: BTreeMap<String, f32>, /** New items, which only a distribution can have. */ pub items: Option<Vec<crate::items::Item>> }
 /// The tables a track can bring along for itself.
 pub const TABLES: [&str; 7] = ["ItemSlot.bin", "kartParam.bin", "driverParam.bin", "minigame.kmg", "kartCameraParam.bin", "kartAISpdParam.bin", "kartAIActionParam.bin"];
 /// What a track's own tables change, as rules.
@@ -199,7 +199,7 @@ impl Rules {
         let q = p(); let r = self; let Some(Ok(b)) = r.base.take() else { return };
         egui::Panel::left("rules").default_size(290.).show_separator_line(false).frame(egui::Frame::new().fill(q.panel).inner_margin(14)).show(ui, |ui| {
             if has.0 && has.1 { ui.horizontal(|ui| { ui.selectable_value(&mut r.track, true, "This track").on_hover_text("Only on the open track"); ui.selectable_value(&mut r.track, false, "Distribution").on_hover_text("On every track of the open distribution"); }); ui.add_space(4.); }
-            ui.horizontal(|ui| for (i, n) in ["Items", "Vehicles", "Characters", "Battles", "Camera", "Drivers"].iter().enumerate() { if ui.selectable_label(r.tab == i, *n).clicked() { r.tab = i; } });
+            if d.items.is_none() && r.tab == 6 { r.tab = 0; } ui.horizontal_wrapped(|ui| for (i, n) in ["Items", "Vehicles", "Characters", "Battles", "Camera", "Drivers", "New items"].iter().enumerate().filter(|t| t.0 < 6 || d.items.is_some()) { if ui.selectable_label(r.tab == i, *n).clicked() { r.tab = i; } });
             ui.add_space(8.);
             if !r.track {
             let mut all = d.rules.get("all").copied().unwrap_or(1.);
@@ -215,6 +215,7 @@ impl Rules {
                 }
                 ui.add_space(8.);
                 if d.rules.keys().any(|k| k.starts_with("i/")) && wide(ui, &format!("{}  The game's own odds", ic::ARROW_COUNTER_CLOCKWISE)).clicked() { d.rules.retain(|k, _| !k.starts_with("i/")); }
+            } else if let (6, Some(l)) = (r.tab, &mut d.items) { crate::items::list_ui(ui, l, &mut r.new_item);
             } else if r.tab == 4 {
                 for i in 0..9 { if i % 3 == 0 { head(ui, WHEN[i / 3]); } let own = d.rules.keys().filter_map(|k| k.strip_prefix("k/")?.parse::<usize>().ok()).any(|o| o / 64 == i); if item(ui, ic::VIDEO_CAMERA, if own { q.accent } else { q.dim }, &format!("{} vehicles", SIZES[i % 3]), if own { "changed" } else { "" }, r.camera == i).clicked() { r.camera = i; } }
                 ui.add_space(8.);
@@ -268,6 +269,7 @@ impl Rules {
                     resp.on_hover_text(format!("{name} in place {}: {:.0} of 100", x + 1, share * 100.));
                 }
             }
+        } else if let (6, Some(l)) = (r.tab, &mut d.items) { crate::items::page_ui(ui, l, &mut r.new_item);
         } else if r.tab == 5 {
             let base = b.files.get(TABLES[6]).unwrap_or(&[]); let set = |d: &mut Sheet, k: String, v: f32| { if (v - driver_own(base, &k)).abs() < 0.004 { d.rules.remove(&k); } else { d.rules.insert(k, v); } }; let now = |d: &Sheet, k: &str| d.rules.get(k).copied().unwrap_or(driver_own(base, k));
             title(ui, "The computer's drivers"); note(ui, "Speed and catching up are added to the game's own numbers, 0 changes nothing. Drag a number, or click it and type."); ui.add_space(8.);

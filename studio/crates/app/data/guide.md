@@ -454,6 +454,19 @@ A track can have objects the game never had. Under **Objects > Add an object > N
 
 This works in the studio's test races and distributions, and with LE-CODE. The plain game and other mods don't read a track's own tables, so these objects aren't for them.
 
+## New items | new own custom item items spring effect icon picture chance box
+The game has 19 items. A distribution can have 235 more: open it, go to **Rules > New items** and click **New item**.
+- **Picture**: your own (it becomes 64 by 64), or one of the game's. A few of those are for items Nintendo never finished.
+- **What it does**: as many effects as you like, each with a target. *Jump* for yourself and *Banana spin* for the next one ahead make a nasty spring.
+- **How often it comes up**: out of 100 item boxes, for each place. The game's own items share the rest. If new items together come to more than 100, they share it.
+- The computer's drivers use new items too, unless you switch that off.
+
+For anything these effects can't do, choose **From a mod** and give your effect a name. A mod in Rust then hears of it, once for each racer it's meant for, and can do whatever mods can:
+
+`fn effect(&mut self, which: Effect, who: Racer, from: Racer, value: i32) { if which.is("Black hole") { … } }`
+
+Mods hear of every use too: `item_used(who, 21)` for the first new item, 22 for the second. New items don't come out of boxes online, where others may not have them.
+
 ## Rules of one track | speed laps own items cpu difficulty camera le-code course.lex cannon
 A track can bring its own rules. They work in races and distributions of this studio.
 - **Track settings** have the speed of everyone and the number of laps, up to 127.

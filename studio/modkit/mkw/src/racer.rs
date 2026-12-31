@@ -94,11 +94,11 @@ impl Racer {
     pub fn item(self) -> Option<(u32, u32)> {
         let i = self.inventory()?;
         let (kind, count) = (mem::read::<u32>(i + 4)?, mem::read::<u32>(i + 8)?);
-        (count > 0 && kind < 19).then_some((kind, count))
+        (count > 0 && kind != 20 && kind < 256).then_some((kind, count))
     }
     /// Puts an item in its hand. See [`item`](crate::racer::item) for the numbers.
     pub fn give(self, kind: u32, count: u32) {
-        if let Some(i) = self.inventory().filter(|_| kind < 19) { unsafe { mem::write(i + 4, kind); mem::write(i + 8, count.min(3)); } }
+        if let Some(i) = self.inventory().filter(|_| kind < 19 || (21..256).contains(&kind)) { unsafe { mem::write(i + 4, kind); mem::write(i + 8, if kind < 19 { count.min(3) } else { count }); } }
     }
     /// Takes its item away.
     pub fn take(self) { if let Some(i) = self.inventory() { unsafe { mem::write(i + 4, 20u32); mem::write(i + 8, 0u32); } } }
@@ -194,8 +194,9 @@ impl Racer {
     pub fn input(self) -> crate::input::Input { self.info().and_then(|i| mem::pointer(i + 0x48)).map_or_else(Default::default, crate::input::of) }
 }
 
-/// The game's numbers for items.
+/// The game's numbers for items. A distribution's own new items follow from [`FIRST_NEW`](item::FIRST_NEW) on, in their order there.
 pub mod item {
+    pub const FIRST_NEW: u32 = 21;
     pub const GREEN_SHELL: u32 = 0;
     pub const RED_SHELL: u32 = 1;
     pub const BANANA: u32 = 2;

@@ -52,6 +52,7 @@ extern "C" fn race_data(from: u32, name: *const u8) -> u32 {
     fast(if k >= 0.01 && k <= 100. { k } else { 1. });
     cannons(kmp, look(all, 1, b"course.lex\0".as_ptr(), 0));
     objects(kmp);
+    items::load(look(all, 0, b"ownitems.bin\0".as_ptr(), 0));
     kmp
 }
 /// Points the game to the track's own list of cannons, which can be of any length.
@@ -69,8 +70,8 @@ fn cannons(kmp: u32, lex: u32) {
     let (at, count) = rows(kmp, 0x434E_5054);
     for i in 0..count { let a = at + 28 * i + 26; if r16(a) as i16 as i32 >= n as i32 { w16(a, 0); } }
 }
-struct Now { here: u32, racers: u32, online: bool, trial: bool, battle: u32, class: u32, lot: u32, rain: bool }
-fn now() -> Now {
+pub struct Now { here: u32, pub racers: u32, pub online: bool, trial: bool, battle: u32, class: u32, lot: u32, rain: bool }
+pub fn now() -> Now {
     let all = r32(RACE) + 0x20;
     let mode = r32(all + 0xB50);
     let online = (7..=10).contains(&mode);

@@ -42,7 +42,7 @@ const FRAME: usize = 608 * 456 * 2;
 #[derive(Clone, Debug)]
 pub struct Shown { pub layout: String, pub panes: Vec<(String, [[f32; 2]; 4])> }
 #[derive(serde::Serialize, Clone, Debug)]
-pub struct Racer { pub place: u8, pub progress: f32, pub lap: u16, pub at: [f32; 3], pub speed: f32 }
+pub struct Racer { pub place: u8, pub progress: f32, pub lap: u16, pub at: [f32; 3], pub speed: f32, /** What it holds: the item's number, and how many of it. */ pub item: Option<(u32, u32)> }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct State { pub race: bool, /** Seconds since the start signal, below zero in the countdown. */ pub time: f32, pub racers: Vec<Racer> }
 pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, /** Where player 1 has been since the start signal: seconds and place. */ pub trail: Vec<(f32, [f32; 3])>, was: HashMap<usize, ([f32; 3], f32)>, snapped: Option<Instant>, /** A license is chosen: most menus show its Mii and crash without one. */ pub licensed: bool, /** Mods in Rust that run in this game. */ pub code: Option<crate::code::Running> }
@@ -146,7 +146,7 @@ impl Drive {
         let time = (self.word(r + 0x20) as f32 - 240.) / 60.; let mut l = vec![]; let now = self.started.elapsed().as_secs_f32();
         for i in 0..12 { let p = self.word(list + i * 4); let mut b = self.word(karts + i * 4); for o in [0, 8, 0x90, 4] { if b == 0 { break; } b = self.word(b + o); } if p == 0 || b == 0 { continue; }
             let at: [f32; 3] = self.floats(b + 0x68); let [progress] = self.floats(p + 0xC); let (lap, place) = ((self.word(p + 0x24) >> 16) as u16, (self.word(p + 0x20) >> 24) as u8); if !at.iter().all(|v| v.is_finite()) || !(0. ..50.).contains(&progress) { continue; }
-            let speed = self.was.insert(l.len(), (at, now)).map_or(0., |(w, t)| if now - t < 0.02 { 0. } else { (0..3).map(|k| (at[k] - w[k]).powi(2)).sum::<f32>().sqrt() / (now - t) }); l.push(Racer { place, progress, lap, at, speed }); }
+            let speed = self.was.insert(l.len(), (at, now)).map_or(0., |(w, t)| if now - t < 0.02 { 0. } else { (0..3).map(|k| (at[k] - w[k]).powi(2)).sum::<f32>().sqrt() / (now - t) }); let hands = self.word(crate::play::at(0x809B_EE20)); let hands = if hands > 0 { self.word(hands + 0x14) } else { 0 }; let item = if hands > 0 { let h = hands + i * 0x248 + 0x88; Some((self.word(h + 4), self.word(h + 8))).filter(|x| x.1 > 0 && x.0 < 256 && x.0 != 20) } else { None }; l.push(Racer { place, progress, lap, at, speed, item }); }
         if let Some(r) = l.first() { if self.trail.last().is_some_and(|x| x.0 > time + 0.01) { self.trail.clear(); } if time >= 0. && self.trail.last().is_none_or(|x| time > x.0) && self.trail.len() < 60_000 { self.trail.push((time, r.at)); } }
         State { race: true, time, racers: l }
     }

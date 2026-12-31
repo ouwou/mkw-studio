@@ -24,9 +24,13 @@ Made from the sources by `cargo test -p mkw-modkit`; don't edit.
 - `fn place_changed(&mut self, _who: Racer, _from: u32, _to: u32)`
 - `fn item(&mut self, _who: Racer, _kind: u32, _count: u32)` – A racer got an item, or how many it has went up.
 - `fn item_used(&mut self, _who: Racer, _kind: u32)` – A racer used or lost one of its items.
+- `fn effect(&mut self, _which: Effect, _who: Racer, _from: Racer, _value: i32)` – One of a distribution's new items has an effect of a mod's own: its name there is `which`, it's meant for `who`, and
 - `fn hit(&mut self, _who: Racer)` – A racer was just hit by an item or a thing on the track.
 - `fn boost(&mut self, _who: Racer)` – A racer started boosting.
 - `fn draw(&mut self)` – Draw on the screen with [`draw`](crate::draw). Every frame, after everything else.
+- `struct Effect(pub u32)` – The name of an effect as the studio's page of new items has it. Capitals and spaces around it don't matter.
+- `const fn named(name: &str) -> Self`
+- `const fn is(self, name: &str) -> bool` – `if which.is("Black hole") { … }`
 - `trait Keep: Copy + Default + 'static` – A value that survives a hot reload. Made with [`keep!`](crate::keep).
 - `struct Watch`
 - `const fn new() -> Self`
@@ -94,6 +98,7 @@ Made from the sources by `cargo test -p mkw-modkit`; don't edit.
 - `fn ground(self) -> Option<crate::collision::Hit>` – The kind of ground under it, if there is any within reach. See [`collision`](crate::collision).
 - `fn place_at_checkpoint(self, n: usize) -> bool` – Puts it on the road just past checkpoint `n`, facing along it and standing still, and has the game count it as
 - `fn input(self) -> crate::input::Input` – What it is pressing.
+- `const FIRST_NEW: u32`
 - `const GREEN_SHELL: u32`
 - `const RED_SHELL: u32`
 - `const BANANA: u32`
@@ -119,6 +124,7 @@ Made from the sources by `cargo test -p mkw-modkit`; don't edit.
 - `fn look(from: Vec3, at: Vec3)` – Where the camera is and where it looks, for this frame.
 - `fn widen(degrees: f32)` – Widens the view by this many degrees, for this frame.
 - `fn position() -> Vec3` – Where the camera is now.
+- `fn screen(at: Vec3) -> Option<(f32, f32, f32)>` – Where a place in the world is on the screen of [`draw`](crate::draw), and how large something 1 long is there. Nothing
 
 ## mkw::collision
 

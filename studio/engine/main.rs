@@ -11,6 +11,7 @@ mod words;
 const REGION: usize = if cfg!(region = "P") { 1 } else if cfg!(region = "J") { 2 } else { 0 };
 macro_rules! at { ($a:expr) => { const { regions::place($a, REGION) } } }
 mod rules;
+mod items;
 use core::mem::transmute;
 use gfx::*;
 use pack::*;
@@ -18,7 +19,7 @@ use words::*;
 
 /// Filled in by the studio: where the pack file goes, right below this code. The fourth word is a letter box:
 /// the studio writes 0x100 + the number of a screen there while the game runs, and the game goes to it. The one after it
-/// picks which of the eight courses of events a race has, 0 for by lot.
+/// picks which of the eight courses of events a race has, 0 for by lot. The sixth says where the letters to mods are (items.rs).
 #[unsafe(no_mangle)] #[unsafe(link_section = ".head")]
 pub static HEAD: [u32; 8] = [0x4D4B_5745, 0, 0, 0, 0, 0, 0, 0];
 
@@ -486,6 +487,7 @@ fn draw(wide: f32) {
 }
 /// Runs in place of the call that puts a finished frame on screen.
 extern "C" fn frame(to: u32, clear: u32) {
+    items::think();
     let s = s();
     if s.moving != 0 && screen() == s.moving && r32(r32(SECTION_MGR) + 0x30) == 0 { s.moving = 0; }
     // the studio writes here from outside, which the compiler can't know

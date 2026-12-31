@@ -31,19 +31,19 @@ export!(Laps, keep);                    // or export!(Laps) to start fresh after
 Every event is optional. All of them, and every function, are listed in [API.md](API.md).
 
 The studio makes a mod from one of the templates in `examples/`: `template`, `laps`, `hud`, `low-gravity`,
-`new-item`, `moving-obstacle`, `coin-hunt`, `elimination`, `sunset`.
+`new-item`, `black-hole`, `moving-obstacle`, `coin-hunt`, `elimination`, `sunset`.
 
 ## What there is
 
 | Area | In `mkw` |
 |---|---|
-| Events | `load`, `unload`, `frame`, `race_start`, `go`, `race_end`, `lap`, `checkpoint`, `finish`, `place_changed`, `item`, `item_used`, `hit`, `boost`, `draw` |
+| Events | `load`, `unload`, `frame`, `race_start`, `go`, `race_end`, `lap`, `checkpoint`, `finish`, `place_changed`, `item`, `item_used`, `effect`, `hit`, `boost`, `draw` |
 | Karts (`racer`) | position, velocity, speed, top speed, gravity, lap, place, progress, on ground, drifting, hit; `mushroom`, `star`, `mega`, `ink`, `start_boost`, `launch`, `damage` (spin, throw, squash ...), `respawn`, `finish`, `input` |
 | Items | `item`, `give`, `take` in hand; `items::of`, `items::spawn` on the track |
 | Objects (`objects`) | by kind or row of the track file; move, turn, resize, show or hide, solid or not |
 | Ground (`collision`) | the kind of surface under a racer or a point, anything in the way between two points |
 | Screen | `draw::text`, `draw::rect`, `draw::picture` (your own pixels) |
-| View | `camera::look`, `camera::widen`, `light::fog`, `light::tint` |
+| View | `camera::look`, `camera::widen`, `camera::screen` (where a place in the world is on the screen), `light::fog`, `light::tint` |
 | Sound | `sound::play`, `sound::stop`, `sound::music`, `sound::stop_music` |
 | Race | `race::time`, `set_laps`, `laps`, `course`, `mode`, `engine_class` |
 | The track | `track::file` (any file in its archive, your own too), `track::kmp` (checkpoints, respawns, routes, objects) |
@@ -136,6 +136,8 @@ American game, Luigi Circuit, with and without the studio's engine:
   under them, buttons and stick; placing at a checkpoint (the game counts it: checkpoint, lap, respawn point; also
   from the countdown), laps and current lap;
 - items: give, take, spawn a banana that lies on the road and hits whoever drives into it, move things;
+- new items of a distribution: their numbers up to 255 given and used, `effect` with `is`, `camera::screen` (the black
+  hole of its template stands where it should, eleven karts around it);
 - collision rays, track files and `course.kmp`, moving item boxes, camera, fog, pictures and text, timers;
 - test drive steps, slow motion, and the templates.
 
