@@ -112,7 +112,7 @@ fn touches(t: &[[f32; 3]; 3], mid: [f32; 3], h: f32) -> bool {
     } }
     true
 }
-enum Cell { Leaf(Vec<u16>), Kids(Vec<Cell>) }
+enum Cell { Leaf(Vec<u16>), /** All that comes near, and the same by eighths. */ Kids(Vec<u16>, Vec<Cell>) }
 /// How far around a cube triangles still count for it. The game only looks into the one cube a wheel is in.
 const REACH: f32 = 400.;
 const SMALLEST: u32 = 9;
@@ -122,16 +122,34 @@ fn cell(all: &[[[f32; 3]; 3]], list: Vec<u16>, at: [f32; 3], bits: u32, few: usi
     let kids: Vec<Vec<u16>> = (0..8).map(|k| { let mid: [f32; 3] = std::array::from_fn(|a| at[a] + half * ((k >> a & 1) as f32 + 0.5)); list.iter().copied().filter(|i| touches(&all[*i as usize - 1], mid, half / 2. + REACH)).collect() }).collect();
     // stop where cutting no longer helps
     if kids.iter().map(Vec::len).sum::<usize>() >= list.len() * 7 && bits <= SMALLEST + 1 { return Cell::Leaf(list); }
-    Cell::Kids(kids.into_iter().enumerate().map(|(k, l)| cell(all, l, std::array::from_fn(|a| at[a] + half * (k >> a & 1) as f32), bits - 1, few)).collect())
+    Cell::Kids(list, kids.into_iter().enumerate().map(|(k, l)| cell(all, l, std::array::from_fn(|a| at[a] + half * (k >> a & 1) as f32), bits - 1, few)).collect())
+}
+/// How far out ground can be. What reaches further is cut off there.
+pub const EDGE: f32 = 1_000_000.;
+/// The parts of a triangle that are near enough. Nothing is left of one with corners that aren't places.
+fn within(t: &[[f32; 3]; 3]) -> Vec<[[f32; 3]; 3]> {
+    if t.iter().flatten().all(|x| x.abs() <= EDGE) { return vec![*t]; }
+    if t.iter().flatten().any(|x| !x.is_finite() || x.abs() > crate::lap::FAR) { return vec![]; }
+    let mut p: Vec<[f64; 3]> = t.iter().map(|c| c.map(f64::from)).collect(); let edge = EDGE as f64;
+    for k in 0..3 { for side in [1., -1.] {
+        let mut o = vec![];
+        for i in 0..p.len() {
+            let (a, b) = (p[i], p[(i + 1) % p.len()]); let (x, y) = (edge - a[k] * side, edge - b[k] * side);
+            if x >= 0. { o.push(a); }
+            if (x >= 0.) != (y >= 0.) { let f = x / (x - y); o.push(std::array::from_fn(|j| a[j] + (b[j] - a[j]) * f)); }
+        }
+        p = o;
+    } }
+    let p: Vec<[f32; 3]> = p.into_iter().map(|c| c.map(|x| x as f32)).collect();
+    (1..p.len().saturating_sub(1)).map(|i| [p[0], p[i], p[i + 1]]).collect()
 }
 /// Makes a collision file. The front of a triangle is the side from which its corners go counter-clockwise.
 pub fn build(tris: &[([[f32; 3]; 3], u16)]) -> Result<Built> {
-    if tris.iter().flat_map(|t| t.0.iter().flatten()).any(|x| !x.is_finite() || x.abs() > 400_000.) { return Err("The ground reaches too far out. Keep everything within 400,000 units of the middle.".into()); }
     let mut made = None;
     for (fine, turn) in [(256., 65536.), (64., 8192.), (16., 2048.), (4., 512.), (4., 200.)] {
         let (mut pos, mut nrm, mut rows, mut at, mut keep) = (Pool::new(fine), Pool::new(turn), Vec::<u8>::new(), vec![], vec![]);
         let mut full = false;
-        for (t, flag) in tris {
+        for (whole, flag) in tris { let mut first = None; for t in &within(whole) {
             let r = (|| {
                 let [a, b, c] = *t;
                 let (ab, ac) = (sub(b, a), sub(c, a));
@@ -143,15 +161,15 @@ pub fn build(tris: &[([[f32; 3]; 3], u16)]) -> Result<Built> {
                 let (ea, eb, ec) = (unit(cross(sub(a, c), n))?, unit(cross(ab, n))?, unit(cross(sub(c, b), n))?);
                 Some((a, n, ea, eb, ec, dot(ab, ec)))
             })();
-            let Some((a, n, ea, eb, ec, len)) = r else { at.push(None); continue };
+            let Some((a, n, ea, eb, ec, len)) = r else { continue };
             let ids = [pos.add(a), nrm.add(n), nrm.add(ea), nrm.add(eb), nrm.add(ec)];
             if ids.iter().any(Option::is_none) || keep.len() >= 65534 { full = true; break; }
             rows.extend(len.to_be_bytes());
             for i in ids { rows.extend(i.unwrap().to_be_bytes()); }
             rows.extend(flag.to_be_bytes());
-            at.push(Some(keep.len()));
+            first = first.or(Some(keep.len()));
             keep.push(*t);
-        }
+        } at.push(first); if full { break; } }
         if !full { made = Some((pos, nrm, rows, at, keep)); break; }
     }
     let (pos, nrm, rows, at, keep) = made.ok_or("The ground has too many faces: the game can hold about 65,000. Use a simpler shape for what karts touch.")?;
@@ -174,22 +192,21 @@ pub fn build(tris: &[([[f32; 3]; 3], u16)]) -> Result<Built> {
             if touches(t, mid, size / 2. + REACH) { start[x + n[0] * (y + n[1] * z)].push(i as u16 + 1); }
         } } }
     }
-    let grow = |few: usize| -> Vec<Cell> {
-        let work = |(i, l): (usize, &Vec<u16>)| cell(&keep, l.clone(), [lo[0] + (i % n[0]) as f32 * size, lo[1] + (i / n[0] % n[1]) as f32 * size, lo[2] + (i / n[0] / n[1]) as f32 * size], cube, few);
+    let cells: Vec<Cell> = {
+        let work = |(i, l): (usize, &Vec<u16>)| cell(&keep, l.clone(), [lo[0] + (i % n[0]) as f32 * size, lo[1] + (i / n[0] % n[1]) as f32 * size, lo[2] + (i / n[0] / n[1]) as f32 * size], cube, 10);
         use rayon::prelude::*;
         start.par_iter().enumerate().map(work).collect()
     };
     let mut tree = vec![];
     for few in [10, 20, 35, 60] {
         // blocks of numbers first, lists of triangles behind them, each list only once
-        let cells = grow(few);
         let (mut blocks, mut lists, mut find) = (vec![0u32; cells.len()], Vec::<u16>::new(), std::collections::HashMap::<Vec<u16>, usize>::new());
         let mut links = vec![];
         let mut todo: std::collections::VecDeque<(usize, &[Cell])> = [(0, &cells[..])].into();
         while let Some((base, l)) = todo.pop_front() {
             for (i, c) in l.iter().enumerate() { match c {
-                Cell::Kids(k) => { let to = blocks.len(); blocks.resize(to + 8, 0); blocks[base + i] = ((to - base) * 4) as u32; todo.push_back((to, k)); }
-                Cell::Leaf(t) => { let p = *find.entry(t.clone()).or_insert_with(|| { let p = lists.len(); lists.extend(t); lists.push(0); p }); links.push((base, base + i, p)); }
+                Cell::Kids(all, k) if all.len() > few => { let to = blocks.len(); blocks.resize(to + 8, 0); blocks[base + i] = ((to - base) * 4) as u32; todo.push_back((to, k)); }
+                Cell::Leaf(t) | Cell::Kids(t, _) => { let p = *find.entry(t.clone()).or_insert_with(|| { let p = lists.len(); lists.extend(t); lists.push(0); p }); links.push((base, base + i, p)); }
             } }
         }
         // a list is read from two bytes behind where the number points

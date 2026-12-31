@@ -352,7 +352,7 @@ impl Model {
             let (first, n) = match made.get(&shape) { Some(x) => *x, None => {
                 let first = index.len() as u32;
                 let base = b.i32(o + 8)?;
-                let (lo, hi) = (b.u32(o + 12)?, b.u32(o + 16)?);
+                let (lo, hi) = layout(b, o)?;
                 let id = |at: usize| Ok::<_, String>(b.i16(o + at)?);
                 let get = |v: i32, len: usize| (v >= 0 && (v as usize) < len).then_some(v as usize);
                 let (ip, inn) = (get(id(0x48)?, pos.len()), get(id(0x4A)?, nrm.len()));
@@ -530,6 +530,20 @@ pub fn pose(bones: &[Bone]) -> Vec<Mat4> {
         out.push(match b.parent { Some(p) if p < i => out[p] * l, _ => l });
     }
     out
+}
+/// How the corners of a shape are stored. Its own setup commands say so, and the game goes by them: the numbers in its
+/// header are wrong in models of some programs.
+pub(crate) fn layout(b: B, o: usize) -> Res<(u32, u32)> {
+    let (mut lo, mut hi) = (b.u32(o + 12)?, b.u32(o + 16)?);
+    let mut i = o + 0x18 + b.u32(o + 0x20)? as usize; let end = i + (b.u32(o + 0x18)? as usize).min(0x100);
+    while i < end { match b.u8(i)? {
+        0 => i += 1,
+        8 => { match b.u8(i + 1)? { 0x50 => lo = b.u32(i + 2)?, 0x60 => hi = b.u32(i + 2)?, _ => {} } i += 6; }
+        0x10 => i += 5 + 4 * (b.u16(i + 1)? as usize + 1),
+        0x61 => i += 5,
+        _ => break,
+    } }
+    Ok((lo, hi))
 }
 #[cfg(test)]
 mod tests {

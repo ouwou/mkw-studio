@@ -12,7 +12,11 @@ use crate::App;
 
 /// What is open: the fog, the glow, or one of the lights.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Air { Fog, Glow, Light(usize) }
+pub enum Air { Fog, /** The first is everywhere, others inside areas that change the glow. */ Glow(usize), Light(usize) }
+/// The glow files a track can have: the one for everywhere, then those with a number, and any other it brings.
+pub fn glows(files: &Archive) -> Vec<String> { let mut l = vec![GLOW.to_owned()]; let mut more: Vec<String> = files.entries.iter().filter(|e| e.data.is_some() && e.path != GLOW && e.path.contains(".bblm")).map(|e| e.path.clone()).collect(); more.sort(); l.extend(more); l }
+/// The next free one: `posteffect.bblm1` and on.
+pub fn new_glow(files: &Archive) -> String { (1..).map(|n| format!("{GLOW}{n}")).find(|n| files.get(n).is_none()).unwrap() }
 const FILES: [(&str, &str); 3] = [(FOG, "Fog"), (GLOW, "Glow"), (LIGHT, "Lights")];
 
 /// Which fog a camera at this place sees: the one of the area around it, else the first.
@@ -69,8 +73,9 @@ impl App {
         let mut pick = None;
         for (i, (file, name)) in FILES.iter().enumerate() {
             let here = self.air_file(file).is_some();
-            let on = matches!((self.air, i), (Some(Air::Fog), 0) | (Some(Air::Glow), 1) | (Some(Air::Light(_)), 2));
-            if item(ui, [ic::CLOUD_FOG, ic::SPARKLE, ic::SUN][i], if here { q.accent } else { q.dim }, name, if here { "" } else { "none" }, on).clicked() { pick = Some([Air::Fog, Air::Glow, Air::Light(0)][i]); }
+            let on = matches!((self.air, i), (Some(Air::Fog), 0) | (Some(Air::Glow(0)), 1) | (Some(Air::Light(_)), 2));
+            if item(ui, [ic::CLOUD_FOG, ic::SPARKLE, ic::SUN][i], if here { q.accent } else { q.dim }, name, if here { "" } else { "none" }, on).clicked() { pick = Some([Air::Fog, Air::Glow(0), Air::Light(0)][i]); }
+            if i == 1 && here { let l = glows(&self.course.as_ref().unwrap().doc.files); ui.indent("glows", |ui| { for (k, n) in l.iter().enumerate().skip(1) { if item(ui, ic::SPARKLE, q.dim, n.rsplit('/').next().unwrap_or(n), "", self.air == Some(Air::Glow(k))).clicked() { pick = Some(Air::Glow(k)); } } if matches!(self.air, Some(Air::Glow(_))) && ui.small_button(format!("{}  Another glow", ic::PLUS)).on_hover_text("A copy with a number. An area that does \"Glow\" switches to it by that number").clicked() { let c = self.course.as_mut().unwrap(); c.mark("add a glow"); let n = new_glow(&c.doc.files); let b = c.doc.files.get(GLOW).unwrap().to_vec(); let f = Arc::make_mut(&mut c.doc.files); f.set(&n, b); pick = Some(Air::Glow(glows(f).iter().position(|x| *x == n).unwrap_or(0))); } }); }
         }
         if let Some(Air::Light(now)) = self.air {
             ui.indent("lights", |ui| for k in used { if item(ui, ic::SUN_DIM, q.dim, &format!("Light {}", k + 1), if k == 0 { "karts" } else { "" }, now == k).clicked() { pick = Some(Air::Light(k)); } });
@@ -81,11 +86,12 @@ impl App {
         self.air_off = !show;
     }
     pub fn air_facts(&mut self, ui: &mut Ui, ctx: &egui::Context, air: Air) {
-        let (file, name, page) = match air { Air::Fog => (FOG, "Fog".to_owned(), "Fog"), Air::Glow => (GLOW, "Glow".into(), "Glow (bloom)"), Air::Light(k) => (LIGHT, format!("Light {}", k + 1), "Lights") };
+        let Some(c) = &self.course else { return }; let l = glows(&c.doc.files); let (file, name, page) = match air { Air::Fog => (FOG, "Fog".to_owned(), "Fog"), Air::Glow(k) => (l.get(k).map_or(GLOW, |x| x), if k == 0 { "Glow".into() } else { format!("Glow, {}", l.get(k).map_or("", |x| x.rsplit('/').next().unwrap_or(x))) }, "Glow (bloom)"), Air::Light(k) => (LIGHT, format!("Light {}", k + 1), "Lights") };
         title(ui, &name);
         note(ui, match air {
             Air::Fog => "Blends far things into one colour.",
-            Air::Glow => "Lets bright places shine over their edges.",
+            Air::Glow(0) => "Lets bright places shine over their edges.",
+            Air::Glow(_) => "Only inside an area that switches to it: an area of the kind that changes the glow, with this file's number as its first setting.",
             Air::Light(0) => "This light falls on karts, characters, items and objects. The road usually has its light painted on.",
             Air::Light(_) => "Hardly any model asks for this light. Light 1 is the one that matters.",
         });
@@ -117,7 +123,7 @@ impl App {
                 self.fog_curve(ui, &b[at..at + FOG_SIZE]);
                 fields(ui, &FOG_FIELDS, &mut b, at);
             }
-            Air::Glow => { if b.len() < 0xA4 { return note(ui, "This glow file is damaged."); } fields(ui, &GLOW_FIELDS, &mut b, 0) }
+            Air::Glow(_) => { if b.len() < 0xA4 { return note(ui, "This glow file is damaged."); } fields(ui, &GLOW_FIELDS, &mut b, 0) }
             Air::Light(k) => {
                 if k >= lights(&b) { return note(ui, "This light file is damaged."); }
                 let at = LIGHT_AT + k * LIGHT_SIZE;

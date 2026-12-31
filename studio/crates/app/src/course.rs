@@ -21,6 +21,7 @@ pub struct Doc {
     pub kcl: Arc<Vec<u8>>,
     pub files: Arc<Archive>,
 }
+#[derive(Clone)]
 pub struct Course {
     pub name: String,
     pub path: PathBuf,
@@ -36,6 +37,8 @@ pub struct Course {
     pub models: BTreeMap<String, Arc<Model>>,
     pub broken: Vec<String>,
     pub lap: Vec<Vec3>,
+    /// The file as it was opened, so that a track nobody changed is written as exactly the same file.
+    pub raw: Option<Arc<(Vec<u8>, Doc)>>,
 }
 pub fn load_model(a: &Archive, n: &str) -> Result<Arc<Model>, String> {
     let b = Brres::parse(a.get(n).ok_or("missing")?)?;
@@ -43,8 +46,10 @@ pub fn load_model(a: &Archive, n: &str) -> Result<Arc<Model>, String> {
 }
 impl Course {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let raw = std::fs::read(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
-        Self::from_file(&crate::library::label(path), path, Archive::parse(&raw)?)
+        let raw = crate::vfs::read(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
+        let mut c = Self::from_file(&crate::library::label(path), path, Archive::parse(&raw)?)?;
+        if raw.starts_with(b"Yaz0") { c.raw = Some(Arc::new((raw, c.doc.clone()))); }
+        Ok(c)
     }
     pub fn from_file(name: &str, path: &Path, files: Archive) -> Result<Self, String> {
         let kmp = Kmp::parse(files.get("course.kmp").ok_or("This archive has no course.kmp, so it isn't a track.")?)?;
@@ -52,7 +57,7 @@ impl Course {
         let mut c = Self {
             name: name.into(),
             path: path.into(), doc: Doc { kmp, kcl: Arc::new(kcl), files: Arc::new(files) },
-            undo: vec![], redo: vec![], saved: true, saved_at: Some(0), tris: vec![], flags: vec![], models: BTreeMap::new(), broken: vec![], lap: vec![],
+            undo: vec![], redo: vec![], saved: true, saved_at: Some(0), tris: vec![], flags: vec![], models: BTreeMap::new(), broken: vec![], lap: vec![], raw: None,
         };
         c.collision()?;
         c.reload_models();
@@ -105,8 +110,10 @@ impl Course {
     }
     pub fn bytes(&self) -> Vec<u8> { self.bytes_of(&self.doc) }
     pub fn bytes_of(&self, d: &Doc) -> Vec<u8> {
+        if let Some(o) = &self.raw && Arc::ptr_eq(&o.1.files, &d.files) && (Arc::ptr_eq(&o.1.kcl, &d.kcl) || o.1.kcl == d.kcl) && o.1.kmp == d.kmp { return o.0.clone(); }
         let mut a = (*d.files).clone();
-        a.set("course.kmp", d.kmp.write());
+        // race data nobody changed stays as its maker wrote it
+        if self.raw.as_ref().is_none_or(|o| o.1.kmp != d.kmp || a.get("course.kmp").is_none()) { a.set("course.kmp", d.kmp.write()); }
         a.set("course.kcl", (*d.kcl).clone());
         a.write_szs()
     }
@@ -278,7 +285,7 @@ pub fn turn(p: Vec3, deg: Vec3, s: Vec3) -> Mat4 {
     Mat4::from_translation(p) * Mat4::from_rotation_z(deg.z.to_radians()) * Mat4::from_rotation_y(deg.y.to_radians()) * Mat4::from_rotation_x(deg.x.to_radians()) * Mat4::from_scale(s)
 }
 pub fn obj_name(id: u16) -> &'static str {
-    objects::get(id).map_or("Unknown object", |o| &o.label)
+    objects::get(id).map_or(if matches!(id >> 12, 2 | 3 | 4 | 6) { "Condition for others" } else { "Unknown object" }, |o| &o.label)
 }
 /// Which of an object's files is its model in this track.
 pub fn obj_model<'a>(c: &'a Course, id: u16) -> Option<(&'a String, &'a Arc<Model>)> {
@@ -286,11 +293,25 @@ pub fn obj_model<'a>(c: &'a Course, id: u16) -> Option<(&'a String, &'a Arc<Mode
 }
 /// Every loose file in the game's own tracks and where to copy it from.
 pub fn scan_parts(game: &Path) -> HashMap<String, PathBuf> {
-    let dir = game.join("Race/Course");
-    let all: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "szs") && !p.to_string_lossy().ends_with("_d.szs")).collect();
+    // the courses come first; ramps, gates and signs of missions lie elsewhere
+    let all: Vec<PathBuf> = ["Race/Course", "Race/Competition/CommonObj", "Race/Course/Object", "Race/Competition", "Race/MissionRun"].iter().flat_map(|d| std::fs::read_dir(game.join(d)).into_iter().flatten().flatten()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "szs") && !p.to_string_lossy().ends_with("_d.szs")).collect();
     use rayon::prelude::*;
     let found: Vec<(PathBuf, Vec<String>)> = all.into_par_iter().filter_map(|p| { let a = Archive::parse(&std::fs::read(&p).ok()?).ok()?; Some((p, a.entries.into_iter().filter(|e| e.data.is_some()).map(|e| e.path).collect())) }).collect();
     let mut m = HashMap::new();
     for (p, names) in found { for n in names { m.entry(n).or_insert_with(|| p.clone()); } }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn saving_without_a_change_keeps_every_byte() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game/files/Race/Course"); if !d.exists() { eprintln!("skipped: no game files here"); return; }
+        let mut n = 0; let mut wrong = vec![];
+        for p in std::fs::read_dir(&d).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "szs") && !p.to_string_lossy().ends_with("_d.szs")) {
+            let Ok(c) = Course::open(&p) else { continue }; n += 1; if c.bytes() != std::fs::read(&p).unwrap() { wrong.push(p.file_name().unwrap().to_owned()); }
+        }
+        assert!(n > 30 && wrong.is_empty(), "{} of {n} differ: {wrong:?}", wrong.len());
+    }
 }

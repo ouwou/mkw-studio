@@ -9,12 +9,13 @@ use egui::{Key, RichText, Ui};
 use mkw_formats::{archive::Archive, kmp::{Kmp, set_f32, set_vec}};
 use serde::{Deserialize, Serialize};
 
+use crate::dist::{Cup, Dist, Entry, Start};
 use crate::theme::{icon as ic, *};
 use crate::{App, vfs};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
-pub struct Options { pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, /** In an arena: collect coins instead of popping balloons. */ pub coins: bool, /** Show the flight over the track first. */ pub opening: bool, pub pad: Pad, /** Taken from the track. */ #[serde(skip)] pub laps: u32, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool, /** Of the live game: right into a race. */ #[serde(skip)] pub race: bool, /** Only for races in the studio's window. */ #[serde(skip)] pub way: Way, /** As the running game keeps it. */ #[serde(skip)] pub ghost: Vec<u8> }
+pub struct Options { /** Mods in Rust that run in test races. */ pub code: Vec<String>, pub character: u32, pub vehicle: u32, pub cc: u32, pub cpus: u32, pub level: u32, pub items: u32, pub auto_drift: bool, pub slot: u32, /** In an arena: collect coins instead of popping balloons. */ pub coins: bool, /** Show the flight over the track first. */ pub opening: bool, pub pad: Pad, /** For the Live page: beside the ordinary build, for the studio's own controller. */ #[serde(skip)] pub live: bool, /** For tests: which of the eight lots is drawn for objects that appear by lot. 0 is by chance. */ #[serde(skip)] pub lot: u32, /** Of the live game: right into a race. */ #[serde(skip)] pub race: bool, /** Only for races in the studio's window. */ #[serde(skip)] pub way: Way, /** As the running game keeps it. */ #[serde(skip)] pub ghost: Vec<u8> }
 /// Against the computer, alone against the clock, against a ghost, or only looking at one.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Way { #[default] Race, Trial, Against, Watch }
@@ -22,7 +23,7 @@ pub enum Way { #[default] Race, Trial, Against, Watch }
 pub enum Pad { Auto, GameCube, WiiRemote }
 impl Pad { pub fn wii_remote(self) -> bool { match self { Pad::Auto => uses_wii_remote(), p => p == Pad::WiiRemote } } }
 impl Default for Options {
-    fn default() -> Self { Self { character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, coins: false, opening: false, pad: Pad::Auto, laps: 3, live: false, race: false, way: Way::Race, ghost: vec![] } }
+    fn default() -> Self { Self { code: vec![], character: 0, vehicle: 0x13, cc: 2, cpus: 11, level: 1, items: 0, auto_drift: false, slot: 8, coins: false, opening: false, pad: Pad::Auto, live: false, lot: 0, race: false, way: Way::Race, ghost: vec![] } }
 }
 /// Name and weight class: 0 light, 1 medium, 2 heavy.
 pub const CHARACTERS: [(&str, u32); 24] = [("Mario", 1), ("Baby Peach", 0), ("Waluigi", 2), ("Bowser", 2), ("Baby Daisy", 0), ("Dry Bones", 0), ("Baby Mario", 0), ("Luigi", 1), ("Toad", 0), ("Donkey Kong", 2), ("Yoshi", 1), ("Wario", 2), ("Baby Luigi", 0), ("Toadette", 0), ("Koopa Troopa", 0), ("Daisy", 1), ("Peach", 1), ("Birdo", 1), ("Diddy Kong", 1), ("King Boo", 2), ("Bowser Jr.", 1), ("Dry Bowser", 2), ("Funky Kong", 2), ("Rosalina", 2)];
@@ -41,10 +42,7 @@ pub fn arena(k: &Kmp) -> bool { k.rows(b"KTPT").len() > 1 && k.rows(b"CKPT").is_
 
 /// Unused memory below the game, clear of what the console sets up from 0x80003000.
 pub const CODE: u32 = 0x8000_2A00;
-/// The game's screens for one player's battle.
-const BATTLE: u32 = 0x28;
 pub const JOIN: u32 = CODE + 0x40;
-const TABLE: u32 = CODE + 0x80;
 #[path = "../../../engine/regions.rs"]
 mod regions;
 /// Discs the studio can race on: the letter in their name, and what people call them.
@@ -66,19 +64,6 @@ pub fn in_memory(i: usize) -> u32 { i as u32 + at(0x8050_BF60) }
 pub fn in_file(a: u32) -> usize { a.wrapping_sub(at(0x8050_BF60)) as usize }
 pub fn jump(from: u32, to: u32, link: bool) -> u32 { 0x4800_0000 | (to.wrapping_sub(from) & 0x3FF_FFFC) | link as u32 }
 
-/// The race itself, as (offset into the game's race settings, value).
-fn race(o: &Options) -> Vec<(u32, u32)> {
-    let mut v = vec![(0xB48, o.slot), (0xB4C, o.cc.min(2)), (0xB50, if o.slot > 31 { 3 } else { 1 }), (0xB54, if o.opening { 5 } else { 0 }), (0xB58, (o.slot > 31 && o.coins) as u32), (0xB5C, o.level), (0xB60, o.items), (0xB64, 0x00FF_FFFF), (0xB6C, if (1..=9).contains(&o.laps) { o.laps << 16 } else { 3 << 16 }), (0xB70, (o.cc == 3) as u32)];
-    let others = (0..24u32).filter(|c| *c != o.character);
-    for (i, c) in std::iter::once(o.character).chain(others).take(12).enumerate() {
-        let i = i as u32;
-        let at = 8 + 0xF0 * i;
-        let ride = if i == 0 { o.vehicle } else { CHARACTERS[c as usize].1 + if i % 2 == 1 { 18 } else { 0 } };
-        // 0 drives with a controller, 1 is a CPU, 5 is nobody
-        v.extend([(at + 8, ride), (at + 12, c), (at + 16, if i == 0 { 0 } else if i <= o.cpus { 1 } else { 5 }), (at + 0xCC, if o.slot > 31 { i % 2 } else { 2 })]);
-    }
-    v
-}
 /// Gives player 1 the first connected controller, as pressing A on the title screen would.
 pub fn join(o: &Options) -> [u32; 15] {
     let all = 0x807E_0000 | at(0x809B_8F4C) & 0xFFFF;
@@ -86,19 +71,6 @@ pub fn join(o: &Options) -> [u32; 15] {
         0x801D_0000, 0x7C00_E379, 0x4082_0030, all, 0x3880_0000, 0x38A0_0000, jump(JOIN + 24, at(0x8051_FA48), true), 0x7C7A_1B79, 0x4182_0018,
         all, 0x8063_0008, 0x3800_0000 | o.auto_drift as u32, 0x9803_0051, jump(JOIN + 52, at(0x805E_B0C4), false), jump(JOIN + 56, at(0x805E_B2D8), false),
     ]
-}
-/// Our own code, and the table it copies from.
-fn code(o: &Options) -> Vec<u8> {
-    // copies the table into the race settings, then answers "first screen: race" where the game asks for the title
-    let race_at = at(0x809B_8F68);
-    let boot = [0x3C60_0000 | (race_at + 0x8000) >> 16, 0x8063_0000 | race_at & 0xFFFF, 0x2C03_0000, 0x4182_0028, 0x3C80_8000, 0x6084_0000 | TABLE & 0xFFFF, 0x80A4_0000, 0x2C05_0000, 0x4182_0014, 0x8004_0004, 0x7C03_292E, 0x3884_0008, 0x4BFF_FFE8, 0x3800_0000 | match (o.slot > 31, o.opening) { (true, false) => BATTLE, (true, true) => 0x1B, (false, true) => 0x1A, _ => 0x20 }, 0x4E80_0020];
-    let join = join(o);
-    let mut out = vec![];
-    for part in [&boot[..], &join[..]] { out.extend(part.iter().flat_map(|w| w.to_be_bytes())); out.resize(out.len().next_multiple_of(0x40), 0); }
-    // both the menu's copy and the live one
-    for (at, v) in race(o).into_iter().flat_map(|(a, v)| [(0xC10 + a, v), (0x20 + a, v)]) { out.extend(at.to_be_bytes()); out.extend(v.to_be_bytes()); }
-    out.extend([0; 8]);
-    out
 }
 /// `first` is what replaces the instruction that picks the first screen.
 pub fn patch_rel(rel: &mut [u8], wii_remote: bool, first: u32) -> Result<(), String> {
@@ -152,26 +124,14 @@ pub fn find_dolphin() -> Option<PathBuf> {
     if let Some(d) = var("LOCALAPPDATA") { look(&d.join("Programs"), 2, &mut out); }
     out.into_iter().max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
 }
-/// Writes everything Dolphin needs and returns the file to start it with.
+/// Writes everything Dolphin needs for a race on one track and returns the file to start it with.
 pub fn prepare(game: &Path, dir: &Path, track: &[u8], o: &Options) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let o = &Options { opening: o.opening && Archive::parse(track).ok().and_then(|a| Kmp::parse(a.get("course.kmp")?).ok()).is_some_and(|k| crate::intro::seen(&k, 0.).is_some()), ..o.clone() }; let laps = Archive::parse(track).ok().and_then(|a| Kmp::parse(a.get("course.kmp")?).ok()?.rows(b"STGI").first().map(|r| r[0])).unwrap_or(3); let o = &Options { laps: laps as u32, ..o.clone() };
-    let kmp = Archive::parse(track).ok().and_then(|a| Kmp::parse(a.get("course.kmp")?).ok()); let o = &match (kmp.is_some_and(|k| arena(&k)), o.slot > 31) { (true, false) => Options { slot: 33, ..o.clone() }, (false, true) => Options { slot: 8, ..o.clone() }, _ => o.clone() };
-    let mut rel = std::fs::read(game.join("files/rel/StaticR.rel")).map_err(|e| format!("Couldn't read the game's code: {e}"))?;
-    patch_rel(&mut rel, o.pad.wii_remote(), jump(at(0x8060_408C), CODE, true))?;
-    vfs::write_safely(&dir.join("StaticR.rel"), &rel)?;
-    vfs::write_safely(&dir.join("track.szs"), track)?;
-    let hex: String = code(o).iter().map(|b| format!("{b:02X}")).collect();
-    let course = places().nth(o.slot as usize).map_or("beginner_course", |p| p.1.1);
-    let xml = format!(r#"<wiidisc version="1"><id game="RMC"/><options><section name="MKW Studio"><option name="Play" default="1"><choice name="On"><patch id="play"/></choice></option></section></options>
-<patch id="play"><file disc="/Race/Course/{course}.szs" external="track.szs"/><file disc="/rel/StaticR.rel" external="StaticR.rel"/><memory offset="0x{CODE:X}" value="{hex}"/><memory offset="0x80007B20" value="4800001C" original="4181001C"/></patch></wiidisc>"#);
-    vfs::write_safely(&dir.join("play.xml"), xml.as_bytes())?;
-    let slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
-    let j = serde_json::json!({"type": "dolphin-game-mod-descriptor", "version": 1, "display-name": "Mario Kart Wii Studio", "base-file": slash(&game.join("sys/main.dol")),
-        "riivolution": {"patches": [{"xml": slash(&dir.join("play.xml")), "root": slash(dir), "options": [{"section-name": "MKW Studio", "option-name": "Play", "choice": 1}]}]}});
-    let to = dir.join("play.json");
-    vfs::write_safely(&to, j.to_string().as_bytes())?;
-    Ok(to)
+    let a = Archive::parse(track)?; let k = Kmp::parse(a.get("course.kmp").ok_or("This isn't a track.")?)?;
+    let o = &Options { slot: match (arena(&k), o.slot > 31) { (true, false) => 33, (false, true) => 8, _ => o.slot }, ..o.clone() };
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; let file = dir.join(crate::race::TESTED); vfs::write_safely(&file, track)?;
+    let track = Entry { file, name: "Test".into(), slot: o.slot as u8, coins: o.coins, ..Default::default() };
+    let x = Dist { name: "Test".into(), code_mods: o.code.clone(), start: Start::Track(0), cups: vec![Cup { name: "Test".into(), tracks: vec![track] }], ..Default::default() };
+    Ok(crate::dist::build(&x, game, dir, &dir.join("game"), o, &Default::default())?.start)
 }
 #[derive(Default)]
 pub struct Game(Option<Child>, /** What to start again once the game has made its save. */ Option<(PathBuf, PathBuf)>);
@@ -230,7 +190,7 @@ impl App {
         } else { c.bytes() };
         // always work on absolute paths: Dolphin runs from its own folder
         let dir = std::path::absolute(self.set.library.join("play")).unwrap_or_default();
-        let mut o = self.set.play.clone(); if o.slot == 8 { o.slot = crate::modcups::slot_of(&c.path, &c.doc.kmp) as u32; }
+        let mut o = self.set.play.clone(); o.lot = self.lot; if o.slot == 8 { o.slot = crate::modcups::slot_of(&c.path, &c.doc.kmp) as u32; }
         match prepare(&self.set.game, &dir, &bytes, &o) { Ok(j) => { self.say(ctx, "Starting the race in Dolphin"); self.start_dolphin(ctx, &j); } Err(e) => self.say(ctx, e) }
     }
     /// Engine, opponents, items and the like. True when the guide was opened.
@@ -246,6 +206,9 @@ impl App {
         choose(ui, "Items", "What item boxes give", &mut o.items, &mut [(0, "Balanced"), (1, "Frantic"), (2, "Strategic"), (3, "None")].into_iter());
         choose(ui, "Stands in for", "The course this track replaces. It decides the music and a few special effects", &mut o.slot, &mut places().map(|(i, p)| (i, if i == 8 { "Automatic" } else { p.0 })));
         if more(ui, "What does this mean?") { learn = true; }
+        let lots = self.course.as_ref().is_some_and(|c| c.doc.kmp.rows(b"GOBJ").iter().any(|r| { let w = |o| mkw_formats::kmp::get_u16(r, o); w(58) >> 12 == 1 && (w(2) >> 8 == 0x1F || w(0) >> 12 > 1) }));
+        if lots { choose(ui, "Lot", "Objects that appear by lot: which of the eight is drawn in tests", &mut self.lot, &mut (0..9).map(|n| (n, if n == 0 { "By chance" } else { ["1", "2", "3", "4", "5", "6", "7", "8"][n as usize - 1] }))); }
+        let o = &mut self.set.play;
         switch(ui, "Automatic drift", &mut o.auto_drift);
         switch(ui, "Flight over the track first", &mut o.opening);
         if o.slot > 31 || self.course.as_ref().is_some_and(|c| arena(&c.doc.kmp)) { switch(ui, "Battle for coins", &mut o.coins); }
@@ -279,19 +242,5 @@ impl App {
         if ctx.input(|i| i.key_pressed(Key::F5)) { self.play(ctx, false); }
         if ctx.input(|i| i.key_pressed(Key::F6)) { self.play(ctx, true); }
         self.race_keys(ctx);
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn code_fits_and_pairs_match() {
-        for c in 0..24 {
-            let o = Options { character: c, vehicle: CHARACTERS[c as usize].1, ..Default::default() };
-            assert!(CODE as usize + code(&o).len() < 0x8000_3000, "{:x}", code(&o).len());
-            let r = race(&o);
-            let get = |k: u32| r.iter().find(|x| x.0 == k).unwrap().1;
-            for i in 0..12 { assert_eq!(get(8 + 0xF0 * i + 8) % 3, CHARACTERS[get(8 + 0xF0 * i + 12) as usize].1); }
-        }
     }
 }

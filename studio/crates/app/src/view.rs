@@ -526,6 +526,7 @@ impl App {
                 let Some(mut w) = c.pos(p) else { continue };
                 let mut reach = 13.;
                 if t == b"GOBJ" {
+                    if !self.seen_row(p.row) { continue; }
                     let row = &c.doc.kmp.rows(t)[p.row];
                     if let Some((_, m)) = obj_model(c, get_u16(row, 0)) {
                         let s: Vec3 = get_vec(row, 28).into();
@@ -559,7 +560,7 @@ impl App {
         let mut by = std::collections::BTreeMap::<usize, Vec<Inst>>::new();
         if self.show(b"GOBJ") {
             for (i, g) in c.doc.kmp.rows(b"GOBJ").iter().enumerate() {
-                let id = get_u16(g, 0);
+                if !self.seen_row(i) { continue; } let id = get_u16(g, 0);
                 let Some((f, _)) = obj_model(c, id) else { continue };
                 let mut a: Vec3 = get_vec(g, 16).into();
                 if matches!(id, 101 | 102) { a.y += self.time * 60. + i as f32 * 40.; }
@@ -704,6 +705,7 @@ impl App {
         let mut used: Vec<Rect> = vec![];
         for t in tags(self.lens).iter().filter(|t| self.show(t)) {
             for x in c.picks(*t) {
+                if t == b"GOBJ" && !self.seen_row(x.row) { continue; }
                 let Some(w) = c.pos(x) else { continue };
                 let on = self.sel.contains(&x);
                 let far = if persp { (w - v.pos).length() } else { 0. };

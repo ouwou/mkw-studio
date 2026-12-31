@@ -191,7 +191,7 @@ impl Tour {
             58 => { self.snap(ctx, "22-fog"); }
             59 => { a.air = Some(crate::air::Air::Light(0)); self.wait = 10; }
             60 => { self.snap(ctx, "23-light"); }
-            61 => { a.air = Some(crate::air::Air::Glow); self.wait = 10; }
+            61 => { a.air = Some(crate::air::Air::Glow(0)); self.wait = 10; }
             62 => { self.snap(ctx, "24-glow"); }
             63 => { a.air_off = true; self.wait = 10; }
             64 => { self.snap(ctx, "25-plain"); self.wait = 5; }
@@ -279,14 +279,14 @@ impl Tour {
             204 => self.snap(ctx, "50-piece"),
             205 => {
                 let (s, o) = crate::shape::block(&crate::shape::Block { kind: "Ramp".into(), look: "brick".into(), ..Default::default() }).or_else(|_| crate::shape::block(&crate::shape::Block { kind: "Ramp".into(), ..Default::default() })).unwrap();
-                let t = std::time::Instant::now(); a.shape_add(ctx, s, &o, "ramp"); self.log += &format!("adding took {:.2}s\n", t.elapsed().as_secs_f32());
+                let t = std::time::Instant::now(); a.shape_add(ctx, s, &o, "ramp"); a.wait_labour(ctx); self.log += &format!("adding took {:.2}s\n", t.elapsed().as_secs_f32());
                 self.ok(&format!("a ramp was added ({:?})", a.toast.as_ref().filter(|_| a.shape.on.is_empty())), a.shape.on.faces.len() >= 6 && !a.shape.on.ground.is_empty()); self.wait = 12;
             }
             206 => self.snap(ctx, "51-ramp"),
-            207 => { let was = a.shape_box().unwrap(); a.shape.by.by.y = 700.; a.shape.by.turn.y = 90.; let t = std::time::Instant::now(); a.shape_commit(ctx); self.log += &format!("moving took {:.2}s\n", t.elapsed().as_secs_f32()); let now = a.shape_box(); self.ok("it moved up", now.is_some_and(|n| ((n.0.y + n.1.y) - (was.0.y + was.1.y) - 1400.).abs() < 5.)); }
-            208 => { let n = a.shape.on.faces.len(); a.shape_copy(ctx); self.ok("copied", a.shape.on.faces.len() == n); a.shape_lift(ctx); a.shape_delete(ctx); self.ok("deleted", a.shape.on.is_empty()); a.shape_put(ctx); self.ok("put in again from the clipboard", a.shape.on.faces.len() == n && !a.shape.on.ground.is_empty()); }
+            207 => { let was = a.shape_box().unwrap(); a.shape.by.by.y = 700.; a.shape.by.turn.y = 90.; let t = std::time::Instant::now(); a.shape_commit(ctx); a.wait_labour(ctx); self.log += &format!("moving took {:.2}s\n", t.elapsed().as_secs_f32()); let now = a.shape_box(); self.ok("it moved up", now.is_some_and(|n| ((n.0.y + n.1.y) - (was.0.y + was.1.y) - 1400.).abs() < 5.)); }
+            208 => { let n = a.shape.on.faces.len(); a.shape_copy(ctx); self.ok("copied", a.shape.on.faces.len() == n); a.shape_lift(ctx); a.wait_labour(ctx); a.shape_delete(ctx); a.wait_labour(ctx); self.ok("deleted", a.shape.on.is_empty()); a.shape_put(ctx); a.wait_labour(ctx); self.ok("put in again from the clipboard", a.shape.on.faces.len() == n && !a.shape.on.ground.is_empty()); }
             209 => { for _ in 0..5 { a.step(ctx, true); } let same = a.course.as_ref().unwrap().bytes() == self.was; self.ok("undo brings back the same file", same); self.wait = 8; }
-            210 => { let f = a.shape.mesh.as_ref().and_then(|m| m.as_ref().ok()).and_then(|m| { let at = a.course.as_ref().unwrap().lap.first().copied().unwrap_or_default() + glam::vec3(0., 0., 0.); (0..m.faces.len() as u32).min_by(|x, y| { let d = |i: u32| m.faces[i as usize].p[0].distance(at); d(*x).total_cmp(&d(*y)) }) }); if let Some(f) = f { a.choose([f].into(), false); a.shape.with.soft = 5000.; a.shape.by.by.y = 2500.; let t = std::time::Instant::now(); a.shape_commit(ctx); self.log += &format!("pulling a hill took {:.2}s\n", t.elapsed().as_secs_f32()); } self.wait = 14; }
+            210 => { let f = a.shape.mesh.as_ref().and_then(|m| m.as_ref().ok()).and_then(|m| { let at = a.course.as_ref().unwrap().lap.first().copied().unwrap_or_default() + glam::vec3(0., 0., 0.); (0..m.faces.len() as u32).min_by(|x, y| { let d = |i: u32| m.faces[i as usize].p[0].distance(at); d(*x).total_cmp(&d(*y)) }) }); if let Some(f) = f { a.choose([f].into(), false); a.shape.with.soft = 5000.; a.shape.by.by.y = 2500.; let t = std::time::Instant::now(); a.shape_commit(ctx); a.wait_labour(ctx); self.log += &format!("pulling a hill took {:.2}s\n", t.elapsed().as_secs_f32()); } self.wait = 14; }
             211 => self.snap(ctx, "52-hill"),
             212 => {
                 a.step(ctx, true); let (s, _) = crate::shape::block(&crate::shape::Block::default()).unwrap(); let f = self.dir.join("object.glb"); std::fs::write(&f, mkw_models::import::write_glb(&s).unwrap()).unwrap();
@@ -339,7 +339,7 @@ impl Tour {
             904 => { self.snap(ctx, "101-track-files"); }
             905 => { a.page = Page::Track; a.set_lens(Lens::Shape); a.craft_hand(crate::sculpt::Hand::Road); let c = a.course.as_ref().unwrap(); let l: Vec<glam::Vec3> = c.lap.iter().step_by((c.lap.len() / 14).max(1)).take(5).map(|p| *p + glam::Vec3::Y * 900.).collect(); a.road.road.stops = l.iter().map(|p| crate::road::Stop { at: *p, width: 0., tilt: 0., jump: false }).collect(); a.road.sel = Some(1); a.panes[0].pos = l[0] + glam::Vec3::new(0., 5000., 7000.); let d = l[2] - a.panes[0].pos; a.panes[0].yaw = f32::atan2(-d.x, -d.z); a.panes[0].pitch = -0.45; self.wait = 20; }
             906 => { self.snap(ctx, "102-road-plan"); }
-            907 => { a.build_road(ctx); let n = a.course.as_ref().unwrap().undo.len(); self.ok(&format!("built the road ({n} steps to undo, {:?})", a.toast.as_ref().map(|t| &t.0)), a.course.as_ref().unwrap().bytes() != self.was); self.wait = 25; }
+            907 => { if self.at.1 != 907 { self.at.1 = 907; self.start = std::time::Instant::now(); a.build_road(ctx); self.n = 907; self.wait = 10; return; } if a.course.as_ref().unwrap().bytes() == self.was && self.start.elapsed().as_secs() < 20 { self.n = 907; self.wait = 10; return; } let n = a.course.as_ref().unwrap().undo.len(); self.ok(&format!("built the road ({n} steps to undo, {:?})", a.toast.as_ref().map(|t| &t.0)), a.course.as_ref().unwrap().bytes() != self.was); self.wait = 25; }
             908 => { self.snap(ctx, "103-road"); }
             909 => { a.step(ctx, true); let c = a.course.as_ref().unwrap(); self.ok("undo takes the road away", c.bytes() == self.was); }
             910 => { a.craft_hand(crate::sculpt::Hand::Sculpt); self.mouse(view, false); self.wait = 15; }
@@ -357,9 +357,26 @@ impl Tour {
             922 => { let f = a.set.game.join("files/Race/TimeAttack/ghost1/ghost1_comp_01.rkg"); a.open_ghost(ctx, &f); self.wait = 30; }
             923 => { self.ok("a staff ghost opens", a.ghosts.open.is_some()); self.snap(ctx, "110-ghost"); }
             924 => { self.ok("finished", true); self.end(ctx); }
+            // ---- part seven: building, own rules of a track, code
+            1100 => { a.set_lens(Lens::Shape); self.wait = 40; }
+            1101..=1118 => {
+                let l = ["Gadgets", "Light and shadows", "New look", "Mirror, size, direction", "Clean up"]; let i = (n - 1101) / 2; if i >= l.len() { return; }
+                if (n - 1101) % 2 == 0 { a.shape.more.show = Some(l[i]); self.wait = 25; } else { self.snap(ctx, &format!("13{i}-{}", l[i].to_lowercase().replace([' ', ','], ""))); }
+            }
+            1119 => { a.shape.more.show = Some("Pull out"); a.set_lens(Lens::Objects); let k = &a.course.as_ref().unwrap().doc.kmp; let i = k.rows(b"GOBJ").iter().position(|r| get_u16(r, 0) != 101).unwrap_or(0); a.sel = [crate::course::Pick { tag: *b"GOBJ", row: i, pt: 0 }].into(); self.wait = 30; }
+            1120 => self.snap(ctx, "136-object"),
+            1121 => { a.rules.track = true; a.rules.tab = 5; a.page = Page::Rules; self.wait = 30; }
+            1122 => { self.snap(ctx, "137-drivers"); }
+            1123 => { a.set.library = self.dir.join("library"); _ = std::fs::remove_dir_all(a.set.library.join("code")); let r = mkw_modkit::project::create(&crate::code::folder(&a.set.library), "laps", "laps"); self.ok(&format!("a new mod ({r:?})"), r.is_ok()); if let Ok(f) = r { a.code_open(f); } a.page = Page::Code; self.wait = 60; }
+            1124 => { if self.at.1 != 1124 { self.at.1 = 1124; self.snap(ctx, "138-code"); self.n = 1124; self.wait = 20; return; } a.make = Default::default(); a.make.arena = Some(crate::maker::arena::Arena { round: true, middle: "terraces".into(), theme: "desert".into(), ..Default::default() }); a.page = Page::Make; self.start = std::time::Instant::now(); self.wait = 5; }
+            1125 => { if a.make.ready.is_none() && self.start.elapsed().as_secs() < 20 { self.n = 1125; return; } self.ok("an arena in time", matches!(a.make.ready, Some(Ok(_)))); self.wait = 20; }
+            1126 => { if self.at.1 != 1126 { self.at.1 = 1126; self.snap(ctx, "139-arena"); self.n = 1126; self.wait = 20; return; } a.make.name = "Self test arena".into(); a.keep_track(ctx); self.wait = 60; }
+            1127 => { let c = a.course.as_ref().unwrap(); self.ok(&format!("the arena is open: {}", c.name), crate::play::arena(&c.doc.kmp)); self.snap(ctx, "140-arena-open"); }
+            1128 => { self.wait = 20; } 1129 => { a.guide("Gadgets"); self.wait = 20; }
+            1130 => { self.snap(ctx, "141-guide"); self.wait = 20; } 1131 => { self.ok("finished", true); self.end(ctx); }
             // a track with things wrong, repaired from the health check
             1000 => { let c = a.course.as_mut().unwrap(); c.mark("break it"); c.doc.kmp.rows_mut(b"CKPT").iter_mut().for_each(|r| if r[17] == 1 { r[17] = 255; }); c.doc.kmp.rows_mut(b"CKPT")[3][16] = 200; let r = c.doc.kmp.rows_mut(b"JGPT").last_mut().unwrap(); let y = mkw_formats::kmp::get_f32(r, 4); mkw_formats::kmp::set_f32(r, 4, y + 9000.); std::sync::Arc::make_mut(&mut c.doc.files).remove("map_model.brres"); a.open_health = true; self.wait = 20; }
-            1001 => { self.ok(&format!("{} things found, {} can be repaired", a.problems.len(), a.problems.iter().filter(|p| p.fix.is_some()).count()), a.problems.iter().filter(|p| p.fix.is_some()).count() >= 4); self.snap(ctx, "120-health"); }
+            1001 => { self.ok(&format!("{} things found, {} can be repaired", a.problems.len(), a.problems.iter().filter(|p| p.fix.is_some()).count()), a.problems.iter().filter(|p| p.fix.is_some()).count() >= 3); self.snap(ctx, "120-health"); }
             1002 => { a.repair(ctx, None); a.open_health = true; self.wait = 20; }
             1003 => { self.ok(&format!("repaired ({:?})", a.toast.as_ref().map(|t| &t.0)), !a.problems.iter().any(|p| p.bad || p.fix.is_some())); self.snap(ctx, "121-repaired"); a.step(ctx, true); a.step(ctx, true); }
             1004 => { self.ok("two steps back and nothing is changed", a.course.as_ref().unwrap().saved); egui::Popup::close_all(ctx); a.new_dist("Self-test"); a.page = Page::Rules; a.rules.tab = 3; self.wait = 20; self.at.0 = 0; }

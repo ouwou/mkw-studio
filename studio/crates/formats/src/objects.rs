@@ -32,7 +32,8 @@ pub struct Surface {
 pub static ALL: LazyLock<BTreeMap<u16, Object>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/objects.json")).expect("object table"));
 pub static SURFACES: LazyLock<BTreeMap<u16, Surface>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/surfaces.json")).expect("surface table"));
 pub fn get(id: u16) -> Option<&'static Object> {
-    ALL.get(&(id & 0x3FF))
+    // rows that only hold a condition for others use the numbers from 0x2000
+    ALL.get(&(id & 0x3FF)).filter(|_| id < 0x2000)
 }
 /// Where an object sits in the catalogue, in the order people look for things.
 pub const GROUPS: [&str; 11] = ["Item boxes", "Enemies", "Traffic and hazards", "Ramps and moving ground", "Animals", "Trees and plants", "Crowds and Miis", "Flags and signs", "Scenery", "Sky, weather and effects", "Sounds and hidden helpers"];

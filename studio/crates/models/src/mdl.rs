@@ -67,7 +67,7 @@ impl Mdl {
         if b.u32(m + 8)? != 11 { return Err("This model was saved by an old tool and can't be reshaped.".into()); }
         let sec = |i: usize| -> Res<Vec<(String, usize)>> { match b.u32(m + 0x10 + i * 4)? { 0 => Ok(vec![]), o => b.dict(m + o as usize) } };
         let cut = |at: usize, n: usize| b.0.get(at..at + n).map(<[u8]>::to_vec).ok_or_else(|| String::from("The model file is cut short."));
-        let block = |x: &(String, usize)| -> Res<Block> { Ok(Block { name: x.0.clone(), data: cut(x.1, b.u32(x.1)? as usize)? }) };
+        let block = |x: &(String, usize)| -> Res<Block> { let n = b.u32(x.1)? as usize; if n < 0x20 { return Err(format!("A part of the model is broken: {}.", x.0)); } Ok(Block { name: x.0.clone(), data: cut(x.1, n)? }) };
         let info = cut(m + 0x4C, 0x40)?;
         let table = m + 0x4C + b.u32(m + 0x4C + 0x24)? as usize;
         let nodes = (0..(b.u32(table)? as usize).min(4096)).map(|i| b.i32(table + 4 + i * 4)).collect::<Res<_>>()?;
@@ -93,14 +93,17 @@ impl Mdl {
         let sl = sec(9)?;
         // several materials can share one shader, and then the list names it more than once
         let mut at: Vec<usize> = sl.iter().map(|x| x.1).collect(); at.sort(); at.dedup();
-        let shaders = at.iter().map(|a| cut(*a, b.u32(*a)? as usize)).collect::<Res<_>>()?;
+        // a shader always takes 512 bytes, though some files say 0
+        let shaders = at.iter().map(|a| { let mut s = cut(*a, 0x200)?; s[..4].copy_from_slice(&0x200u32.to_be_bytes()); Ok(s) }).collect::<Res<_>>()?;
         let mats: Vec<MatBlock> = sec(8)?.iter().map(|x| {
             let o = x.1;
             let l0 = o + b.u32(o + 0x30)? as usize;
             let text = |l: usize, k: usize| Ok::<_, String>(if b.u32(l + k)? == 0 { String::new() } else { b.text(b.rel(l, l + k)?) });
             let layers = (0..(b.u32(o + 0x2C)? as usize).min(8)).map(|i| { let l = l0 + i * 0x34; Ok((text(l, 0)?, text(l, 4)?)) }).collect::<Res<_>>()?;
-            let s = b.rel(o, o + 0x28)?;
-            Ok(MatBlock { block: block(x)?, shader: at.iter().position(|a| *a == s).ok_or("A material has no shader.")?, layers })
+            let s = b.rel(o, o + 0x28)?; let layers: Vec<(String, String)> = layers;
+            // some files say a material is smaller than it is
+            let size = (b.u32(o)? as usize).max(l0 - o + layers.len() * 0x34);
+            Ok(MatBlock { block: Block { name: x.0.clone(), data: cut(o, size)? }, shader: at.iter().position(|a| *a == s).ok_or("A material has no shader.")?, layers })
         }).collect::<Res<_>>()?;
         let spare = mats.iter().enumerate().filter(|(i, _)| !draws.iter().any(|d| d.mat == *i)).map(|(_, m): (_, &MatBlock)| m.block.name.clone()).collect();
         Ok(Self { name: f.name.clone(), info, nodes, plans, draws, bones, arrays: [a0?, a1?, a2?, a3?], mats, spare, shaders, objs: sec(10)?.iter().map(block).collect::<Res<_>>()? })
@@ -220,7 +223,7 @@ impl Mdl {
     pub fn geo(&self, obj: usize) -> Res<Geo> {
         let o = self.objs.get(obj).ok_or("There's no such shape.")?;
         let b = B(&o.data);
-        let (lo, hi) = (o.u32(12), o.u32(16));
+        let (lo, hi) = crate::brres::layout(b, 0)?;
         let base = o.u32(8) as i32;
         let ([ip, inn], ic, iu) = Self::ids(o);
         let of = |k: usize, i: i32| (i >= 0).then(|| self.arrays[k].get(i as usize)).flatten();

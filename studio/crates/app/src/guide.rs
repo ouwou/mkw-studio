@@ -110,7 +110,7 @@ fn made() -> Vec<Article> {
             let l: Vec<_> = kmp::fields(tag).iter().filter(|f| f.advanced == adv).collect();
             if l.is_empty() { continue; }
             s += h; s.push('\n');
-            for f in l { s += &format!("- **{}**: {}\n", f.name, f.help); if let Kind::Pick(p) = f.kind && p.len() > 2 { for x in p { s += &format!("-- {}\n", x.1); } } }
+            for f in l { s += &format!("- **{}**: {}\n", f.name, f.help); if let Kind::Pick(p) | Kind::Flags(p) = f.kind && p.len() > 2 { for x in p { s += &format!("-- {}\n", x.1); } } }
         }
         if *tag == b"POTI" { s += "### At each point\n"; for f in &kmp::ROUTE_POINT { s += &format!("- **{}**: {}\n", f.name, f.help); } }
         add(SECTIONS[i].into(), 4, "", std::str::from_utf8(*tag).unwrap(), s, None);
@@ -342,7 +342,7 @@ impl App {
             // the model with the most in it is the thing itself; others are posts, chains and shadows
             let found = objects::get(id).into_iter().flat_map(|o| &o.files).filter(|f| f.ends_with(".brres")).filter_map(|f| {
                 let from = self.parts.get(f).unwrap_or(&common);
-                let a = Archive::parse(&std::fs::read(from).ok()?).ok()?;
+                let a = Archive::parse(&crate::vfs::read(from).ok()?).ok()?;
                 let b = Brres::parse(a.get(f)?).ok()?;
                 b.list("3DModels(NW4R)").filter(|m| !m.name.contains("shadow") && !m.name.contains("_lod")).filter_map(|m| Model::load(&b, Some(&m.name), &|_| None).ok()).max_by_key(|m| m.index.len())
             }).max_by_key(|m| m.index.len());

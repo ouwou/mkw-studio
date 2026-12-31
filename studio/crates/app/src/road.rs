@@ -83,8 +83,8 @@ pub struct Draft { pub road: Road, pub on: bool, pub sel: Option<usize>, undo: V
 impl Draft { pub fn mark(&mut self) { if self.undo.last() != Some(&self.road) { self.undo.push(self.road.clone()); if self.undo.len() > 100 { self.undo.remove(0); } } } pub fn back(&mut self) { if let Some(r) = self.undo.pop() { self.road = r; self.sel = None; } } }
 /// How high the land is below a place, looked up quickly.
 pub fn land(c: &crate::course::Course) -> impl Fn(Vec3) -> Option<f32> + '_ {
-    let cell = 2500.; let mut at: std::collections::HashMap<(i32, i32), Vec<u32>> = Default::default(); for (i, t) in c.tris.iter().enumerate().filter(|x| crate::view::solid_ground(c.flags[x.0])) { let (a, b) = (t[0].min(t[1]).min(t[2]) / cell, t[0].max(t[1]).max(t[2]) / cell); for x in a.x.floor() as i32..=b.x.floor() as i32 { for z in a.z.floor() as i32..=b.z.floor() as i32 { at.entry((x, z)).or_default().push(i as u32); } } }
-    move |p: Vec3| at.get(&((p.x / cell).floor() as i32, (p.z / cell).floor() as i32))?.iter().filter_map(|i| crate::view::hit(p, Vec3::NEG_Y, c.tris[*i as usize])).min_by(f32::total_cmp).map(|t| p.y - t)
+    let g = mkw_formats::lap::Ground::new(c.tris.iter().zip(&c.flags).filter(|x| crate::view::solid_ground(*x.1)).map(|(t, f)| (t.map(|p| p.to_array()), *f)));
+    move |p: Vec3| g.heights(p.x, p.z).into_iter().map(|h| h.0).filter(|h| *h <= p.y).max_by(f32::total_cmp)
 }
 /// Builds a road into the track, as one step to undo.
 pub fn lay(c: &mut crate::course::Course, m: crate::shape::Mesh, r: &Road) -> Res<(crate::shape::Mesh, crate::shape::Chosen)> { let (s, o) = { let l = land(c); r.build(&l)? }; crate::shape::add(c, m, s, glam::Mat4::IDENTITY, &o, "a road") }
@@ -102,7 +102,7 @@ impl App {
     pub fn road_keys(&mut self, ctx: &egui::Context) { let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k)); if hit(egui::Key::Escape) { self.road.on = false; } if hit(egui::Key::Enter) { self.build_road(ctx); } if hit(egui::Key::Delete) { self.drop_stop(); } if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) { self.road.back(); } }
     fn drop_stop(&mut self) { let d = &mut self.road; if let Some(i) = d.sel.filter(|i| *i < d.road.stops.len()) { d.mark(); d.road.stops.remove(i); d.sel = i.checked_sub(1).filter(|_| !d.road.stops.is_empty()); } }
     pub fn build_road(&mut self, ctx: &egui::Context) {
-        self.keep_shape(); let Some(m) = self.take_mesh() else { return self.say(ctx, "This track's model can't be changed") }; let r = lay(self.course.as_mut().unwrap(), m, &self.road.road); let ok = r.is_ok(); if let Err(e) = &r { self.say(ctx, e.clone()); self.forget_shape(); self.upload(); return; } self.shape_done(ctx, r); if ok { self.road.on = false; self.road.road.stops.clear(); self.road.sel = None; self.say(ctx, "The road is there. Ctrl+Z takes it away again"); }
+        self.keep_shape(); let Some(m) = self.take_mesh() else { return self.say(ctx, "This track's model can't be changed") }; let r = self.road.road.clone(); self.labour(ctx, "Building the road", move |c| Ok((Some(lay(c, m, &r)?), "The road is there. Ctrl+Z takes it away again".into())));
     }
     pub fn road_facts(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone(); let q = p(); let n = self.road.road.stops.len(); title(ui, "A new road"); note(ui, "Click on the track to put down points, in the direction of driving. Drag a point to move it, with Alt to lift it. The next one goes after the chosen one."); let before = self.road.road.clone(); let mut act = 0;

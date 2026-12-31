@@ -10,15 +10,17 @@ mod words;
 /// 0 American, 1 European, 2 Japanese.
 const REGION: usize = if cfg!(region = "P") { 1 } else if cfg!(region = "J") { 2 } else { 0 };
 macro_rules! at { ($a:expr) => { const { regions::place($a, REGION) } } }
+mod rules;
 use core::mem::transmute;
 use gfx::*;
 use pack::*;
 use words::*;
 
-/// Filled in by the studio: where the pack file goes, right below this code. The last word is a letter box:
-/// the studio writes 0x100 + the number of a screen there while the game runs, and the game goes to it.
+/// Filled in by the studio: where the pack file goes, right below this code. The fourth word is a letter box:
+/// the studio writes 0x100 + the number of a screen there while the game runs, and the game goes to it. The one after it
+/// picks which of the eight courses of events a race has, 0 for by lot.
 #[unsafe(no_mangle)] #[unsafe(link_section = ".head")]
-pub static HEAD: [u32; 4] = [0x4D4B_5745, 0, 0, 0];
+pub static HEAD: [u32; 8] = [0x4D4B_5745, 0, 0, 0, 0, 0, 0, 0];
 
 const SECTION_MGR: u32 = at!(0x809B_D508);
 const RACE: u32 = at!(0x809B_8F68);
@@ -50,8 +52,8 @@ fn branch(from: u32, to: u32, link: u32) { poke(from, 0x4800_0000 | to.wrapping_
 
 /// Branches only reach 32 MB, and this code sits far above the game, so hooks go through stepping stones down here.
 const STONES: u32 = 0x8000_2C80;
-/// Room for the two moved instructions, each followed by the way back. It lies where stepping stone 6 would be.
-const BRIDGES: u32 = STONES + 0x60;
+/// Room for moved instructions, each followed by the way back: past the last stepping stone.
+const BRIDGES: u32 = STONES + 0x200;
 fn hook(i: u32, places: &[u32], to: u32, link: u32) {
     let a = STONES + i * 16;
     for (k, v) in [0x3D80_0000 | to >> 16, 0x618C_0000 | to & 0xFFFF, 0x7D89_03A6, 0x4E80_0420].into_iter().enumerate() { poke(a + 4 * k as u32, v); }
@@ -59,6 +61,8 @@ fn hook(i: u32, places: &[u32], to: u32, link: u32) {
     for p in places { branch(*p, a, link); }
 }
 
+/// Moves the first instruction of a function into a small bridge, so the original can still be called after a hook.
+fn keep(i: u32, a: u32) { let b = BRIDGES + i * 8; poke(b, r32(a)); branch(b + 4, a + 4, 0); code_changed(b, 8); }
 struct State {
     pack: Pack,
     /// The browser is on screen.
@@ -105,14 +109,11 @@ pub extern "C" fn start() -> u32 {
     hook(2, &[at!(0x8060_49D0)], input as *const () as u32, 1);
     hook(5, &[at!(0x8060_4654), at!(0x8060_4A14)], pads as *const () as u32, 1);
     hook(7, &[at!(0x805D_840C)], message as *const () as u32, 0);
-    // the first instruction moves into a small bridge, so the original can still be called
     for (i, (a, f)) in [(at!(0x8060_4BA4), change as *const () as u32), (at!(0x8060_4C30), go as *const () as u32)].into_iter().enumerate() {
-        let b = BRIDGES + i as u32 * 8;
-        poke(b, r32(a));
-        branch(b + 4, a + 4, 0);
-        code_changed(b, 8);
+        keep(i as u32, a);
         hook(3 + i as u32, &[a], f, 0);
     }
+    rules::install();
     let (screen, track) = s.pack.start();
     match screen {
         2 | 3 => { s.track = track; s.ours = true; s.moving = 0; if screen == 3 { fly() } else { race(false); way() } }
@@ -133,7 +134,7 @@ fn race(flight: bool) {
     if at == 0 { return; }
     let c = s.set[0];
     for base in [at + 0xC10, at + 0x20] {
-        let laps = s.pack.laps(s.track).clamp(1, 9);
+        let laps = s.pack.laps(s.track).clamp(1, 127);
         let battle = arena();
         let mode = if battle { 0 } else { s.pack.mode() };
         for (o, v) in [(0xB48, s.pack.slot(s.track)), (0xB4C, if mode > 0 { 2 } else { s.set[2].min(2) }), (0xB50, if battle { 3 } else if mode == 0 { 1 } else { 2 }), (0xB54, if flight { 5 } else { 0 }), (0xB58, (battle && s.pack.flags(s.track) & 8 != 0) as u32), (0xB5C, s.set[4]), (0xB60, s.set[5]), (0xB64, 0x00FF_FFFF), (0xB6C, laps << 16), (0xB70, (s.set[2] == 3) as u32)] { poke(base + o, v); }

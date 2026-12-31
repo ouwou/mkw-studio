@@ -10,6 +10,10 @@ use rayon::prelude::*;
 use crate::course::{Course, Pick, load_model};
 use crate::maker;
 
+pub mod more;
+pub mod kit;
+pub mod track;
+
 type Res<T> = Result<T, String>;
 type Tri = [Vec3; 3];
 #[derive(Clone, Copy, Debug)]
@@ -27,8 +31,8 @@ impl Move { pub fn about(&self, c: Vec3) -> Mat4 { crate::course::turn(c + self.
 pub struct With { pub model: bool, pub ground: bool, pub race: bool, /** Everything closer than this is pulled along, less the further away. */ pub soft: f32 }
 impl Default for With { fn default() -> Self { Self { model: true, ground: true, race: true, soft: 0. } } }
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Chosen { pub faces: BTreeSet<u32>, pub ground: BTreeSet<u32> }
-impl Chosen { pub fn is_empty(&self) -> bool { self.faces.is_empty() && self.ground.is_empty() } }
+pub struct Chosen { pub faces: BTreeSet<u32>, pub ground: BTreeSet<u32>, /** Single corners by their place: whatever meets there moves together. */ pub corners: Vec<Vec3> }
+impl Chosen { pub fn is_empty(&self) -> bool { self.faces.is_empty() && self.ground.is_empty() && self.corners.is_empty() } }
 
 pub fn mesh(c: &Course, file: &str) -> Res<Mesh> {
     let bres = Brres::parse(c.doc.files.get(file).ok_or("This model isn't in the track.")?)?;
@@ -85,7 +89,7 @@ impl Mesh {
 }
 pub fn bounds(m: &Mesh, c: &Course, s: &Chosen) -> Option<(Vec3, Vec3)> {
     let f = s.faces.iter().filter_map(|i| m.faces.get(*i as usize)).map(|f| f.p); let g = s.ground.iter().filter_map(|i| c.tris.get(*i as usize)).copied();
-    f.chain(g).flatten().fold(None, |a: Option<(Vec3, Vec3)>, p| Some(a.map_or((p, p), |a| (a.0.min(p), a.1.max(p)))))
+    f.chain(g).flatten().chain(s.corners.iter().copied()).fold(None, |a: Option<(Vec3, Vec3)>, p| Some(a.map_or((p, p), |a| (a.0.min(p), a.1.max(p)))))
 }
 /// Distance from a point to a triangle.
 fn far(p: Vec3, t: &Tri) -> f32 {
@@ -120,15 +124,17 @@ pub fn ground_piece(c: &Course, i: u32) -> BTreeSet<u32> {
 fn between(a: &Corner, b: &Corner) -> Corner { let c = |a: [u8; 4], b: [u8; 4]| std::array::from_fn(|k| ((a[k] as u16 + b[k] as u16) / 2) as u8); Corner { pos: (a.pos + b.pos) / 2., nrm: (a.nrm + b.nrm).normalize_or(a.nrm), col: [c(a.col[0], b.col[0]), c(a.col[1], b.col[1])], uv: std::array::from_fn(|i| std::array::from_fn(|k| (a.uv[i][k] + b.uv[i][k]) / 2.)), node: a.node } }
 fn weight(d: f32, soft: f32) -> f32 { let x = 1. - (d / soft).clamp(0., 1.); x * x * (3. - 2. * x) }
 /// How much every point goes along: fully if it's chosen, less further away.
-struct Pull { own: Vec<Vec3>, soft: f32 }
+struct Pull { own: Vec<Vec3>, soft: f32, corners: Vec<Vec3> }
 impl Pull {
     fn new(m: &Mesh, c: &Course, s: &Chosen, soft: f32) -> Self {
         let mut own: Vec<Vec3> = if soft > 0. { s.faces.iter().flat_map(|i| m.faces[*i as usize].p).chain(s.ground.iter().flat_map(|i| c.tris[*i as usize])).collect() } else { vec![] };
-        own.sort_by(|a, b| a.x.total_cmp(&b.x)); own.dedup(); Self { own, soft }
+        if soft > 0. { own.extend(&s.corners); } own.sort_by(|a, b| a.x.total_cmp(&b.x)); own.dedup(); let mut corners = s.corners.clone(); corners.sort_by(|a, b| a.x.total_cmp(&b.x)); Self { own, soft, corners }
     }
     /// True if a line comes close enough to be bent.
     fn near(&self, a: Vec3, b: Vec3) -> bool { let r = self.soft; let (lo, hi) = (a.min(b) - r, a.max(b) + r); let d = b - a; let l = d.length_squared().max(1e-6); let i = self.own.partition_point(|q| q.x < lo.x); self.own[i..].iter().take_while(|q| q.x <= hi.x).any(|q| { let t = ((*q - a).dot(d) / l).clamp(0., 1.); q.distance_squared(a + d * t) < r * r }) }
     fn at(&self, p: Vec3) -> f32 {
+        // the ground may lie a little beside what is seen
+        let r = 12.; let a = self.corners.partition_point(|q| q.x < p.x - r); if self.corners[a..].iter().take_while(|q| q.x <= p.x + r).any(|q| q.distance_squared(p) < r * r) { return 1.; }
         if self.soft <= 0. { return 0.; }
         let a = self.own.partition_point(|q| q.x < p.x - self.soft); let mut best = self.soft * self.soft;
         for q in &self.own[a..] { if q.x > p.x + self.soft { break; } best = best.min(q.distance_squared(p)); }
@@ -136,12 +142,15 @@ impl Pull {
     }
 }
 /// Cuts faces near a pull finer, so the land bends instead of tilting in big plates.
-pub fn finer<T: Copy>(t: [T; 3], pos: &dyn Fn(&T) -> Vec3, mid: &dyn Fn(&T, &T) -> T, near: &dyn Fn(Vec3, Vec3) -> bool, long: f32, o: &mut Vec<[T; 3]>) {
+pub fn finer<T: Copy>(t: [T; 3], pos: &dyn Fn(&T) -> Vec3, mid: &dyn Fn(&T, &T) -> T, near: &dyn Fn(Vec3, Vec3) -> bool, long: f32, o: &mut Vec<[T; 3]>) { cut(t, pos, mid, near, long, o, 48); }
+fn cut<T: Copy>(t: [T; 3], pos: &dyn Fn(&T) -> Vec3, mid: &dyn Fn(&T, &T) -> T, near: &dyn Fn(Vec3, Vec3) -> bool, long: f32, o: &mut Vec<[T; 3]>, deep: u32) {
     let p = [pos(&t[0]), pos(&t[1]), pos(&t[2])];
+    // a corner that isn't a place can be halved forever
+    if deep == 0 || o.len() > 2_000_000 || !p.iter().all(|p| p.is_finite()) { o.push(t); return; }
     let k = (0..3).filter(|k| { let (a, b) = (p[*k], p[(k + 1) % 3]); a.distance(b) > long && near(a, b) }).max_by(|a, b| p[*a].distance_squared(p[(a + 1) % 3]).total_cmp(&p[*b].distance_squared(p[(b + 1) % 3])));
     let Some(k) = k else { o.push(t); return };
     let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]); let m = mid(&a, &b);
-    finer([a, m, c], pos, mid, near, long, o); finer([m, b, c], pos, mid, near, long, o);
+    cut([a, m, c], pos, mid, near, long, o, deep - 1); cut([m, b, c], pos, mid, near, long, o, deep - 1);
 }
 pub fn ground_of(c: &Course) -> Vec<([[f32; 3]; 3], u16)> { c.tris.iter().zip(&c.flags).map(|(t, f)| (t.map(|p| p.to_array()), *f)).collect() }
 /// Puts new ground into the track. Answers where each triangle went.
@@ -166,7 +175,7 @@ fn again(c: &Course, file: &str, was: &[(u32, Vec3)], ground: BTreeSet<u32>) -> 
     for (i, f) in m.faces.iter().enumerate() { find.entry(((f.p[0] + f.p[1] + f.p[2]) / 3. / 16.).round().as_ivec3().to_array()).or_default().push((f.obj, i as u32)); }
     let mid = |i: u32| { let f = &m.faces[i as usize]; (f.p[0] + f.p[1] + f.p[2]) / 3. };
     let faces = was.iter().flat_map(|(o, p)| { let k = (*p / 16.).round().as_ivec3(); let mut l = vec![]; for x in -1..=1 { for y in -1..=1 { for z in -1..=1 { for (b, i) in find.get(&[k.x + x, k.y + y, k.z + z]).into_iter().flatten() { if b == o && mid(*i).distance(*p) < 2. { l.push(*i); } } } } } l }).collect();
-    Ok((m, Chosen { faces, ground }))
+    Ok((m, Chosen { faces, ground, ..Default::default() }))
 }
 /// Moves, turns and stretches what is chosen, about its own middle.
 pub fn change(c: &mut Course, m: Mesh, s: &Chosen, by: &Move, w: &With, what: &str) -> Res<(Mesh, Chosen)> {
@@ -179,14 +188,14 @@ pub fn change(c: &mut Course, m: Mesh, s: &Chosen, by: &Move, w: &With, what: &s
         let pull = Pull::new(&m, c, s, w.soft);
         let long = (w.soft / 5.).max(250.);
         let race = if w.race { riders(&m, c, s, &pull) } else { vec![] };
-        let mut was: Vec<(u32, Vec3)> = s.faces.iter().map(|i| { let f = &m.faces[*i as usize]; (f.obj, (f.p[0] + f.p[1] + f.p[2]) / 3.) }).collect();
+        let mut corners = s.corners.clone(); let mut was: Vec<(u32, Vec3)> = s.faces.iter().map(|i| { let f = &m.faces[*i as usize]; (f.obj, (f.p[0] + f.p[1] + f.p[2]) / 3.) }).collect();
         if w.model {
             let turn = go.inverse().transpose();
             let chosen: Vec<BTreeSet<u32>> = { let mut l = vec![BTreeSet::new(); m.geos.len()]; for i in &s.faces { let f = &m.faces[*i as usize]; l[f.obj as usize].insert(f.tri); } l };
             // corners at the same place move together, or the faces would tear apart
             let place = &m.place;
             let new: Vec<Option<Geo>> = m.geos.par_iter().zip(&chosen).map(|(g, on)| {
-                if on.is_empty() && w.soft <= 0. { return None; }
+                if on.is_empty() && w.soft <= 0. && s.corners.is_empty() { return None; }
                 let mut g = g.clone(); let mut any = false;
                 let mut full = vec![];
                 if w.soft > 0. {
@@ -213,12 +222,12 @@ pub fn change(c: &mut Course, m: Mesh, s: &Chosen, by: &Move, w: &With, what: &s
                 }
                 any.then_some(g)
             }).collect();
-            for (o, g) in new.into_iter().enumerate() { if let Some(g) = g { let n = m.mdl.objs[o].name.clone(); m.mdl.set_geo(Some(o), &n, &g)?; m.geos[o] = g; } }
-            for f in &mut was { f.1 = go.transform_point3(f.1); }
+            for (o, g) in new.into_iter().enumerate() { if let Some(g) = g { keep_geo(&mut m, o, g)?; } }
+            for f in &mut was { f.1 = go.transform_point3(f.1); } corners = corners.iter().map(|p| go.transform_point3(*p)).collect();
             m.save(c)?;
         }
         let mut ground = s.ground.clone();
-        if w.ground && (!s.ground.is_empty() || w.soft > 0.) {
+        if w.ground && (!s.ground.is_empty() || w.soft > 0. || !s.corners.is_empty()) {
             let mut t = ground_of(c); let mut own: Vec<Option<usize>> = (0..t.len()).map(|i| s.ground.contains(&(i as u32)).then_some(i)).collect();
             if w.soft > 0. {
                 let mut l = vec![]; let mut o = vec![];
@@ -230,7 +239,7 @@ pub fn change(c: &mut Course, m: Mesh, s: &Chosen, by: &Move, w: &With, what: &s
             ground = own.iter().zip(&at).filter(|x| x.0.is_some()).filter_map(|x| *x.1).map(|i| i as u32).collect();
         }
         for (p, k) in race { if let Some(at) = c.pos(p) { c.shift(p, (go.transform_point3(at) - at) * k); } if k >= 1. && by.turn.y != 0. { let at = match &p.tag { b"GOBJ" => 20, b"KTPT" | b"JGPT" => 16, _ => continue }; if let Some(r) = c.doc.kmp.rows_mut(&p.tag).get_mut(p.row) { let y = get_f32(r, at); set_f32(r, at, (y + by.turn.y + 540.).rem_euclid(360.) - 180.); } } }
-        again(c, &file, &was, ground)
+        again(c, &file, &was, ground).map(|(m, on)| (m, Chosen { corners, ..on }))
     })
 }
 /// Race points and objects that stand on what is chosen, and how much they go along.
@@ -245,6 +254,12 @@ fn riders(m: &Mesh, c: &Course, s: &Chosen, pull: &Pull) -> Vec<(Pick, f32)> {
     };
     for t in [*b"GOBJ", *b"KTPT", *b"CKPT", *b"JGPT", *b"ENPT", *b"ITPT", *b"CNPT", *b"MSPT", *b"POTI"] { for p in c.picks(t) { if &t == b"CKPT" && p.pt == 2 { continue; } if let Some(at) = c.pos(p) { let k = under(at); if k > 0. { out.push((p, k)); } } } }
     out
+}
+/// Puts a changed shape back. One with more corners than the game can count is kept in parts.
+fn keep_geo(m: &mut Mesh, o: usize, mut g: Geo) -> Res<()> {
+    let n = m.mdl.objs[o].name.clone();
+    if g.tris.len() > 20_000 { let d: Vec<Draw> = m.mdl.draws.iter().filter(|d| d.obj == o).copied().collect(); let rest = g.tris.split_off(20_000); for l in rest.chunks(20_000) { let id = m.mdl.set_geo(None, &new_name(&m.mdl, &n), &Geo { tris: l.to_vec(), ..g.clone() })?; m.mdl.draws.extend(d.iter().map(|d| Draw { obj: id, ..*d })); } }
+    m.mdl.set_geo(Some(o), &n, &g)?; m.geos[o] = g; Ok(())
 }
 fn with_faces(m: &Mesh, s: &Chosen) -> BTreeMap<u32, BTreeSet<u32>> { let mut l: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new(); for i in &s.faces { let f = &m.faces[*i as usize]; l.entry(f.obj).or_default().insert(f.tri); } l }
 fn new_name(m: &Mdl, n: &str) -> String { let stem = n.split("_new").next().unwrap_or(n).to_owned(); (1..).map(|k| format!("{stem}_new{k}")).find(|n| !m.objs.iter().any(|o| o.name == *n)).unwrap() }
@@ -293,10 +308,13 @@ pub fn delete(c: &mut Course, m: Mesh, s: &Chosen, w: &With) -> Res<Mesh> {
         mesh(c, &file)
     })
 }
+/// An object that goes along with a piece: its row, its route, when it shows, and the files it needs.
+#[derive(Clone)]
+struct Along { row: Vec<u8>, way: Option<Vec<u8>>, when: Option<mkw_formats::cond::When> }
 /// A piece on its way from one track to another: shapes, materials and pictures as they are, and the ground karts drive on. It stands on the zero point.
 #[derive(Clone)]
-pub struct Held { shapes: Vec<(String, Geo, Draw)>, pub mats: Vec<mkw_models::mdl::MatBlock>, shaders: Vec<Vec<u8>>, from: Arc<Brres>, moves: Anims, pub ground: Vec<([[f32; 3]; 3], u16)> }
-impl Held { pub fn faces(&self) -> usize { self.shapes.iter().map(|s| s.1.tris.len()).sum() } }
+pub struct Held { shapes: Vec<(String, Geo, Draw)>, pub mats: Vec<mkw_models::mdl::MatBlock>, shaders: Vec<Vec<u8>>, from: Arc<Brres>, moves: Anims, pub ground: Vec<([[f32; 3]; 3], u16)>, things: Vec<Along>, files: BTreeMap<String, Vec<u8>> }
+impl Held { pub fn things(&self) -> usize { self.things.len() } pub fn faces(&self) -> usize { self.shapes.iter().map(|s| s.1.tris.len()).sum() } }
 pub const PICTURES: &str = "Textures(NW4R)";
 const PALETTES: &str = "Palettes(NW4R)";
 pub fn lift(c: &Course, file: &str, s: &Chosen) -> Res<Held> {
@@ -308,7 +326,13 @@ pub fn lift(c: &Course, file: &str, s: &Chosen) -> Res<Held> {
     }
     let mats: Vec<_> = worn.iter().enumerate().map(|(k, i)| { let mut x = m.mdl.mats[*i].clone(); x.shader = k; x }).collect(); let shaders = worn.iter().map(|i| m.mdl.shaders[m.mdl.mats[*i].shader].clone()).collect();
     let ground = ground_of(c).into_iter().enumerate().filter(|t| s.ground.contains(&(t.0 as u32))).map(|(_, (t, f))| (t.map(|p| to.transform_point3(p.into()).to_array()), f)).collect();
-    Ok(Held { shapes, mats, shaders, moves: Anims::load(&m.bres, &m.mdl.name), from: Arc::new(m.bres), ground })
+    let mut files = BTreeMap::new(); let rows = c.doc.kmp.rows(b"GOBJ"); let pull = Pull::new(&m, c, s, 0.);
+    let things = riders(&m, c, s, &pull).into_iter().filter(|p| &p.0.tag == b"GOBJ" && p.1 >= 1.).filter_map(|p| {
+        let mut row = rows.get(p.0.row)?.clone(); if mkw_formats::cond::is_question(&row) { return None; } let at = to.transform_point3(Vec3::from(get_vec(&row, 4))); set_vec(&mut row, 4, at.into());
+        let way = c.doc.kmp.rows(b"POTI").get(get_u16(&row, 40) as usize).cloned().map(|mut w| { for k in 0..(w.len() - 4) / 16 { let p: Vec3 = get_vec(&w, 4 + k * 16).into(); set_vec(&mut w, 4 + k * 16, to.transform_point3(p).into()); } w });
+        for f in mkw_formats::objects::get(get_u16(&row, 0) & 0x3FF).iter().flat_map(|o| &o.files) { if let Some(b) = c.doc.files.get(f) { files.insert(f.clone(), b.to_vec()); } } Some(Along { row, way, when: mkw_formats::cond::read(rows, p.0.row) })
+    }).collect();
+    Ok(Held { shapes, mats, shaders, moves: Anims::load(&m.bres, &m.mdl.name), from: Arc::new(m.bres), ground, things, files })
 }
 /// Puts a piece from another track in.
 pub fn put(c: &mut Course, m: Mesh, h: &Held, at: Mat4) -> Res<(Mesh, Chosen)> {
@@ -341,7 +365,16 @@ pub fn put(c: &mut Course, m: Mesh, h: &Held, at: Mat4) -> Res<(Mesh, Chosen)> {
         }
         let mut ground = BTreeSet::new();
         if !h.ground.is_empty() { let mut t = ground_of(c); let n = t.len(); t.extend(h.ground.iter().map(|(t, f)| { let mut t = t.map(|p| at.transform_point3(p.into()).to_array()); if flip { t.swap(1, 2); } (t, *f) })); ground = set_ground(c, &t)?[n..].iter().flatten().map(|i| *i as u32).collect(); }
-        let m = mesh(c, &file)?; let faces = (0..m.faces.len() as u32).filter(|i| faces.contains(&m.mdl.objs[m.faces[*i as usize].obj as usize].name)).collect(); Ok((m, Chosen { faces, ground }))
+        if !h.things.is_empty() {
+            let mut new = false; for (n, b) in &h.files { if c.doc.files.get(n).is_none() { Arc::make_mut(&mut c.doc.files).set(n, b.clone()); new = true; } } let f = at.transform_vector3(Vec3::Z); let (yaw, size) = (f.x.atan2(f.z).to_degrees(), f.length());
+            for t in &h.things {
+                let mut r = t.row.clone(); let p = at.transform_point3(get_vec(&r, 4).into()); set_vec(&mut r, 4, p.into()); let y = get_f32(&r, 20); set_f32(&mut r, 20, y + yaw); let s: Vec3 = get_vec(&r, 28).into(); set_vec(&mut r, 28, (s * size).into()); if t.when.is_some() { let v = get_u16(&r, 58); set_u16(&mut r, 58, v & 0xFFF); set_u16(&mut r, 2, 0); }
+                if let Some(mut w) = t.way.clone() { for k in 0..(w.len() - 4) / 16 { let p: Vec3 = get_vec(&w, 4 + k * 16).into(); set_vec(&mut w, 4 + k * 16, at.transform_point3(p).into()); } let l = c.doc.kmp.rows_mut(b"POTI"); l.push(w); let n = l.len() - 1; set_u16(&mut r, 40, n as u16); } else { set_u16(&mut r, 40, 0xFFFF); }
+                let l = c.doc.kmp.rows_mut(b"GOBJ"); l.push(r); let i = l.len() - 1; if t.when.is_some() { mkw_formats::cond::write(l, i, t.when.as_ref())?; }
+            }
+            if new { c.reload_models(); }
+        }
+        let m = mesh(c, &file)?; let faces = (0..m.faces.len() as u32).filter(|i| faces.contains(&m.mdl.objs[m.faces[*i as usize].obj as usize].name)).collect(); Ok((m, Chosen { faces, ground, ..Default::default() }))
     })
 }
 /// Makes the chosen faces solid with this surface, or takes their ground away.
@@ -397,10 +430,10 @@ fn insert(c: &mut Course, m: Mesh, mut s: Scene, new: Vec<([[f32; 3]; 3], u16)>,
         if !new.is_empty() { let mut t = ground_of(c); let n = t.len(); t.extend(new); ground = set_ground(c, &t)?[n..].iter().flatten().map(|i| *i as u32).collect(); }
         let m = mesh(c, &file)?;
         let faces = (0..m.faces.len() as u32).filter(|i| made.contains(&(m.faces[*i as usize].obj as usize))).collect();
-        Ok((m, Chosen { faces, ground }))
+        Ok((m, Chosen { faces, ground, ..Default::default() }))
     })
 }
-pub const BLOCKS: [(&str, &str); 17] = [("Box", "A plain block: a platform, a house, a wall"), ("Floor", "A flat piece of road or land"), ("Ramp", "Goes up towards the back"), ("Wall", "Thin and tall"), ("Pillar", "Round and tall"), ("Half pipe", "A gutter karts can ride up"), ("Tunnel", "An arch to drive through"), ("Ring", "A flat ring of road"), ("Hill", "A soft round hill"), ("Stairs", "Steps up towards the back, with a smooth ground to drive on"), ("Bend", "A quarter turn of road to the left"), ("Spiral", "A road that winds up once around"), ("Cone", "Round, with a point"), ("Ball", "Round all over"), ("Roof", "Two slopes that meet on top"), ("Bowl", "A round dip with a high rim"), ("Arch", "A gate to drive through, with two feet")];
+pub const BLOCKS: [(&str, &str); 18] = [("Room", "Four walls, a floor and a roof, with a way through from front to back"), ("Box", "A plain block: a platform, a house, a wall"), ("Floor", "A flat piece of road or land"), ("Ramp", "Goes up towards the back"), ("Wall", "Thin and tall"), ("Pillar", "Round and tall"), ("Half pipe", "A gutter karts can ride up"), ("Tunnel", "An arch to drive through"), ("Ring", "A flat ring of road"), ("Hill", "A soft round hill"), ("Stairs", "Steps up towards the back, with a smooth ground to drive on"), ("Bend", "A quarter turn of road to the left"), ("Spiral", "A road that winds up once around"), ("Cone", "Round, with a point"), ("Ball", "Round all over"), ("Roof", "Two slopes that meet on top"), ("Bowl", "A round dip with a high rim"), ("Arch", "A gate to drive through, with two feet")];
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Block { pub kind: String, /** Width, height and length. */ pub size: Vec3, /** One of the painted pictures. */ pub look: String, /** Surface number, or -1 for something karts pass through. */ pub surface: i32 }
@@ -428,6 +461,8 @@ pub fn block(b: &Block) -> Res<(Scene, maker::Order)> {
     let arc = |a: f32, b: f32, n: usize, r: Vec2, up: f32| -> Vec<Vec2> { (0..=n).map(|k| { let t = (a + (b - a) * k as f32 / n as f32).to_radians(); vec2(t.cos() * r.x, up + t.sin() * r.y) }).collect() };
     match kind {
         "Box" => s.cube("piece", m, Mat4::from_translation(Vec3::Y * h.y), z, tile),
+        "Room" => { let t = 120f32; let door = (z.x * 0.4).max(900.).min(z.x - t * 2.); let top = (z.y * 0.55).max(600.).min(z.y - t * 2.); let mut wall = |c: Vec3, d: Vec3| s.cube("piece", m, Mat4::from_translation(c), d, tile);
+            wall(vec3(0., t / 2., 0.), vec3(z.x, t, z.z)); wall(vec3(0., z.y - t / 2., 0.), vec3(z.x, t, z.z)); for d in [-1., 1.] { wall(vec3(d * (h.x - t / 2.), h.y, 0.), vec3(t, z.y - t * 2., z.z)); let side = (z.x - t * 2. - door) / 2.; for e in [-1., 1.] { wall(vec3(e * (door / 2. + side / 2.), h.y, d * (h.z - t / 2.)), vec3(side, z.y - t * 2., t)); } wall(vec3(0., t + top + (z.y - t * 2. - top) / 2., d * (h.z - t / 2.)), vec3(door, z.y - t * 2. - top, t)); } }
         "Wall" => s.cube("piece", m, Mat4::from_translation(Vec3::Y * h.y), vec3(z.x, z.y, z.z.min(200.)), tile),
         "Floor" => sheet(&[vec2(-h.x, 0.), vec2(h.x, 0.)], [-h.z, h.z], false),
         "Half pipe" => sheet(&arc(-180., 0., 14, vec2(h.x, z.y), z.y), [-h.z, h.z], false),
@@ -523,7 +558,7 @@ mod tests {
             let open = |n: &str| Course::open(&dir.join(format!("{n}.szs"))).unwrap(); let (a, mut b) = (open(from), open(to));
             let m = mesh(&a, file).unwrap(); let theirs = Anims::load(&m.bres, &m.mdl.name); let sheet = |m: &Mesh, i: usize| { let x = m.mdl.matter(i).unwrap(); let t = m.bres.textures(); x.sheets.iter().map(|s| t.iter().find(|t| t.name == s.picture).map(|t| m.bres.image(t, &s.palette).unwrap().rgba)).collect::<Vec<_>>() };
             let mut l: Vec<usize> = (0..m.mdl.mats.len()).filter(|i| m.of_mat(*i).next().is_some()).collect(); l.sort_by_key(|i| theirs.slide_of(&m.mdl.mats[*i].block.name).is_none() && theirs.swap_of(&m.mdl.mats[*i].block.name).is_none() && theirs.tint_of(&m.mdl.mats[*i].block.name).is_none()); l.truncate(12);
-            let on = Chosen { faces: l.iter().flat_map(|i| m.of_mat(*i)).collect(), ground: Default::default() }; let h = lift(&a, file, &on).unwrap(); let mut size = 0;
+            let on = Chosen { faces: l.iter().flat_map(|i| m.of_mat(*i)).collect(), ..Default::default() }; let h = lift(&a, file, &on).unwrap(); let mut size = 0;
             for turn in 0..2 {
                 let t = mesh(&b, file).unwrap(); let before = t.mdl.mats.len(); let (t, twin) = put(&mut b, t, &h, Mat4::from_translation(vec3(0., 9000., 0.))).unwrap(); assert_eq!(twin.faces.len(), on.faces.len(), "{from}"); let ours = Anims::load(&t.bres, &t.mdl.name);
                 if turn == 1 { assert_eq!(t.mdl.mats.len(), before, "{from}: a second time nothing new is needed"); assert!(b.doc.files.get(file).unwrap().len() < size + size / 2); continue; } size = b.doc.files.get(file).unwrap().len();
@@ -538,7 +573,7 @@ mod tests {
     #[test]
     fn things_standing_on_a_piece_go_along() {
         let mut c = track(); let m = mesh(&c, "course_model.brres").unwrap();
-        let on = Chosen { faces: (0..m.faces.len() as u32).collect(), ground: (0..c.tris.len() as u32).collect() };
+        let on = Chosen { faces: (0..m.faces.len() as u32).collect(), ground: (0..c.tris.len() as u32).collect(), ..Default::default() };
         change(&mut c, m, &on, &Move { by: vec3(0., 500., 0.), ..Default::default() }, &With::default(), "up").unwrap();
         assert_eq!(get_vec(&c.doc.kmp.rows(b"GOBJ")[0], 4)[1], 650.);
     }

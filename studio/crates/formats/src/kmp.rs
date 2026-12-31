@@ -30,6 +30,8 @@ pub enum Kind {
     /// Links to other rows of a section, 0xFF meaning none.
     Links(&'static str),
     Pick(&'static [(i32, &'static str)]),
+    /// Any number of these, each with its bit. Bits that have no name stay as they are.
+    Flags(&'static [(i32, &'static str)]),
 }
 use Kind::*;
 #[derive(Clone, Copy, Debug)]
@@ -100,15 +102,15 @@ pub fn fields(tag: &[u8; 4]) -> &'static [Field] {
         b"ENPT" => &const { [
             POS,
             f(12, F32, "Width", "How far CPU drivers may stray from the line. Typical: 10 to 50."),
-            f(16, Pick(&[(0, "Nothing special"), (1, "Needs a mushroom"), (2, "Use a mushroom"), (3, "Allow a wheelie"), (4, "End a wheelie")]), "CPU action", "What computer drivers do here. \"Needs a mushroom\" keeps them off a shortcut unless they hold one."),
-            f(18, Pick(&[(0, "Drift allowed"), (1, "Don't start a drift"), (2, "Never drift")]), "Drifting", "Whether computer drivers may drift here."),
+            f(16, Pick(&[(0, "Nothing special"), (1, "Needs a mushroom"), (2, "Use a mushroom"), (3, "Allow a wheelie"), (4, "End a wheelie"), (5, "Don't drop below speed 70")]), "CPU action", "What computer drivers do here. \"Needs a mushroom\" keeps them off a shortcut unless they hold one. The last one was made for a tournament in Bowser's Castle."),
+            f(18, Pick(&[(0, "As they like"), (1, "End the drift"), (2, "Never drift"), (3, "Keep drifting")]), "Drifting", "Whether computer drivers drift here."),
             a(19, U8, "Path flag", "Low-level path finding value. Normally 0."),
         ] },
         b"ITPT" => &const { [
             POS,
             f(12, F32, "Width", "How far a Bullet Bill may stray from the line."),
-            f(16, Pick(&[(0, "Follow the ground"), (1, "No gravity"), (2, "Ignore gravity, drop down")]), "Gravity", "How Bullet Bills handle height here. Turn gravity off over jumps and gaps."),
-            f(18, Pick(&[(0, "Normal"), (1, "Bullet Bill can't stop"), (2, "Low priority"), (3, "Can't stop, low priority")]), "Rules", "Keep Bullet Bills from ending over a gap, or make this branch the less likely one."),
+            f(16, Pick(&[(0, "Follow the ground"), (1, "Keep the height"), (2, "Drop down"), (3, "Sink towards the next point")]), "Gravity", "How Bullet Bills handle height here. Turn gravity off over jumps and gaps."),
+            f(18, Pick(&[(0, "Normal"), (1, "Bullet Bill can't end"), (10, "Shells pass over it"), (11, "Both")]), "Rules", "Keep Bullet Bills from ending over a gap, or keep homing shells from joining the path here, as in the dead end of a shortcut."),
         ] },
         b"ENPH" | b"ITPH" | b"CKPH" => &const { GROUP },
         b"CKPT" => &const { [
@@ -125,15 +127,15 @@ pub fn fields(tag: &[u8; 4]) -> &'static [Field] {
             f(28, Vec3, "Size", "1 is normal. Collision doesn't grow with every object."),
             f(40, I16, "Route", "The route it moves along, or -1 for none."),
             a(0, U16, "Object number", "The game's number for this kind of object."),
-            a(2, U16, "Extension", "Used by modded games to show objects only under chosen conditions. 0 otherwise."),
-            f(58, Pick(&[(0, "Never"), (1, "1 player"), (2, "2 players"), (3, "1 and 2 players"), (4, "3 and 4 players"), (5, "1, 3 and 4 players"), (6, "2, 3 and 4 players"), (7, "Always"), (63, "Always, in every mode")]), "Appears with", "Which split-screen sizes show this object. Hiding decoration in 3 and 4 player games keeps them smooth."),
+            a(2, U16, "Extension", "The number of the object's condition. Easier to set under \"Appears when\"."),
+            f(58, Flags(&[(1, "1 player"), (2, "2 players"), (4, "3 or 4 players")]), "Appears with", "Which split-screen sizes show this object. Hiding decoration in 3 and 4 player games keeps them smooth."),
         ] },
         b"AREA" => &const { [
             f(4, Vec3, "Position", "Middle of the bottom of the area."),
             f(16, Vec3, "Rotation", "Degrees around each axis."),
             f(28, Vec3, "Size", "1 is 10,000 units wide."),
             f(0, Pick(&[(0, "Box"), (1, "Cylinder")]), "Shape", "Shape of the area."),
-            f(1, Pick(&[(0, "Replay camera"), (1, "Environment effect"), (2, "Fog"), (3, "Moving road"), (4, "Force CPU recalculation"), (5, "Minimap control"), (6, "Bloom and light"), (7, "Boo group"), (8, "Object group"), (9, "Object group, off"), (10, "Fall boundary")]), "Does what", "What happens while a kart or camera is inside."),
+            f(1, Pick(&[(0, "Replay camera"), (1, "Environment effect"), (2, "Fog"), (3, "Moving road"), (4, "Force CPU recalculation"), (5, "Minimap control"), (6, "Bloom and light"), (7, "Boo group"), (8, "Object group"), (9, "Object group, off"), (10, "Fall boundary"), (11, "Unknown, only in mods")]), "Does what", "What happens while a kart or camera is inside."),
             f(2, I8, "Camera", "Camera switched on here, for replay camera areas. -1 for none."),
             f(3, U8, "Priority", "Where areas overlap, the higher number wins."),
             f(40, U16, "Setting 1", "Depends on what the area does: fog entry, bloom entry, moving road speed, group number or effect kind."),
@@ -173,13 +175,13 @@ pub fn fields(tag: &[u8; 4]) -> &'static [Field] {
         ] },
         b"MSPT" => &const { [POS, TURN, a(24, U16, "Number", "Should match its place in the list."), a(26, U16, "Extra", "Normally 0.")] },
         b"STGI" => &const { [
-            f(0, U8, "Laps", "1 to 9. Play and distributions of this studio use it. The plain game always runs 3."),
+            f(0, U8, "Laps", "1 to 127, the most the game can count. Races and distributions of this studio use it. The plain game always runs 3."),
             f(1, Pick(&[(0, "Left"), (1, "Right")]), "First place starts", "Side of the grid where the leader starts."),
             f(2, Pick(&[(0, "Normal"), (1, "Closer together")]), "Starting gap", "How far apart karts line up."),
             f(3, Pick(YES), "Lens flare flashes", "Whether the sun's glare flickers."),
             f(5, Rgb, "Lens flare colour", "Colour of the sun's glare."),
             f(8, U8, "Lens flare strength", "0 is invisible, 75 is normal, 255 is full."),
-            f(10, F16Top, "Speed", "Speed of every kart on this track; 0 or 1 is normal. Only modded games use it."),
+            f(10, F16Top, "Speed", "How fast everyone is on this track: 1.5 is half as fast again, 0 or 1 is normal. Races and distributions of this studio use it, and so do LE-CODE and Pulsar. The plain game doesn't."),
             a(4, U8, "Unused", "Normally 0."),
             a(9, U8, "Unused 2", "Normally 0."),
         ] },
@@ -239,7 +241,7 @@ impl Field {
             Flat => 8,
             Rgb => 3,
             Links(_) => 6,
-            Pick(_) => match (tag, self.at) {
+            Pick(_) | Flags(_) => match (tag, self.at) {
                 (b"ENPT", 16) | (b"ITPT", _) | (b"GOBJ", _) | (b"CNPT", _) => 2,
                 _ => 1,
             },
@@ -275,18 +277,21 @@ impl Kmp {
         }
         let mut sections = vec![];
         let mut end = head;
-        for (i, &s) in starts.iter().enumerate() {
+        for &s in &starts {
             let tag: [u8; 4] = cut(b, s, 4)?.try_into().unwrap();
             let (count, extra) = (u16_at(b, s + 4)?, u16_at(b, s + 6)? as u16);
-            let stop = starts.get(i + 1).copied().unwrap_or(b.len());
+            // some tools list the sections in another order than they lie in the file
+            let stop = starts.iter().copied().filter(|x| *x > s).min().unwrap_or(b.len());
             let mut at = s + 8;
             // some tracks announce rows that aren't in the file
-            let count = if at >= stop { 0 } else { count };
+            let mut count = if at >= stop { 0 } else { count };
             let mut rows = vec![];
             // old files have shorter rows in some sections
             let mut size = row_size(&tag).unwrap_or(0);
             if count > 0 && size > 0 && at + size * count > stop {
-                size = stop.saturating_sub(at) / count;
+                let room = stop.saturating_sub(at);
+                // or they have one row less than they say
+                if room % count == 0 || room < size { size = room / count; } else { count = room / size; }
             }
             for _ in 0..count {
                 if &tag == b"POTI" {
@@ -297,7 +302,7 @@ impl Kmp {
                 rows.push(cut(b, at, size)?.to_vec());
                 at += size;
             }
-            end = at;
+            end = end.max(at);
             sections.push(Section { tag, extra, rows });
         }
         Ok(Self { version, sections, tail: b.get(end..).unwrap_or_default().to_vec() })
@@ -381,4 +386,31 @@ pub fn check(k: &Kmp, has_file: &dyn Fn(&str) -> bool) -> Vec<Problem> {
         }
     }
     out
+}
+/// In an arena, computer drivers choose their way at crossings: groups of one point that nothing leads to. A crossing
+/// has a bit for each of its ways, from bit 6 on, that says whether the way is entered from its far end. Without them
+/// drivers go into those ways backwards and stop. Answers with the crossings whose bits don't fit, and what fits.
+pub fn crossings(k: &Kmp) -> Vec<(usize, u16)> {
+    let l = k.rows(b"ENPH"); if k.rows(b"KTPT").len() < 2 || !k.rows(b"CKPT").is_empty() { return vec![]; }
+    l.iter().enumerate().filter(|(_, r)| r.len() == 16 && r[1] == 1 && r[2..8].iter().all(|x| *x == 255)).filter_map(|(i, r)| {
+        let old = get_u16(r, 14); if old & 63 != 0 { return None; } let mut new = old;
+        for (j, e) in r[8..14].iter().enumerate() { let Some(e) = l.get(*e as usize).filter(|e| e.len() == 16) else { continue }; let (start, end) = (e[2..8].contains(&(i as u8)), e[8..14].contains(&(i as u8))); if start != end { new = new & !(64 << j) | if end { 64 << j } else { 0 }; } }
+        (new != old).then_some((i, new))
+    }).collect()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn crossings_say_which_end_of_a_way_they_are_at() {
+        let mut k = Kmp::new(); k.rows_mut(b"KTPT").extend([vec![0; 28], vec![0; 28]]); let row = |len: u8, from: &[u8], to: &[u8]| { let mut r = vec![255; 16]; r[0] = 0; r[1] = len; r[2..2 + from.len()].copy_from_slice(from); r[8..8 + to.len()].copy_from_slice(to); r[14] = 0; r[15] = 0; r };
+        // two crossings joined by two ways, one each way round
+        k.rows_mut(b"ENPH").extend([row(1, &[], &[2, 3]), row(1, &[], &[2, 3]), row(2, &[0], &[1]), row(2, &[1], &[0])]);
+        assert_eq!(crossings(&k), [(0, 128), (1, 64)]); for (i, v) in crossings(&k) { set_u16(&mut k.rows_mut(b"ENPH")[i], 14, v); } assert!(crossings(&k).is_empty());
+    }
+    #[test]
+    fn sections_are_found_in_any_order() {
+        let mut k = Kmp::new(); k.rows_mut(b"KTPT").push(vec![7; 28]); k.rows_mut(b"GOBJ").push(vec![9; 60]); k.rows_mut(b"STGI").push(vec![3, 0, 0, 0, 0, 1, 2, 3, 4, 0, 0, 0]); k.sections.swap(0, 7); k.sections.swap(3, 12);
+        let b = k.write(); let n = Kmp::parse(&b).unwrap(); for t in [b"KTPT", b"GOBJ", b"STGI"] { assert_eq!(n.rows(t), k.rows(t)); } assert_eq!(n.write(), b);
+    }
 }

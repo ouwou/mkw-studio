@@ -26,13 +26,13 @@ pub fn section(n: &str) -> Res<Tag> {
     let l = n.to_lowercase(); if let Some(t) = TAGS.iter().find(|t| t.eq_ignore_ascii_case(n.as_bytes())) { return Ok(**t); }
     let same = |t: &&&Tag| kmp::about(t).0.to_lowercase(); TAGS.iter().find(|t| same(t) == l).or_else(|| TAGS.iter().find(|t| same(t).trim_end_matches('s') == l.trim_end_matches('s'))).or_else(|| TAGS.iter().find(|t| same(t).starts_with(&l))).map(|t| **t).ok_or_else(|| format!("There's no section \"{n}\". There are: {SECTIONS}."))
 }
-fn kind(f: &Field) -> Value { match f.kind { Kind::U8 => json!("0 to 255"), Kind::I8 => json!("-128 to 127"), Kind::U16 => json!("0 to 65535"), Kind::I16 => json!("-32768 to 32767"), Kind::F32 | Kind::F16Top => json!("number"), Kind::Vec3 => json!("[x, y, z]"), Kind::Flat => json!("[x, z]"), Kind::Rgb => json!("colour, #rrggbb"), Kind::Links(_) => json!("list of numbers, up to 6"), Kind::Pick(l) => Value::Object(l.iter().map(|(n, t)| (n.to_string(), json!(t))).collect()) } }
+fn kind(f: &Field) -> Value { match f.kind { Kind::U8 => json!("0 to 255"), Kind::I8 => json!("-128 to 127"), Kind::U16 => json!("0 to 65535"), Kind::I16 => json!("-32768 to 32767"), Kind::F32 | Kind::F16Top => json!("number"), Kind::Vec3 => json!("[x, y, z]"), Kind::Flat => json!("[x, z]"), Kind::Rgb => json!("colour, #rrggbb"), Kind::Links(_) => json!("list of numbers, up to 6"), Kind::Flags(l) => json!(format!("list of: {}", l.iter().map(|x| x.1).collect::<Vec<_>>().join(", "))), Kind::Pick(l) => Value::Object(l.iter().map(|(n, t)| (n.to_string(), json!(t))).collect()) } }
 pub fn describe(l: &[Field]) -> Value { l.iter().map(|f| json!({"name": f.name, "value": kind(f), "help": f.help, "advanced": f.advanced})).collect() }
 /// The value of a field as an assistant reads it.
 pub fn read(f: &Field, tag: &Tag, r: &[u8]) -> Value {
     if f.at >= r.len() { return Value::Null; } match f.kind {
         Kind::F32 => round(get_f32(r, f.at)), Kind::F16Top => round(f32::from_bits((get_u16(r, f.at) as u32) << 16)), Kind::Vec3 => place(get_vec(r, f.at)), Kind::Flat => json!([round(get_f32(r, f.at)), round(get_f32(r, f.at + 4))]), Kind::Rgb => hex(&r[f.at..f.at + 3]).into(),
-        Kind::Links(_) => r[f.at..f.at + 6].iter().filter(|x| **x != 255).map(|x| json!(x)).collect(), Kind::Pick(l) => { let v = f.int(tag, r); l.iter().find(|x| x.0 == v).map_or(json!(v), |x| json!(x.1)) } _ => json!(f.int(tag, r)),
+        Kind::Links(_) => r[f.at..f.at + 6].iter().filter(|x| **x != 255).map(|x| json!(x)).collect(), Kind::Flags(l) => { let v = f.int(tag, r); l.iter().filter(|x| x.0 & v != 0).map(|x| json!(x.1)).collect() } Kind::Pick(l) => { let v = f.int(tag, r); l.iter().find(|x| x.0 == v).map_or(json!(v), |x| json!(x.1)) } _ => json!(f.int(tag, r)),
     }
 }
 pub fn write(f: &Field, tag: &Tag, r: &mut [u8], v: &Value) -> Res<()> {
@@ -42,6 +42,10 @@ pub fn write(f: &Field, tag: &Tag, r: &mut [u8], v: &Value) -> Res<()> {
         Kind::F32 => set_f32(r, f.at, n()? as f32), Kind::F16Top => set_u16(r, f.at, ((n()? as f32).to_bits() >> 16) as u16), Kind::Vec3 => set_vec(r, f.at, v3(v).map_err(|e| format!("\"{}\": {e}", f.name))?.into()),
         Kind::Flat => { let l: Vec<f32> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).map(|x| x as f32).collect(); let (x, z) = match l[..] { [x, z] => (x, z), [x, _, z] => (x, z), _ => return Err(format!("\"{}\" should be [x, z].", f.name)) }; set_f32(r, f.at, x); set_f32(r, f.at + 4, z); }
         Kind::Rgb => r[f.at..f.at + 3].copy_from_slice(&colour(v)?), Kind::Links(_) => { let l: Vec<u8> = v.as_array().map(|l| l.iter().filter_map(Value::as_u64).map(|x| x as u8).collect()).or_else(|| Some(vec![v.as_u64()? as u8])).ok_or_else(|| format!("\"{}\" should be a list of numbers.", f.name))?; if l.len() > 6 { return Err(format!("\"{}\" takes six numbers at most.", f.name)); } r[f.at..f.at + 6].fill(255); r[f.at..f.at + l.len()].copy_from_slice(&l); }
+        Kind::Flags(l) => {
+            let all = l.iter().fold(0, |a, x| a | x.0); let old = f.int(tag, r); let one = |s: &str| match s.to_lowercase().as_str() { "always" | "all" => Ok(all), "never" | "none" => Ok(0), s => l.iter().find(|x| x.1.eq_ignore_ascii_case(s)).map(|x| x.0).ok_or_else(|| format!("\"{}\" can't be \"{s}\". Use a list of: {}.", f.name, l.iter().map(|x| x.1).collect::<Vec<_>>().join(", "))) };
+            let x = match v { Value::Array(a) => { let mut n = old & !all; for s in a { n |= one(s.as_str().unwrap_or("?"))?; } n } Value::String(s) if s.parse::<i32>().is_err() => old & !all | one(s)?, _ => n()? as i32 }; f.set_int(tag, r, x);
+        }
         Kind::Pick(l) => { let x = match v.as_str() { Some(s) if s.parse::<i32>().is_err() => l.iter().find(|x| x.1.eq_ignore_ascii_case(s)).map(|x| x.0).ok_or_else(|| format!("\"{}\" can't be \"{s}\". Use one of: {}.", f.name, l.iter().map(|x| x.1).collect::<Vec<_>>().join(", ")))?, _ => n()? as i32 }; f.set_int(tag, r, x); }
         _ => { let x = n()?; let (lo, hi) = match f.kind { Kind::U8 => (-1., 255.), Kind::I8 => (-128., 255.), Kind::U16 => (-1., 65535.), _ => (-32768., 65535.) }; if !(lo..=hi).contains(&x) { return Err(format!("\"{}\" goes from {lo} to {hi}.", f.name)); } f.set_int(tag, r, x as i32); }
     } Ok(())
@@ -105,7 +109,7 @@ fn path_set(d: &mut Desk, a: A) -> Res<Out> {
 }
 
 // ---- objects
-fn which(v: &Value) -> Res<u16> {
+pub fn which(v: &Value) -> Res<u16> {
     if let Some(n) = v.as_u64() { return if objects::get(n as u16).is_some() { Ok(n as u16) } else { Err(format!("There's no object {n}.")) }; } let n = v.as_str().ok_or("\"object\" should be a number or a name.")?; if let Ok(n) = n.parse::<u64>() { return which(&json!(n)); }
     let mut l: Vec<(&u16, &objects::Object)> = objects::ALL.iter().filter(|o| o.1.label.eq_ignore_ascii_case(n) || o.1.name.eq_ignore_ascii_case(n)).collect(); if l.is_empty() { l = objects::ALL.iter().filter(|o| fits(Some(n), &o.1.label)).collect(); }
     match l[..] { [] => Err(format!("There's no object called \"{n}\". Search with object_find.")), [o] => Ok(*o.0), _ => Err(format!("\"{n}\" could be: {}. Give the number.", l.iter().take(12).map(|o| format!("{} ({})", o.1.label, o.0)).collect::<Vec<_>>().join(", "))) }

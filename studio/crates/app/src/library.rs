@@ -115,7 +115,7 @@ impl Library {
                 if todo.is_empty() { let Ok(x) = rx.recv() else { return }; todo.push(x); }
                 todo.extend(rx.try_iter());
                 let (track, png) = todo.pop().unwrap();
-                let fresh = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
+                let fresh = crate::vfs::changed;
                 let mut img = if fresh(&png) >= fresh(&track) { image::open(&png).ok().map(|i| i.to_rgba8()) } else { None };
                 if img.is_none() {
                     if r.is_none() { r = Renderer::headless().ok(); }
@@ -206,7 +206,9 @@ impl App {
             if primary(ui, &format!("{}  Import tracks", ic::PLUS)).on_hover_text("Copies track files into your library folder").clicked()
                 && let Some(f) = rfd::FileDialog::new().add_filter("Mario Kart Wii tracks", &["szs", "wbz", "wlz", "wu8"]).pick_files() { self.import(&ctx, &f); }
             if wide(ui, &format!("{}  Add a folder or pack", ic::FOLDER_PLUS)).on_hover_text("Shows every track of a folder or a whole distribution, with its names. Nothing in it is copied or changed").clicked()
-                && let Some(d) = rfd::FileDialog::new().pick_folder() { self.set.sources.push(d); _ = self.set.save(); self.lib.refresh(&ctx, &root, &self.set.sources); }
+                && let Some(d) = rfd::FileDialog::new().pick_folder() { self.add_source(&ctx, d); }
+            if wide(ui, &format!("{}  Add a zip", ic::FILE_ZIP)).on_hover_text("Shows the tracks in a zipped pack or mod. It stays zipped. Zips inside added folders are found by themselves").clicked()
+                && let Some(l) = rfd::FileDialog::new().add_filter("Zipped packs", &["zip"]).pick_files() { for f in l { self.add_source(&ctx, f); } }
             head(ui, "Folders");
             let mut n = vec![0usize; self.set.sources.len() + 1];
             self.lib.all.iter().for_each(|t| if let Some(c) = n.get_mut(t.pack) { *c += 1; });
@@ -291,6 +293,11 @@ impl App {
             });
         });
     }
+    /// Shows the tracks of a folder or zip too.
+    pub fn add_source(&mut self, ctx: &egui::Context, d: PathBuf) {
+        if !self.set.sources.contains(&d) { self.set.sources.push(d); _ = self.set.save(); }
+        self.lib.refresh(ctx, &self.set.library.clone(), &self.set.sources);
+    }
     pub fn import(&mut self, ctx: &egui::Context, files: &[PathBuf]) {
         let dir = self.set.library.join("tracks");
         _ = std::fs::create_dir_all(&dir);
@@ -299,7 +306,7 @@ impl App {
             let to = dir.join(f.file_name().unwrap_or_default());
             if let Err(e) = Course::open(f) { bad.push(format!("{}: {e}", label(f))); continue; }
             if to.exists() { bad.push(format!("{} is already in your library", label(f))); continue; }
-            match std::fs::copy(f, &to) { Ok(_) => n += 1, Err(e) => bad.push(format!("{}: {e}", label(f))) }
+            match crate::vfs::read(f).and_then(|b| std::fs::write(&to, b)) { Ok(_) => n += 1, Err(e) => bad.push(format!("{}: {e}", label(f))) }
         }
         self.lib.refresh(ctx, &self.set.library.clone(), &self.set.sources);
         self.page = Page::Library;

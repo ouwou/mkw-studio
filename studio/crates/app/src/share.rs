@@ -17,6 +17,8 @@ fn why(p: &Path) -> impl Fn(std::io::Error) -> String + '_ { move |e| format!("{
 pub struct Opened { pub file: PathBuf, pub name: String, pub tracks: usize, pub files: usize, /** What couldn't be taken over, in plain words. */ pub notes: Vec<String> }
 pub fn is_package(p: &Path) -> bool { p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) }
 /// Is this folder a mod, rather than a folder of tracks?
+/// Whether a .zip holds a mod, going by the names in it, and not only tracks.
+pub fn is_mod_package(p: &Path) -> bool { let Ok(f) = std::fs::File::open(p) else { return true }; zip::ZipArchive::new(std::io::BufReader::new(f)).map_or(true, |z| z.file_names().any(|n| { let n = n.to_lowercase(); n.ends_with(".xml") || n.ends_with("config.pul") || n.ends_with("main.dol") || n.ends_with("staticr.rel") })) }
 pub fn is_mod(p: &Path) -> bool { p.is_dir() && find(p).is_some() }
 /// The folder of a build made by the studio, or the list for Riivolution.
 enum Found { Studio(PathBuf), List(Vec<PathBuf>) }
@@ -92,7 +94,7 @@ pub fn open(from: &Path, library: &Path, game: &Path, p: &Progress) -> Res<Opene
         // tracks get their names back as file names
         let made: Vec<Option<Entry>> = rows.0.iter().map(|r| { p.done.fetch_add(1, Relaxed); let f = base.join(format!("t/{:04}.szs", r.file)); let copy = |f: &Path, kind: &str, end: &str, used: &mut BTreeSet<String>| -> Res<PathBuf> { let mut n = dist::folder(&r.name); let mut i = 2; while !used.insert(format!("{kind}/{}", n.to_lowercase())) { n = format!("{} {i}", dist::folder(&r.name)); i += 1; } let to = place(kind).join(format!("{n}.{end}")); std::fs::create_dir_all(to.parent().unwrap()).map_err(why(&to))?; std::fs::copy(f, &to).map_err(why(f))?; Ok(to) };
             let to = match copy(&f, "tracks", "szs", &mut used) { Ok(t) => t, Err(e) => { notes.push(format!("{} is missing: {e}", r.name)); return None; } }; let k = std::fs::read(&to).ok().and_then(|b| Archive::parse(&b).ok()).and_then(|a| Kmp::parse(a.get("course.kmp")?).ok());
-            let (slot, laps) = k.map_or((r.slot, r.laps), |k| (if dist::slot_for(&k) == r.slot { AUTO } else { r.slot }, if k.rows(b"STGI").first().map_or(3, |x| x[0]).clamp(1, 9) == r.laps { 0 } else { r.laps }));
+            let (slot, laps) = k.map_or((r.slot, r.laps), |k| (if dist::slot_for(&k) == r.slot { AUTO } else { r.slot }, if k.rows(b"STGI").first().map_or(3, |x| x[0]).clamp(1, 127) == r.laps { 0 } else { r.laps }));
             let music = if r.flags & 1 > 0 { copy(&base.join(format!("m/{:04}.brstm", r.song)), "songs", "brstm", &mut used).ok() } else { None }; if r.flags & 3 == 1 { d.steady = true; }
             Some(Entry { file: to, name: r.name.clone(), by: r.by.clone(), tags: r.tags.split(", ").filter(|t| !t.is_empty()).map(str::to_owned).collect(), slot, laps, music, coins: r.flags & 8 > 0 }) }).collect();
         d.cups = rows.1.iter().map(|(n, l)| Cup { name: n.clone(), tracks: l.iter().filter_map(|i| made.get(*i as usize)?.clone()).collect() }).collect(); d.start = rows.2.clone();
@@ -132,7 +134,7 @@ fn settle(own: &Path, at: &str, old: &Archive, new: &Archive) -> Res<()> { let l
 const START: &str = include_str!("../assets/start.ps1");
 /// Files of a build that belong into a package, with their place in it.
 fn parts(built: &Path) -> Vec<(String, PathBuf)> {
-    let mut out = vec![]; for f in ["mod.xml", "pack.bin", "engine.bin", "StaticR.rel", "letters.txt"] { let p = built.join(f); if p.is_file() { out.push((f.to_owned(), p)); } }
+    let mut out = vec![]; for f in ["mod.xml", "pack.bin", "engine.bin", "StaticR.rel", "letters.txt", "mods.bin"] { let p = built.join(f); if p.is_file() { out.push((f.to_owned(), p)); } }
     fn walk(root: &Path, d: &Path, out: &mut Vec<(String, PathBuf)>) { for e in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if p.is_dir() { walk(root, &p, out); } else { out.push((p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), p)); } } } for d in ["t", "p", "m", "x"] { walk(built, &built.join(d), &mut out); } out.sort(); out
 }
 /// A short sign that is the same for everybody who has exactly this version.

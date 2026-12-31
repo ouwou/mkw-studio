@@ -43,6 +43,8 @@ const CUP: u32 = 0x1_0000;
 const TRACK: u32 = 0x2_0000;
 const BY: u32 = 0x3_0000;
 const COMMON: u32 = 0x2_8000;
+/// More cups than this, and the numbers of the names run into each other.
+const MOST: usize = 0x1000;
 fn be16(b: &[u8], at: usize) -> Result<u16> { b.get(at..at + 2).map(|x| u16::from_be_bytes([x[0], x[1]])).ok_or_else(|| "The settings of this mod end too early.".into()) }
 fn cups_names(c: &[Cup]) -> Vec<String> { c.iter().flat_map(|c| &c.tracks).map(|t| t.name.clone()).collect() }
 pub fn crc32(b: &[u8]) -> u32 {
@@ -56,7 +58,7 @@ impl Config {
         let version = be32(b, 4)?; if !(2..=3).contains(&version) { return Err(format!("This mod was made with a version of Pulsar the studio doesn't know ({}).", version as i32)); }
         let (info, cups, texts) = (be32(b, 8)? as usize, be32(b, 12)? as usize, be32(b, 16)? as usize);
         let name = b.get(20..info).ok_or_else(bad)?; let folder = String::from_utf8_lossy(name.split(|c| *c == 0).next().unwrap_or_default()).into_owned();
-        let c = b.get(cups..texts).filter(|c| c.starts_with(b"CUPS")).ok_or_else(bad)?; let n = be16(c, 12)? as usize; if be32(c, 4)? != version || n > 0x400 { return Err(bad()); }
+        let c = b.get(cups..texts).filter(|c| c.starts_with(b"CUPS")).ok_or_else(bad)?; let n = be16(c, 12)? as usize; if be32(c, 4)? != version || n > MOST { return Err(bad()); }
         let (first, step, more) = if version == 2 { (24, 6, 0) } else { (28, 8, be32(c, 24)? as usize) };
         // an odd number of cups is made even with the first cup once again
         let all = n.next_multiple_of(2) * 4; if c.len() < first + all * step + more * 2 + n * 8 { return Err(bad()); }
@@ -83,7 +85,8 @@ impl Config {
     pub fn set_icons(&mut self, n: usize) { if let Some(x) = self.info.get_mut(37..39) { x.copy_from_slice(&(n as u16).to_be_bytes()); } }
     pub fn tracks(&self) -> impl Iterator<Item = &Track> { self.cups.iter().flat_map(|c| &c.tracks) }
     pub fn write(&self) -> Result<Vec<u8>> {
-        let n = self.cups.len(); if n == 0 || n > 0x400 { return Err("A mod needs between 1 and 1024 cups.".into()); }
+        let n = self.cups.len(); if n == 0 || n > MOST { return Err(format!("A mod needs between 1 and {MOST} cups.")); }
+        if n > 0x400 && let Some(t) = self.tracks().find(|t| !t.variants.is_empty()) { return Err(format!("{} has other versions. A mod with more than 1,024 cups has no numbers left for them.", t.name)); }
         if let Some(c) = self.cups.iter().find(|c| c.tracks.len() != 4) { return Err(format!("{} has {} tracks. Every cup needs exactly four.", crate::bmg::plain(&c.name), c.tracks.len())); }
         let mut words = self.texts.clone(); let style = words.list.iter().find(|m| m.id >> 16 == 2).or(words.list.first()).map_or(vec![1, 0, 0, 0], |m| m.style.clone());
         let ours = |id: u32| (CUP..CUP + 0x1000).contains(&id) || (TRACK..BY + 0x1_0000).contains(&id); words.list.retain(|m| !ours(m.id));

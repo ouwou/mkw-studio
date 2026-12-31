@@ -64,7 +64,7 @@ impl Diffs { pub fn none(&self) -> bool { self.rows.is_empty() && self.built.is_
 fn place(k: &Kmp, tag: Tag, row: usize) -> Option<Vec3> { let r = k.rows(&tag).get(row)?; if &tag == b"CKPT" { let y = k.rows(b"JGPT").get(r[16] as usize).map_or(0., |j| get_f32(j, 4)); return Some(Vec3::new((get_f32(r, 0) + get_f32(r, 8)) / 2., y, (get_f32(r, 4) + get_f32(r, 12)) / 2.)); } let a = at_of(Pick { tag, row, pt: 0 })?; (r.len() >= a + 12).then(|| get_vec(r, a).into()) }
 fn differing(tag: &Tag, a: &[u8], b: &[u8]) -> Vec<&'static str> {
     let wide = |k: &Kind| match k { Kind::U8 | Kind::I8 => 1, Kind::U16 | Kind::I16 | Kind::F16Top => 2, Kind::Vec3 => 12, Kind::Flat => 8, Kind::Rgb => 3, Kind::Links(_) => 6, _ => 4 };
-    let mut l: Vec<&'static str> = fields(tag).iter().filter(|f| { let e = f.at + if matches!(f.kind, Kind::Pick(_)) { f.width(tag) } else { wide(&f.kind) }; a.get(f.at..e) != b.get(f.at..e) }).map(|f| f.name).collect(); if l.is_empty() { l.push(if tag == b"GOBJ" { "Settings" } else if tag == b"POTI" { "Points" } else { "Values" }); } l.dedup(); l
+    let mut l: Vec<&'static str> = fields(tag).iter().filter(|f| { let e = f.at + if matches!(f.kind, Kind::Pick(_) | Kind::Flags(_)) { f.width(tag) } else { wide(&f.kind) }; a.get(f.at..e) != b.get(f.at..e) }).map(|f| f.name).collect(); if l.is_empty() { l.push(if tag == b"GOBJ" { "Settings" } else if tag == b"POTI" { "Points" } else { "Values" }); } l.dedup(); l
 }
 pub fn compare(old: &Archive, new: &Archive) -> Res<Diffs> {
     let mut d = Diffs::default(); let kmp = |a: &Archive| Kmp::parse(a.get("course.kmp").ok_or("This version has no course.kmp.")?); let (a, b) = (kmp(old)?, kmp(new)?);

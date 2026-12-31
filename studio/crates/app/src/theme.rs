@@ -179,12 +179,14 @@ pub fn slide(ui: &mut Ui, label: &str, v: &mut f32, r: std::ops::RangeInclusive<
     let span = r.end() - r.start();
     let mut out = None;
     row(ui, label, |ui| {
-        // "#" marks a count
-        let dec = if unit == "#" { 0 } else if span <= 4. { 2 } else if span < 30. { 1 } else { 0 };
-        let suffix = if unit.is_empty() || unit == "#" { String::new() } else { format!(" {unit}") };
-        let a = ui.add_sized(vec2(66., 26.), egui::DragValue::new(v).range(r.clone()).suffix(suffix).fixed_decimals(dec).speed(span / 300.));
+        // "#" marks a number with nothing beyond its ends, "n" a count. All others may be typed beyond what the bar covers
+        let (lo, hi) = (*r.start(), *r.end()); let hard = unit == "#" || unit == "%" || lo > hi || lo == 0. && hi <= 1. || unit.is_empty() && span <= 2.;
+        let free = if hard { r.clone() } else { (if lo < 0. { f32::NEG_INFINITY } else { lo * 0.1 })..=f32::INFINITY };
+        let dec = if unit == "#" || unit == "n" { 0 } else if span <= 4. { 2 } else if span < 30. { 1 } else { 0 };
+        let suffix = if unit.is_empty() || unit == "#" || unit == "n" { String::new() } else { format!(" {unit}") };
+        let a = ui.add_sized(vec2(66., 26.), egui::DragValue::new(v).range(free).suffix(suffix).fixed_decimals(dec).speed(span / 300.));
         ui.spacing_mut().slider_width = (ui.available_width() - 4.).clamp(40., 126.);
-        let b = ui.add(egui::Slider::new(v, r).show_value(false));
+        let b = ui.add(egui::Slider::new(v, r).clamping(if hard { egui::SliderClamping::Always } else { egui::SliderClamping::Edits }).show_value(false));
         out = Some(a.union(b));
     });
     out.unwrap()

@@ -11,6 +11,7 @@ path = "src/main.rs"
 mkw-formats.workspace = true
 mkw-models.workspace = true
 mkw-audio.workspace = true
+mkw-modkit.workspace = true
 glam.workspace = true
 rayon.workspace = true
 serde.workspace = true

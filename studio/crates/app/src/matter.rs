@@ -63,7 +63,7 @@ impl App {
             head(ui, "Depth"); switch(ui, "Hidden behind other things", &mut m.depth); switch(ui, "Hides things behind it", &mut m.depth_write); row(ui, "Seen where it is", |ui| choice(ui, "depth", &mut m.depth_kind, &["never", "nearer", "as near", "nearer or as near", "further", "elsewhere", "further or as near", "always"])); switch(ui, "Depth before holes", &mut m.early);
         });
         egui::CollapsingHeader::new(RichText::new("Light and colours").font(bold(14.))).show(ui, |ui| {
-            let mut l = m.lights as f32; slide(ui, "Set of lights", &mut l, -1.0..=7.0, "").on_hover_text("-1 is none. Set 0 is what falls on karts"); m.lights = l.round() as i8; switch(ui, "Lit by lights", &mut m.lit[0]); switch(ui, "Takes the colours of its points", &mut m.points[0]); tint(ui, "Own colour", &mut m.own[0]); tint(ui, "Light from everywhere", &mut m.around[0]); for i in 0..4 { tint(ui, &format!("Constant {}", i + 1), &mut m.constants[i]); }
+            let mut l = m.lights as f32; slide(ui, "Set of lights", &mut l, -1.0..=7.0, "#").on_hover_text("-1 is none. Set 0 is what falls on karts"); m.lights = l.round() as i8; switch(ui, "Lit by lights", &mut m.lit[0]); switch(ui, "Takes the colours of its points", &mut m.points[0]); tint(ui, "Own colour", &mut m.own[0]); tint(ui, "Light from everywhere", &mut m.around[0]); for i in 0..4 { tint(ui, &format!("Constant {}", i + 1), &mut m.constants[i]); }
             for i in 0..3 { let s = &mut m.stores[i]; let mut c = s.map(|v| v.clamp(0, 255) as u8); let was = c; tint(ui, &format!("Store {}", i + 1), &mut c); if c != was { *s = c.map(i16::from); } }
         });
         egui::CollapsingHeader::new(RichText::new("Where the pictures lie").font(bold(14.))).show(ui, |ui| {

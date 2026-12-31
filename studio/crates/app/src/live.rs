@@ -100,10 +100,10 @@ impl App {
         if self.live.job.is_some() || !self.dolphin_ready(ctx) { return; }
         self.keep_shared(ctx); if self.cups.open.is_none() { self.look_for_dists(); }
         let d = self.cups.open.as_ref().map(|o| o.1.clone()).unwrap_or_else(|| Dist { name: "Live".into(), ..Default::default() });
-        let mut d = d; let race = self.live.race.is_some(); if race { match self.race_entry() { Ok(e) => { let n = d.cups.iter().map(|c| c.tracks.len()).sum::<usize>(); d.cups.push(dist::Cup { name: "Live".into(), tracks: vec![e] }); d.start = dist::Start::Track(n as u32); } Err(e) => { self.live.race = None; return self.say(ctx, e); } } }
+        let mut d = d; let race = self.live.race.is_some(); if race { for n in &self.set.play.code { if !d.code_mods.contains(n) { d.code_mods.push(n.clone()); } } match self.race_entry() { Ok(e) => { let n = d.cups.iter().map(|c| c.tracks.len()).sum::<usize>(); d.cups.push(dist::Cup { name: "Live".into(), tracks: vec![e] }); d.start = dist::Start::Track(n as u32); } Err(e) => { self.live.race = None; return self.say(ctx, e); } } }
         let l = &mut self.live; l.drive = None; l.seen = false; l.garage = false; l.hud = Default::default(); l.shown.clear(); if race { l.trip = None; } else if l.trip.is_none() { l.trip = l.section.and_then(|s| here(s, l.place)).map(Trip::new); } else if let Some(t) = &l.trip { l.trip = Some(Trip::new(t.to)); } l.section = None; l.at = Default::default(); let at = l.at.clone();
         let (game, pics) = (self.set.game.clone(), self.set.library.join("previews")); let out = std::path::absolute(self.set.output.join(dist::folder(&d.name))).unwrap_or_default();
-        let o = play::Options { pad: play::Pad::GameCube, live: true, race, cpus: if race && self.live.race.as_ref().is_some_and(|r| r.at.is_some()) { 0 } else { self.set.play.cpus }, ..self.set.play.clone() }; let mut o = o; if let Some(r) = &self.live.race { (o.way, o.ghost) = (r.way, r.ghost.clone()); if r.way == play::Way::Watch && let Some(g) = &self.ghosts.watched { (o.character, o.vehicle) = (g.character().min(23), g.vehicle().min(35)); } self.ghosts.kept = false; }
+        let o = play::Options { pad: play::Pad::GameCube, live: true, race, cpus: if race && self.live.race.as_ref().is_some_and(|r| r.at.is_some()) { 0 } else { self.set.play.cpus }, lot: self.lot, ..self.set.play.clone() }; let mut o = o; if let Some(r) = &self.live.race { (o.way, o.ghost) = (r.way, r.ghost.clone()); if r.way == play::Way::Watch && let Some(g) = &self.ghosts.watched { (o.character, o.vehicle) = (g.character().min(23), g.vehicle().min(35)); } self.ghosts.kept = false; }
         self.live.job = Some(Job::start(ctx, "Getting the game ready", move || dist::build(&d, &game, &pics, &out, &o, &at).map(|b| b.start)));
     }
     pub fn live_stop(&mut self) { let l = &mut self.live; l.drive = None; l.hud = Default::default(); l.garage = false; l.section = None; l.seen = false; l.shown.clear(); l.trip = None; }
@@ -118,7 +118,7 @@ impl App {
         let Some(d) = &mut self.live.drive else { return };
         if !d.running() { self.live_stop(); let s = if self.live.race.is_some() { "The game stopped by itself. This track or something it uses may be the cause: Problems on the track's page may say more" } else { "The game stopped by itself. A change in this distribution may be the cause" }; return self.say(ctx, s); }
         // away from the page a race waits, and nobody holds the buttons
-        if self.page == Page::Live { if self.live.left.take().is_some() { self.live.hud.back = Some(Instant::now()); } return; } let laps = self.live.race.as_ref().map_or(0, |r| r.laps); let on = self.live.hud.driving(laps); let (t, pause) = *self.live.left.get_or_insert((Instant::now(), on));
+        if matches!(self.page, Page::Live | Page::Code) { if self.live.left.take().is_some() { self.live.hud.back = Some(Instant::now()); } return; } let laps = self.live.race.as_ref().map_or(0, |r| r.laps); let on = self.live.hud.driving(laps); let (t, pause) = *self.live.left.get_or_insert((Instant::now(), on));
         let push = pause && t.elapsed().as_millis() < 150; if push { ctx.request_repaint(); } d.pad(if push { bits("Start") } else { [0; 2] }, [0.; 2]);
     }
     /// Takes the newest picture, passes on the buttons and goes where it was asked to.
@@ -181,6 +181,8 @@ impl App {
     }
     /// Nothing but the game.
     pub fn live_full(&mut self, ui: &mut Ui, ctx: &egui::Context) { self.live_view(ui, ctx); if ctx.input(|i| i.pointer.time_since_last_movement()) > 2. { ctx.set_cursor_icon(egui::CursorIcon::None); } else { ui.painter().text(ui.max_rect().right_top() + vec2(-16., 14.), Align2::RIGHT_TOP, "Esc leaves the full screen", body(14.), Color32::WHITE); } }
+    /// The game alone, for another page.
+    pub fn live_small(&mut self, ui: &mut Ui, ctx: &egui::Context) { self.live.garage = false; self.live_view(ui, ctx); }
     fn live_view(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         if self.ghost_shown() { if self.live.drive.is_some() { let d = self.live.hud.driving(self.live.race.as_ref().map_or(0, |r| r.laps)); if d { if let Some(g) = &self.live.drive { g.pad(bits("Start"), [0.; 2]); } } else { self.live_tick(ctx, false); } } return self.ghost_view(ui, ctx); }
         if self.live.job.is_none() && (self.live.drive.is_none() || self.live.garage) {

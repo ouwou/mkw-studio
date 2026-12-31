@@ -516,14 +516,25 @@ impl Anims {
     }
     /// Writes what differs from `old` into the file.
     pub fn save(&self, old: &Anims, b: &mut Brres) -> Res<()> {
-        for s in old.slides.iter().filter(|s| !self.slides.iter().any(|x| x.name == s.name)) { b.put(SLIDES, &s.name, None)?; }
-        for s in old.swaps.iter().filter(|s| !self.swaps.iter().any(|x| x.name == s.name)) { b.put(SWAPS, &s.name, None)?; }
-        for s in old.tints.iter().filter(|s| !self.tints.iter().any(|x| x.name == s.name)) { b.put(TINTS, &s.name, None)?; }
-        for s in self.slides.iter().filter(|s| !old.slides.contains(s)) { b.put(SLIDES, &s.name, Some(&s.write()))?; }
-        for s in self.swaps.iter().filter(|s| !old.swaps.contains(s)) { b.put(SWAPS, &s.name, Some(&s.write()))?; }
-        for s in self.tints.iter().filter(|s| !old.tints.contains(s)) { b.put(TINTS, &s.name, Some(&s.write()))?; }
+        renew(b, SLIDES, &old.slides, &self.slides, |s| &s.name, |s, n| Slide { name: n, ..s.clone() }.write())?;
+        renew(b, SWAPS, &old.swaps, &self.swaps, |s| &s.name, |s, n| Swap { name: n, ..s.clone() }.write())?;
+        renew(b, TINTS, &old.tints, &self.tints, |s| &s.name, |s, n| Tint { name: n, ..s.clone() }.write())?;
         Ok(())
     }
+}
+/// Writes the movements of one kind that changed. Some files hold several with the same name: those all get one of their own first.
+fn renew<T: PartialEq>(b: &mut Brres, folder: &str, old: &[T], new: &[T], name: impl Fn(&T) -> &String, made: impl Fn(&T, String) -> Made) -> Res<()> {
+    if old == new { return Ok(()); }
+    let twice = |n: &String| old.iter().chain(new).any(|x| name(x) == n && (old.iter().filter(|y| name(y) == n).count() > 1 || new.iter().filter(|y| name(y) == n).count() > 1));
+    for s in old.iter().filter(|s| twice(name(s)) || !new.iter().any(|x| name(x) == name(s))) { b.put(folder, name(s), None)?; }
+    let mut taken: Vec<String> = new.iter().map(|s| name(s).clone()).collect(); let mut had: Vec<&String> = vec![];
+    for s in new {
+        let n = name(s); let again = had.contains(&n); had.push(n);
+        if !twice(n) && old.contains(s) { continue; }
+        let n = if again { let f = fresh(taken.iter().map(String::as_str).collect(), n); taken.push(f.clone()); f } else { n.clone() };
+        b.put(folder, &n, Some(&made(s, n.clone())))?;
+    }
+    Ok(())
 }
 const NONE: &str = "The game plays only movements this object already has, so none can be added.";
 fn full(l: impl Iterator<Item = u16>) -> String { let mut l: Vec<u16> = l.collect(); l.sort(); l.dedup(); format!("The game plays only the movements this object already has, so the new one must be as long as one of them: {} frames.", l.iter().map(u16::to_string).collect::<Vec<_>>().join(" or ")) }

@@ -45,30 +45,33 @@ impl Rays {
 #[derive(Clone, Copy, Debug)]
 pub struct Sun { /** Where the light comes from. */ pub from: Vec3, pub colour: [f32; 3], /** Light in the shade. */ pub shade: [f32; 3], /** How dark corners get, 0 to 1. */ pub corners: f32 }
 impl Default for Sun { fn default() -> Self { Self { from: Vec3::new(0.45, 0.8, 0.3), colour: [1., 0.96, 0.88], shade: [0.62, 0.66, 0.76], corners: 0.6 } } }
+/// Answers how much light reaches a place.
+pub struct Lamp { rays: Rays, sun: Sun, to: Vec3, /** Even directions over the half of the sky. */ sky: Vec<Vec3> }
+impl Lamp {
+    pub fn new(rays: Rays, sun: Sun) -> Self { let sky = (0..24).map(|i| { let (y, a) = (1. - (i as f32 + 0.5) / 24., i as f32 * 2.399_963); let r = (1. - y * y).sqrt(); Vec3::new(a.cos() * r, a.sin() * r, y) }).collect(); Self { rays, to: sun.from.normalize_or(Vec3::Y), sun, sky } }
+    pub fn at(&self, pos: Vec3, n: Vec3) -> [f32; 3] {
+        let (rays, sun, to) = (&self.rays, &self.sun, self.to); let n = n.normalize_or(Vec3::Y);
+        let o = pos + n * 12.;
+        let direct = n.dot(to).max(0.).powf(0.8);
+        // a few rays side by side make the edge of a shadow soft
+        let (a, b) = n.any_orthonormal_pair();
+        let open = if direct > 0. { (0..4).filter(|k| { let d = (to + (a * [1., -1., 1., -1.][*k as usize] + b * [1., 1., -1., -1.][*k as usize]) * 0.02).normalize(); rays.hit(o, d, 1e6).is_none() }).count() as f32 / 4. } else { 0. };
+        let mut free = 0.;
+        for d in &self.sky { let d = (a * d.x + b * d.y + n * d.z).normalize(); free += rays.hit(o, d, 2500.).map_or(1., |t| (t / 2500.).powf(0.7)); }
+        let ao = 1. - sun.corners * (1. - free / self.sky.len() as f32);
+        std::array::from_fn(|k| (sun.shade[k] * ao * (0.85 + 0.15 * n.y) + (sun.colour[k] - sun.shade[k] * 0.85).max(0.) * direct * open).min(1.))
+    }
+}
 /// Colours every point of the scene by how much light reaches it. Colours that are already there stay in.
 pub fn bake(s: &mut Scene, sun: &Sun, skip: &(dyn Fn(&str) -> bool + Sync)) {
     let solid: Vec<bool> = s.parts.iter().map(|p| !skip(&p.name) && !skip(&s.mats[p.mat].name) && s.mats[p.mat].clear.unwrap_or(0) != 2).collect();
-    let rays = Rays::new(s.parts.iter().zip(&solid).filter(|x| *x.1).flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|v| v.pos))).collect());
-    let to = sun.from.normalize_or(Vec3::Y);
-    // even directions over the half of the sky
-    let sky: Vec<Vec3> = (0..24).map(|i| { let (y, a) = (1. - (i as f32 + 0.5) / 24., i as f32 * 2.399_963); let r = (1. - y * y).sqrt(); Vec3::new(a.cos() * r, a.sin() * r, y) }).collect();
+    let lamp = Lamp::new(Rays::new(s.parts.iter().zip(&solid).filter(|x| *x.1).flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|v| v.pos))).collect()), *sun);
     for (p, _) in s.parts.iter_mut().zip(&solid).filter(|x| *x.1) {
         // points at the same place and looking the same way get the same light
         let key = |v: &crate::scene::Point| (v.pos.to_array().map(|x| (x * 4.) as i64), v.nrm.to_array().map(|x| (x * 32.) as i8));
         let mut list: Vec<_> = p.tris.iter().flatten().map(|v| (key(v), v.pos, v.nrm)).collect();
         list.sort_by_key(|x| x.0); list.dedup_by_key(|x| x.0);
-        let lit: Vec<[f32; 3]> = list.par_iter().map(|(_, pos, n)| {
-            let n = n.normalize_or(Vec3::Y);
-            let o = *pos + n * 12.;
-            let direct = n.dot(to).max(0.).powf(0.8);
-            // a few rays side by side make the edge of a shadow soft
-            let (a, b) = n.any_orthonormal_pair();
-            let open = if direct > 0. { (0..4).filter(|k| { let d = (to + (a * [1., -1., 1., -1.][*k as usize] + b * [1., 1., -1., -1.][*k as usize]) * 0.02).normalize(); rays.hit(o, d, 1e6).is_none() }).count() as f32 / 4. } else { 0. };
-            let mut free = 0.;
-            for d in &sky { let d = (a * d.x + b * d.y + n * d.z).normalize(); free += rays.hit(o, d, 2500.).map_or(1., |t| (t / 2500.).powf(0.7)); }
-            let ao = 1. - sun.corners * (1. - free / sky.len() as f32);
-            std::array::from_fn(|k| (sun.shade[k] * ao * (0.85 + 0.15 * n.y) + (sun.colour[k] - sun.shade[k] * 0.85).max(0.) * direct * open).min(1.))
-        }).collect();
+        let lit: Vec<[f32; 3]> = list.par_iter().map(|(_, pos, n)| lamp.at(*pos, *n)).collect();
         for v in p.tris.iter_mut().flatten() { if let Ok(i) = list.binary_search_by_key(&key(v), |x| x.0) { for k in 0..3 { v.col[k] = (v.col[k] as f32 * lit[i][k]) as u8; } } }
     }
 }

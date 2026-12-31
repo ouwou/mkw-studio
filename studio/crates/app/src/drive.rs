@@ -45,13 +45,15 @@ pub struct Shown { pub layout: String, pub panes: Vec<(String, [[f32; 2]; 4])> }
 pub struct Racer { pub place: u8, pub progress: f32, pub lap: u16, pub at: [f32; 3], pub speed: f32 }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct State { pub race: bool, /** Seconds since the start signal, below zero in the countdown. */ pub time: f32, pub racers: Vec<Racer> }
-pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, /** Where player 1 has been since the start signal: seconds and place. */ pub trail: Vec<(f32, [f32; 3])>, was: HashMap<usize, ([f32; 3], f32)>, snapped: Option<Instant>, /** A license is chosen: most menus show its Mii and crash without one. */ pub licensed: bool }
+pub struct Drive { proc: HANDLE, job: HANDLE, desk: HDESK, pad: Arc<Mutex<Pad>>, stop: Arc<AtomicBool>, met: Arc<AtomicBool>, user: PathBuf, m1: u64, m2: u64, pub started: Instant, /** Where player 1 has been since the start signal: seconds and place. */ pub trail: Vec<(f32, [f32; 3])>, was: HashMap<usize, ([f32; 3], f32)>, snapped: Option<Instant>, /** A license is chosen: most menus show its Mii and crash without one. */ pub licensed: bool, /** Mods in Rust that run in this game. */ pub code: Option<crate::code::Running> }
 // only ever used from one thread at a time
 unsafe impl Send for Drive {}
 impl Drive {
     /// Starts Dolphin where nobody sees it. `user` is a folder of its own for settings and saves.
     pub fn start(dolphin: &Path, file: &Path, user: &Path, live: Option<u32>) -> Res<Self> {
         let conf = user.join("Config"); std::fs::create_dir_all(&conf).map_err(|e| e.to_string())?;
+        // without this Dolphin gives 0 for a bad address and says nothing, and a mod's mistake stays hidden
+        let built = crate::code::of(file); let own = user.join("GameSettings"); std::fs::create_dir_all(&own).map_err(|e| e.to_string())?; for r in crate::play::REGIONS { let p = own.join(format!("RMC{}01.ini", r.0)); if built.is_some() { std::fs::write(p, "[Core]\nMMU = True\n").map_err(|e| e.to_string())?; } else { _ = std::fs::remove_file(p); } }
         let u = UdpSocket::bind(("127.0.0.1", 0)).map_err(|e| format!("The pretend controller couldn't start: {e}"))?; let port = u.local_addr().map_err(|e| e.to_string())?.port(); let others: Vec<SocketAddr> = own_addresses().into_iter().map(|a| (a, port).into()).collect(); let places: String = others.iter().map(|a| format!("pad:{a};")).collect();
         for (n, t) in [("DSUClient.ini", format!("[Server]\nEnabled = True\nEntries = pad:127.0.0.1:{port};{places}\n")), ("Hotkeys.ini", "[Hotkeys]\nDevice = DSUClient/0/pad\nGeneral/Take Screenshot = `Share`\n".into()),
             ("GCPadNew.ini", "[GCPad1]\nDevice = DSUClient/0/pad\nButtons/A = `Cross`\nButtons/B = `Circle`\nButtons/X = `Square`\nButtons/Y = `Triangle`\nButtons/Z = `R2`\nButtons/Start = `Options`\nMain Stick/Up = `Left Y+`\nMain Stick/Down = `Left Y-`\nMain Stick/Left = `Left X-`\nMain Stick/Right = `Left X+`\nTriggers/L = `L1`\nTriggers/R = `R1`\nD-Pad/Up = `Pad N`\nD-Pad/Down = `Pad S`\nD-Pad/Left = `Pad W`\nD-Pad/Right = `Pad E`\n".into()),
@@ -68,7 +70,7 @@ impl Drive {
             CreateProcessW(PCWSTR::null(), Some(PWSTR(line.as_mut_ptr())), None, None, false, CREATE_SUSPENDED, None, PCWSTR::null(), &si, &mut pi).map_err(w)?;
             // it goes when the studio goes
             _ = AssignProcessToJobObject(job, pi.hProcess); ResumeThread(pi.hThread); _ = CloseHandle(pi.hThread);
-            Ok(Self { proc: pi.hProcess, job, desk, pad, stop, met, user: user.into(), m1: 0, m2: 0, started: Instant::now(), trail: vec![], was: HashMap::new(), snapped: None, licensed: false })
+            Ok(Self { proc: pi.hProcess, job, desk, pad, stop, met, user: user.into(), m1: 0, m2: 0, started: Instant::now(), trail: vec![], was: HashMap::new(), snapped: None, licensed: false, code: built.map(crate::code::Running::new) })
         }
     }
     pub fn running(&self) -> bool { unsafe { WaitForSingleObject(self.proc, 0).0 == 258 } }
@@ -128,6 +130,7 @@ impl Drive {
         if wide > 0. && high > 0. && c.iter().flatten().all(|v| v.abs() < 5000.) { out.panes.push((b[0xBC..0xCC].iter().take_while(|x| **x > 0).map(|x| *x as char).collect(), c)); }
         let mut k = w(0x18); for _ in 0..w(0x10).min(100) { if k == at + 0x14 || k < 0x8000_0000 { break; } self.pane(k - 4, out, deep + 1); k = self.word(k); }
     }
+    pub fn write_memory(&mut self, at: u32, v: &[u8]) -> bool { if self.memory(at, 1).is_none() { return false; } let to = match at { 0x8000_0000..0x8200_0000 => self.m1 + (at - 0x8000_0000) as u64, 0x9000_0000..0x9400_0000 => self.m2 + (at - 0x9000_0000) as u64, _ => return false }; unsafe { WriteProcessMemory(self.proc, to as *const _, v.as_ptr().cast(), v.len(), None).is_ok() } }
     fn raw(&self, at: u64, n: usize) -> Option<Vec<u8>> { let mut b = vec![0u8; n]; unsafe { ReadProcessMemory(self.proc, at as *const _, b.as_mut_ptr().cast(), n, None).ok()?; } Some(b) }
     fn find(&mut self) { unsafe { let mut at = 0u64; let mut m = MEMORY_BASIC_INFORMATION::default(); while VirtualQueryEx(self.proc, Some(at as *const _), &mut m, size_of_val(&m)) > 0 {
         let base = m.BaseAddress as u64; if m.State == MEM_COMMIT && m.Type == MEM_MAPPED { if m.RegionSize == 0x200_0000 && self.m1 == 0 && self.raw(base, 3).is_some_and(|b| b == b"RMC") { self.m1 = base; } else if m.RegionSize == 0x400_0000 && self.m2 == 0 { self.m2 = base; } } at = base + m.RegionSize as u64; if at == 0 { break; } } } }
@@ -148,4 +151,5 @@ impl Drive {
         State { race: true, time, racers: l }
     }
 }
+impl mkw_modkit::Memory for Drive { fn read(&mut self, at: u32, n: usize) -> Option<Vec<u8>> { self.memory(at, n) } fn write(&mut self, at: u32, v: &[u8]) -> bool { self.write_memory(at, v) } }
 impl Drop for Drive { fn drop(&mut self) { self.stop.store(true, Relaxed); unsafe { _ = TerminateProcess(self.proc, 0); WaitForSingleObject(self.proc, 3000); _ = CloseHandle(self.proc); _ = CloseHandle(self.job); _ = CloseDesktop(self.desk); } } }

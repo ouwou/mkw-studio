@@ -114,7 +114,7 @@ The button at the top right of a track says how many things are wrong with it. E
 - There is no [[Respawn points|respawn point]], or a checkpoint asks for one that doesn't exist.
 ### Laps don't count
 - There must be a finish line: a [[Checkpoints|checkpoint]] whose "Must be crossed" is 0.
-- Key checkpoints are numbered 1, 2, 3 and so on without a gap, in driving order.
+- Key checkpoints are numbered 1, 2, 3 and so on in driving order. A number left out does no harm.
 ### Karts fall through the road
 - The road has no collision there, or its triangles face down.
 ### Computer drivers get stuck
@@ -204,6 +204,30 @@ Every step can be undone. When you're done, **Redraw the small map** makes the m
 
 ### Taking a piece from another track
 Open the track that has it, go to **Shape**, click the piece and press **Ctrl+C**. Open your own track, look at the place where it should stand, and press **Ctrl+V**. Its pictures, how it shines and moves, and the ground karts drive on come along.
+
+## Building without a 3D program | build pull extrude bend twist arch copies repeat row grid ring scatter forest text sign picture house
+The **Shape** page builds most things you'd otherwise need a 3D program for. Choose a piece, or single faces of it, and look under **Build on it**:
+- **Pull out** raises faces with new walls around them. A house grows from a floor, a ledge from a wall. Below 0 it pushes in: pits, doorways.
+- **Bend and roughen** changes the form of a whole piece: bent, twisted, wavy, rough.
+- **Cut finer** makes smaller faces, so you can move single corners.
+- **Many of it** makes copies in a line, a grid or a ring, along the road, or scattered around. Objects have the same on their own page.
+
+Karts can drive on what you build, and undo takes back every step. Long jobs show how far they are and have a **Cancel** button.
+
+## Gadgets | boost jump ramp spring conveyor belt cannon traffic cars trucks rails quiz gate sign ready made
+**Shape > Gadgets** puts in whole things that are ready to drive: picture, solid ground, objects and routes together.
+- **Cannon**: fly to the landing place first, look at the ground and press **Land where I look**. Then go to where it should stand and put it in. The road should run straight on behind the landing, because karts arrive fast.
+- **Conveyor**: pushes karts along, back or sideways. You can feel it from a strength of about 20.
+- **Traffic**: cars and trucks that follow the road, with or against the race.
+- **Quiz gate**: a question and an answer for each lane. Only the right answer lets you through.
+Everything lands in the open track as ordinary pieces and objects, so you can change it afterwards.
+
+## Another look, mirrored, or the other way round | retexture theme reskin mirror reverse size scale light bake shadow clean strays
+**Shape > The whole track** changes everything at once:
+- **New look** keeps the road and swaps the pictures of road, land and walls, and the sky. **What is what** shows the studio's guess for every material, and you can change each by itself.
+- **Light and shadows** works out sun, shadows and dark corners and paints them into the track.
+- **Mirror, size, direction** makes a mirrored, larger or smaller version, or lets the race go the other way round. Cannons and boost ramps can't be turned round, so check those.
+- **Clean up** takes out pieces far outside, and files the game never reads.
 
 ## Drawing roads and sculpting land | road street draw sculpt hill terrain brush smooth raise lower ground collision primitive
 Under **Shape**, at the top:
@@ -411,6 +435,21 @@ Change the odds under **Rules**, or start from a ready set such as "Only shells"
 - **Compare with another** shows where two runs part.
 - A ghost can take the place of one of the game's own in your distribution.
 
+## Objects that appear only sometimes | condition conditional random lot lap players engine class online le-code
+Click an object and look at **Appears when**. It can depend on the number of players, the engine class, the kind of race and more. **By lot** lets each race draw one of several versions, for example a different shortcut every time.
+- **Only what one race shows** makes the 3D view show just the objects of one situation.
+- Conditions work in races and distributions of this studio and in LE-CODE mods. The plain game can't read them. The switch **Also in the plain game** decides what happens there.
+
+## What an object does on one track | object behaviour hit spin explode squash collision box distance vanish objflow geohit
+On an object's page, **What it does on this track** changes how that kind of object behaves: what happens to a kart that touches it, how large its solid shape is, and from how far away it's seen. A tree can explode, a car can be harmless. It holds for every object of that kind on this track, and other tracks stay as they are.
+
+## Rules of one track | speed laps own items cpu difficulty camera le-code course.lex cannon
+A track can bring its own rules. They work in races and distributions of this studio.
+- **Track settings** have the speed of everyone and the number of laps, up to 127.
+- **Items, vehicles, battles and camera of this track** opens the Rules page for this track alone.
+- **Rules > Drivers** sets how fast the computer's drivers are, whether they wait for you, and how often they manage a drift or a trick. It works for one track or a whole distribution.
+- **Cannons** can have kinds of their own, with their own speed and height.
+
 ## Falling and coming back | respawn lakitu fall
 You fall when you touch a surface such as [[Fall boundary]] or [[Solid fall]], or drive through an area marked as one. Lakitu puts you back at the respawn point named by the checkpoint you're in.
 If several respawn points are set for one place, the game takes the one the checkpoint names, so set them checkpoint by checkpoint.
@@ -420,6 +459,7 @@ Battle arenas have no laps, so checkpoints don't matter. They have a start posit
 - An arena opens like any track, and **Race** starts a battle on it with two teams. **Battle for coins** switches from balloons to coins.
 - Arenas can stand in a cup of your distribution between normal tracks. Each says for itself whether it's for balloons or coins.
 - **Rules > Battles** has the time, the number of coins and the points for a hit, for every arena and every number of players.
+- **New track > Arena** builds a whole arena from a few choices: starts, item boxes, coins, cover, and ways for the computer's drivers.
 
 ## Online play | wifi wiimmfi retro rewind
 Nintendo closed its servers in 2014. Fan-run servers took over. Everyone in a room needs the same tracks in the same places, so changed tracks belong on your own distribution among friends, not in the normal rooms.
@@ -496,6 +536,18 @@ Words have only as much room as the menus give them, so narrow typefaces work be
 ## Your own videos | thp film movie title intro ending mp4
 **Game files**, **Videos** plays the title film, the moving pictures in the menus and the endings. Put any video or picture in the place of one; the studio cuts it to the size and speed the game expects. Any of them can be saved as .mp4 too.
 Long videos make the distribution big: about 1 MB for every second.
+
+## Your own code in the game: mods in Rust | rust mod code program compiler plugin hot reload script api crash
+The **Code** page is for mods that change what the game does. They are written in Rust, a programming language. You need this only if you want to write mods or put them in. Everything else works without it.
+
+- **What you need**: Rust from rustup.rs. The page tells you when it's missing.
+- **Start**: make a mod from an example and tick it for test races. Start a race: the game runs right there on the page.
+- **Change it while the game runs**: save, and the new version takes over within a moment. The race goes on.
+- **Test drive**: a list of steps the studio does in the game by itself. It brings you to a checkpoint, hands out items, holds buttons and checks what happens. Turn on **After every change** and it runs again after each save.
+- **When it crashes**: a mod that fails is switched off and the race goes on. The page shows what went wrong and in which line.
+- **In a distribution**: tick it there too. Your friends need no Rust.
+
+While mods are in, Dolphin runs with its **MMU** setting on, which the studio sets by itself. Cheat codes and mods can't be on at the same time.
 
 ## How distributions work inside | engine loader pulsar riivolution
 The studio adds a small program of its own to the game. It draws the track browser, remembers what you chose and hands the right track, song and lap count to the game.

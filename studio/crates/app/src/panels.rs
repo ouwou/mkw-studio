@@ -78,6 +78,17 @@ pub fn control(ui: &mut Ui, t: &Tag, f: &Field, r: &mut [u8], base: usize) {
                 }
             });
         }
+        Kind::Flags(list) => {
+            let mut v = g.int(t, r) as u32;
+            name(ui);
+            ui.horizontal_wrapped(|ui| for (bit, n) in list {
+                let mut on = v & *bit as u32 != 0;
+                let x = ui.checkbox(&mut on, *n);
+                if x.changed() { v ^= *bit as u32; g.set_int(t, r, v as i32); }
+                tip(x);
+            });
+            ui.add_space(4.);
+        }
         Kind::Pick(list) => {
             let v = g.int(t, r);
             let now = list.iter().find(|x| x.0 == v).map_or(format!("Other ({v})"), |x| x.1.into());
@@ -147,10 +158,10 @@ impl App {
         title(ui, "Objects");
         if primary(ui, &format!("{}  Add an object", ic::PLUS)).clicked() { self.adding = true; self.find.clear(); return; }
         ui.add_space(4.);
-        let f = self.search(ui, "Find in this track");
+        let f = self.search(ui, "Find in this track"); self.as_in_race(ui);
         let c = self.course.as_ref().unwrap();
         let mut by = BTreeMap::<&str, Vec<usize>>::new();
-        for (i, r) in c.doc.kmp.rows(b"GOBJ").iter().enumerate() { let n = obj_name(get_u16(r, 0)); if n.to_lowercase().contains(&f) { by.entry(n).or_default().push(i); } }
+        for (i, r) in c.doc.kmp.rows(b"GOBJ").iter().enumerate().filter(|x| self.seen_row(x.0)) { let n = obj_name(get_u16(r, 0)); if n.to_lowercase().contains(&f) { by.entry(n).or_default().push(i); } }
         let mut act = vec![];
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| for (n, v) in by {
             let all = v.iter().all(|i| self.sel.iter().any(|p| p.row == *i));
@@ -348,7 +359,7 @@ impl App {
             Lens::Look => self.look_facts(ui, &ctx),
             Lens::Files => self.file_facts(ui, &ctx),
             Lens::History => self.history_right(ui),
-            Lens::Track => { title(ui, "Track settings"); self.rows_ui(ui, vec![Pick { tag: *b"STGI", row: 0, pt: 0 }]); }
+            Lens::Track => { title(ui, "Track settings"); self.rows_ui(ui, vec![Pick { tag: *b"STGI", row: 0, pt: 0 }]); self.own_rules(ui, &ctx); }
             _ => self.facts(ui, &ctx),
         });
     }
@@ -381,6 +392,7 @@ impl App {
         if self.sel.iter().any(|p| p.tag != self.sel[0].tag) { note(ui, "Select things of one kind to change their settings together."); return; }
         if self.sel.len() > 1 { note(ui, "What you change here changes on all of them."); }
         self.rows_ui(ui, self.sel.clone());
+        if &self.sel[0].tag == b"GOBJ" { let l = self.sel.clone(); self.when_ui(ui, &l); let ctx = ui.ctx().clone(); self.repeat_objects(ui, &ctx); if let Some(id) = self.course.as_ref().and_then(|c| c.doc.kmp.rows(b"GOBJ").get(l[0].row)).filter(|r| !mkw_formats::cond::is_question(r)).map(|r| get_u16(r, 0) & 0x3FF) { self.nature_ui(ui, id); } }
     }
     /// An object's looks: in with a model from Blender, or out to it.
     fn object_model_ui(&mut self, ui: &mut Ui, ctx: &egui::Context, id: u16) {

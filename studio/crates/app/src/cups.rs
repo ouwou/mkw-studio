@@ -260,7 +260,7 @@ impl App {
             ui.add_space(6.);
             if t.slot > 31 { switch(ui, "Battle for coins", &mut t.coins); }
             let mut l = t.laps as u32;
-            choose(ui, "Laps", "How many laps to drive", &mut l, &mut [(0, "As made"), (1, "1"), (2, "2"), (3, "3"), (4, "4"), (5, "5"), (6, "6"), (7, "7"), (8, "8"), (9, "9")].into_iter());
+            row(ui, "Laps", |ui| { ui.add_sized(vec2(90., 26.), egui::DragValue::new(&mut l).range(0..=127).speed(0.05).custom_formatter(|v, _| if v < 1. { "As made".into() } else { format!("{v}") }).custom_parser(|s| s.parse().ok())).on_hover_text("How many laps to drive"); });
             t.laps = l as u8;
             row(ui, "Music", |ui| {
                 if t.music.is_some() && ui.button(ic::X).on_hover_text("Use the course's own music").clicked() { t.music = None; }
@@ -313,7 +313,7 @@ impl App {
         head(ui, "Arrange");
         if self.cups.per_cup == 0 { self.cups.per_cup = 4; }
         let mut n = self.cups.per_cup as f32;
-        slide(ui, "Tracks per cup", &mut n, 1.0..=64.0, "#");
+        slide(ui, "Tracks per cup", &mut n, 1.0..=64.0, "n");
         self.cups.per_cup = n as u32;
         if wide(ui, "Share out all tracks again").on_hover_text("Puts every track into new cups of this size, in the order they are now").clicked() {
             let all: Vec<Entry> = d.cups.drain(..).flat_map(|c| c.tracks).collect();

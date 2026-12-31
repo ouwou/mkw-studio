@@ -13,6 +13,8 @@ pub const NOTHING: i32 = -1;
 pub const AUTO: i32 = -2;
 pub const WALL: u16 = 12;
 const FALL: u16 = 16;
+#[path = "maker/arena.rs"]
+pub mod arena;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -181,7 +183,7 @@ pub fn race(l: &Lap, laps: u8, sun: [u8; 3]) -> Kmp {
     }
     k.rows_mut(b"POTI").extend(ways);
     k.sections.iter_mut().find(|s| &s.tag == b"CAME").unwrap().extra = 0x0200;
-    k.rows_mut(b"STGI").push(vec![laps.clamp(1, 9), 0, 0, 1, 0, sun[0], sun[1], sun[2], 75, 0, 0, 0]);
+    k.rows_mut(b"STGI").push(vec![laps.clamp(1, 127), 0, 0, 1, 0, sun[0], sun[1], sun[2], 75, 0, 0, 0]);
     k
 }
 /// Rows of item boxes at even distances round the lap.
@@ -368,7 +370,7 @@ pub const THEMES: [Theme; 8] = [
 ];
 /// The longest gap a kart clears with some to spare, at 100cc too.
 const JUMP: f32 = 2500.;
-impl Theme { pub fn sky_of(&self) -> Sky { Sky::Colours { top: self.sky.0, bottom: self.sky.1, stars: self.sky.2 } } }
+impl Theme { /** Pictures for the road, the land and walls. */ pub fn looks(&self) -> [&'static str; 3] { [self.road, if self.land.is_empty() { "rainbow" } else { self.land }, match self.name { "city" => "windows", "snow" => "ice", "volcano" | "desert" => "rock", "space" => "metal", "beach" | "forest" => "wood", _ => "brick" }] } pub fn sun(&self) -> &light::Sun { &self.sun } pub fn sky_of(&self) -> Sky { Sky::Colours { top: self.sky.0, bottom: self.sky.1, stars: self.sky.2 } } }
 /// A smooth closed line through points, with the number of the point each piece starts from.
 fn curve(p: &[Vec3], i: usize, t: f32) -> Vec3 {
     let at = |i: i64| p[i.rem_euclid(p.len() as i64) as usize];

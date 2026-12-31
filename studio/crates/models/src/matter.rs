@@ -14,6 +14,7 @@ impl Default for Mix { fn default() -> Self { Self { a: 15, b: 8, c: 10, d: 15, 
 #[serde(default)]
 pub struct Stage { pub colour: Mix, pub alpha: Mix, /** Which picture, -1 for none. */ pub picture: i8, /** Which coordinates it lies on. */ pub coord: u8, /** 0 and 1 the point colours after lighting, 7 none */ pub shade: u8, /** Which fixed colour and see-through the word "constant" means. */ pub constant: u8, pub constant_a: u8 }
 impl Default for Stage { fn default() -> Self { Self { colour: Mix::default(), alpha: Mix { a: 7, b: 4, c: 5, d: 7, ..Default::default() }, picture: 0, coord: 0, shade: 0, constant: 0, constant_a: 0 } } }
+impl Stage { /** The colours of the points take part. */ pub fn colour_uses_shade(&self) -> bool { self.shade < 2 && [self.colour.a, self.colour.b, self.colour.c, self.colour.d].iter().any(|x| matches!(x, 10 | 11)) } }
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sheet { pub picture: String, pub palette: String, /** 0 stretch, 1 repeat, 2 mirror */ pub wrap: [u32; 2], pub near: u32, pub far: u32, pub sharp: f32, pub size: [f32; 2], pub turn: f32, pub by: [f32; 2], /** 0 to 7 the model's own coordinates, 8 like a mirror */ pub from: u8 }

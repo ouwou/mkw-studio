@@ -1,4 +1,5 @@
 //! The New track page: draw a track on a map, or bring a 3D model, and see it finished right away.
+use mkw_formats::kmp::{get_u16, get_vec};
 use std::path::{Path, PathBuf};
 
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -43,6 +44,8 @@ impl Orbit {
 type Done = Result<(Course, Report), String>;
 pub struct Create {
     pub model: bool,
+    /// A battle arena instead of a track.
+    pub arena: Option<maker::arena::Arena>,
     pub name: String,
     pub plan: Plan,
     pub sel: Option<usize>,
@@ -62,7 +65,7 @@ pub struct Create {
     /// The file this drawing was saved to before.
     pub file: Option<PathBuf>,
 }
-impl Default for Create { fn default() -> Self { Self { model: false, name: "My track".into(), plan: preset(0), sel: None, undo: vec![], redo: vec![], was: None, mid: Vec3::ZERO, unit: 60., framed: false, drag: None, scene: None, loading: None, order: Order::default(), by_hand: false, ground: vec![], job: None, dirty: Some(0.), ready: None, gpu: None, items: vec![], orbit: Orbit::default(), box_: Default::default(), file: None } } }
+impl Default for Create { fn default() -> Self { Self { model: false, arena: None, name: "My track".into(), plan: preset(0), sel: None, undo: vec![], redo: vec![], was: None, mid: Vec3::ZERO, unit: 60., framed: false, drag: None, scene: None, loading: None, order: Order::default(), by_hand: false, ground: vec![], job: None, dirty: Some(0.), ready: None, gpu: None, items: vec![], orbit: Orbit::default(), box_: Default::default(), file: None } } }
 pub const PRESETS: [&str; 4] = ["Hills and a bridge", "Oval", "Figure eight", "Long and winding"];
 pub fn preset(i: usize) -> Plan {
     let s = |x: f32, y: f32, z: f32| Stop { at: [x, y, z], ..Default::default() };
@@ -101,12 +104,12 @@ impl App {
         // a track that was drawn here before is replaced, anything else gets a new name
         let to = match &self.make.file { Some(f) if crate::library::label(f) == self.make.name => f.clone(), _ => maker::free_name(&dir, &self.make.name) };
         let r = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| vfs::write_safely(&to, &c.bytes())).and_then(|()| {
-            if self.make.model { return Ok(()); }
+            if self.make.model || self.make.arena.is_some() { return Ok(()); }
             let d = drawing_of(&self.set.library, &to); std::fs::create_dir_all(drawings(&self.set.library)).map_err(|e| e.to_string())?;
             vfs::write_safely(&d, &serde_json::to_vec_pretty(&self.make.plan).map_err(|e| e.to_string())?)
         });
         match r {
-            Ok(()) => { if !self.make.model { self.make.file = Some(to.clone()); } self.lib.refresh(ctx, &self.set.library.clone(), &self.set.sources); self.open(ctx, &to); self.say(ctx, "Your track is ready. Press Play to drive it") }
+            Ok(()) => { if !self.make.model && self.make.arena.is_none() { self.make.file = Some(to.clone()); } self.lib.refresh(ctx, &self.set.library.clone(), &self.set.sources); self.open(ctx, &to); self.say(ctx, "Your track is ready. Press Play to drive it") }
             Err(e) => self.say(ctx, e),
         }
     }
@@ -128,7 +131,7 @@ impl App {
                 let g = m.gpu.get_or_insert_with(|| Renderer::new(&self.rs.device, &self.rs.queue));
                 m.items = crate::library::stage(g, c);
                 let far = c.lap.iter().fold((Vec3::MAX, Vec3::MIN), |a, p| (a.0.min(*p), a.1.max(*p)));
-                m.box_ = if c.lap.is_empty() { (Vec3::ZERO, Vec3::splat(9000.)) } else { far };
+                m.box_ = if let Some(a) = &m.arena { (vec3(-a.size, 5500., -a.size), vec3(a.size, 7000., a.size)) } else if c.lap.is_empty() { (Vec3::ZERO, Vec3::splat(9000.)) } else { far };
             }
             m.ready = Some(r);
         }
@@ -139,7 +142,9 @@ impl App {
             if now - t < 0.25 { ctx.request_repaint_after(std::time::Duration::from_millis(100)); return; }
             self.make.dirty = None;
             let (game, name) = (self.set.files(), self.make.name.clone());
-            if self.make.model {
+            if let Some(p) = self.make.arena.clone() {
+                self.make.job = Some(Job::start(ctx, "Building", move || { let (a, r) = maker::arena::build(&p, &game)?; Ok((Course::from_file(&name, Path::new(""), a)?, r)) }));
+            } else if self.make.model {
                 let Some((_, s)) = &self.make.scene else { return };
                 let (s, mut o) = (s.clone(), self.make.order.clone()); if !self.make.by_hand { o.lap.clear(); }
                 self.make.job = Some(Job::start(ctx, "Building", move || { let (a, r) = maker::make((*s).clone(), &o, &game)?; Ok((Course::from_file(&name, Path::new(""), a)?, r)) }));
@@ -157,17 +162,17 @@ impl App {
             egui::Panel::bottom("make_go").show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { top: 8, ..Default::default() })).show(ui, |ui| self.make_go(ui, &ctx));
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 title(ui, "New track");
-                ui.horizontal(|ui| for (on, t) in [(false, format!("{}  Draw it", ic::PENCIL_LINE)), (true, format!("{}  From a 3D model", ic::CUBE))] {
-                    if ui.selectable_label(self.make.model == on, t).clicked() && self.make.model != on { self.make.model = on; self.make.framed = false; self.make.ready = None; self.make_changed(&ctx); }
+                ui.horizontal_wrapped(|ui| for (on, arena, t) in [(false, false, format!("{}  Draw it", ic::PENCIL_LINE)), (true, false, format!("{}  From a 3D model", ic::CUBE)), (false, true, format!("{}  Arena", ic::SWORD))] {
+                    let now = (self.make.model, self.make.arena.is_some()); if ui.selectable_label(now == (on, arena), t).clicked() && now != (on, arena) { self.make.model = on; self.make.arena = arena.then(Default::default); self.make.framed = false; self.make.ready = None; self.make_changed(&ctx); }
                 });
                 ui.add_space(6.);
-                if self.make.model { self.model_side(ui, &ctx); } else { self.draw_side(ui, &ctx); }
+                if self.make.arena.is_some() { self.arena_side(ui, &ctx); } else if self.make.model { self.model_side(ui, &ctx); } else { self.draw_side(ui, &ctx); }
             });
         });
         let r = ui.available_rect_before_wrap();
         let side = r.width() > r.height() * 1.25;
         let (a, b) = if side { r.split_left_right_at_fraction(0.5) } else { r.split_top_bottom_at_fraction(0.5) };
-        if !self.make.model || self.make.scene.is_some() { self.map_view(ui, &ctx, a.shrink(5.)); } else {
+        if self.make.arena.is_some() { self.arena_view(ui, a.shrink(5.)); } else if !self.make.model || self.make.scene.is_some() { self.map_view(ui, &ctx, a.shrink(5.)); } else {
             ui.painter().text(a.center() - vec2(0., 20.), Align2::CENTER_CENTER, ic::CUBE, body(60.), q.dim);
             ui.painter().text(a.center() + vec2(0., 34.), Align2::CENTER_CENTER, "Drop a .glb, .gltf or .obj file here", body(16.), q.dim);
         }
@@ -180,7 +185,7 @@ impl App {
         if m.job.is_some() { ui.put(Rect::from_center_size(b.right_top() + vec2(-24., 24.), vec2(24., 24.)), egui::Spinner::new()); }
         // one step back for every change that came to rest
         if !ctx.input(|i| i.pointer.any_down()) && self.make.was.as_ref() != Some(&self.make.plan) { let now = self.make.plan.clone(); if let Some(w) = self.make.was.replace(now) { self.make.undo.push(w); self.make.redo.clear(); } self.make_changed(&ctx); }
-        if !ctx.text_edit_focused() && !self.make.model {
+        if !ctx.text_edit_focused() && !self.make.model && self.make.arena.is_none() {
             let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, k));
             if hit(Key::Z) { self.step_plan(&ctx, true); } if hit(Key::Y) { self.step_plan(&ctx, false); }
             if ctx.input(|i| i.key_pressed(Key::Delete)) && let Some(i) = self.make.sel && self.make.plan.stops.len() > 3 { self.make.plan.stops.remove(i); self.make.sel = None; }
@@ -196,12 +201,29 @@ impl App {
     fn make_go(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let q = p();
         if let Some(Ok((_, r))) = &self.make.ready {
-            note(ui, format!("A lap takes about {:.0} seconds. {} faces, {:.1} MB.", r.seconds, r.triangles, r.bytes as f32 / 1048576.));
+            if self.make.arena.is_some() { note(ui, format!("{} faces, {:.1} MB.", r.triangles, r.bytes as f32 / 1048576.)); } else { note(ui, format!("A lap takes about {:.0} seconds. {} faces, {:.1} MB.", r.seconds, r.triangles, r.bytes as f32 / 1048576.)); }
             for n in r.notes.iter().filter(|n| !n.starts_with("Moved by") && !n.starts_with("The start was")) { ui.colored_label(q.bad, format!("{}  {n}", ic::INFO)); }
         }
         row(ui, "Name", |ui| _ = ui.add(egui::TextEdit::singleline(&mut self.make.name).desired_width(210.)));
         let ok = matches!(self.make.ready, Some(Ok(_))) && self.make.job.is_none() && self.make.dirty.is_none();
-        if ui.add_enabled_ui(ok, |ui| primary(ui, &format!("{}  Make this track", ic::FLAG_CHECKERED))).inner.on_hover_text("Saves it in your library and opens it in the editor").clicked() { self.keep_track(ctx); }
+        if ui.add_enabled_ui(ok, |ui| primary(ui, &format!("{}  Make this {}", ic::FLAG_CHECKERED, if self.make.arena.is_some() { "arena" } else { "track" }))).inner.on_hover_text("Saves it in your library and opens it in the editor").clicked() { self.keep_track(ctx); }
+    }
+    fn arena_side(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        use maker::arena::MIDDLES; let Some(a) = &mut self.make.arena else { return }; let old = a.clone(); note(ui, "Everything for balloon and coin battles, for up to 12 players: starts, item boxes, coins, and ways for the computer's drivers. Change it like any track afterwards.");
+        head(ui, "The place"); row(ui, "Look", |ui| _ = egui::ComboBox::from_id_salt("theme").width(180.).selected_text(THEMES.iter().find(|t| t.name == a.theme).map_or("", |t| t.label)).show_ui(ui, |ui| for t in &THEMES { ui.selectable_value(&mut a.theme, t.name.into(), t.label); }));
+        row(ui, "Shape", |ui| { ui.selectable_value(&mut a.round, false, "Square"); ui.selectable_value(&mut a.round, true, "Round"); }); slide(ui, "Size", &mut a.size, 4000.0..=20_000., "").on_hover_text("From the middle to the edge. The game's own arenas have 8,000 to 15,000");
+        row(ui, "Middle", |ui| _ = egui::ComboBox::from_id_salt("middle").width(180.).selected_text(MIDDLES.iter().find(|m| m.0 == a.middle).map_or("", |m| m.1)).show_ui(ui, |ui| for m in MIDDLES { ui.selectable_value(&mut a.middle, m.0.into(), m.1); }));
+        if !matches!(a.middle.as_str(), "flat" | "pit") { slide(ui, "How high", &mut a.high, 200.0..=3000., ""); } switch(ui, "Walls around", &mut a.walls); if !a.walls { note(ui, "Karts can fall off the edge."); }
+        head(ui, "In it"); for (n, v, most) in [("Cover in each quarter", &mut a.cover, 12.), ("Boost panels in each quarter", &mut a.boosts, 6.)] { let mut f = *v as f32; if slide(ui, n, &mut f, 0.0..=most, "n").changed() { *v = f.round().max(0.) as u32; } }
+        switch(ui, "Item boxes", &mut a.item_boxes); switch(ui, "Coins for coin battles", &mut a.coins); if wide(ui, &format!("{}  Shuffle", ic::SHUFFLE)).clicked() { a.seed = a.seed.wrapping_add(1).max(1); } if *a != old { self.make_changed(ctx); }
+    }
+    /// The arena from above: cover, boxes, coins and starts.
+    fn arena_view(&mut self, ui: &mut Ui, r: Rect) {
+        let q = p(); ui.painter().rect_filled(r, 8., q.panel); let (Some(a), Some(Ok((c, _)))) = (&self.make.arena, &self.make.ready) else { return }; let k = r.width().min(r.height()) / (a.size * 2.5); let to = |x: f32, z: f32| r.center() + vec2(x, z) * k; let paint = ui.painter().with_clip_rect(r);
+        if a.round { paint.circle_filled(r.center(), a.size * k, q.back); } else { paint.rect_filled(Rect::from_center_size(r.center(), vec2(a.size, a.size) * 2. * k), 4., q.back); } if a.middle == "pit" { paint.circle_filled(r.center(), a.size * 0.22 * k, q.panel); } else if a.middle != "flat" { paint.circle_filled(r.center(), a.size * 0.4 * k, q.dim.gamma_multiply(0.15)); }
+        if let Some(t) = c.doc.files.get("course.kcl").and_then(|b| kcl::parse(b).ok()) { for t in t.iter().filter(|t| matches!(t.flag & 31, 6 | 12)) { let m = (Vec3::from(t.p[0]) + Vec3::from(t.p[1]) + Vec3::from(t.p[2])) / 3.; if m.x.abs().max(m.z.abs()) < a.size * 0.97 || t.flag & 31 == 6 { let l: Vec<Pos2> = t.p.iter().map(|p| to(p[0], p[2])).collect(); let c = if t.flag & 31 == 6 { q.accent } else { q.dim }; let wide = ((l[1] - l[0]).x * (l[2] - l[0]).y - (l[1] - l[0]).y * (l[2] - l[0]).x).abs(); let (a, b) = [(l[0], l[1]), (l[1], l[2]), (l[2], l[0])].into_iter().max_by(|x, y| x.0.distance(x.1).total_cmp(&y.0.distance(y.1))).unwrap(); if wide > a.distance(b) { paint.add(egui::Shape::convex_polygon(l, c, Stroke::NONE)); } else { paint.line_segment([a, b], Stroke::new(1.5, c)); } } } }
+        for o in c.doc.kmp.rows(b"GOBJ") { let v = get_vec(o, 4); let box_ = get_u16(o, 0) == 101; paint.circle_filled(to(v[0], v[2]), if box_ { 5. } else { 2.5 }, if box_ { Color32::from_rgb(90, 180, 250) } else { Color32::from_rgb(240, 200, 70) }); }
+        for (i, o) in c.doc.kmp.rows(b"KTPT").iter().enumerate() { let v = get_vec(o, 0); paint.text(to(v[0], v[2]), Align2::CENTER_CENTER, (i + 1).to_string(), bold(13.), q.text); }
     }
     fn draw_side(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         note(ui, "Click the road on the map to add a point, drag points to move them. Drag the dots in the strip below it for hills.");

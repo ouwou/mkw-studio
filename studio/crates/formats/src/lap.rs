@@ -4,29 +4,37 @@ use std::collections::{BinaryHeap, HashMap};
 pub type V = [f32; 3];
 fn dist(a: V, b: V) -> f32 { (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt() }
 /// Ground that can be asked how high it is somewhere.
-pub struct Ground { pub tris: Vec<([V; 3], u16)>, find: HashMap<(i32, i32), Vec<u32>> }
+pub struct Ground { pub tris: Vec<([V; 3], u16)>, /** Squares by level: 800 units wide, and each level eight times wider, for larger triangles. */ find: Vec<HashMap<(i32, i32), Vec<u32>>> }
 const SQUARE: f32 = 800.;
+/// Nothing real is further out. Damaged triangles have corners at any distance.
+pub const FAR: f32 = 8_000_000.;
+fn square(level: usize) -> f32 { SQUARE * 8f32.powi(level as i32) }
 impl Ground {
     /// Only what one can stand on counts.
     pub fn new(tris: impl IntoIterator<Item = ([V; 3], u16)>) -> Self {
-        let mut s = Self { tris: vec![], find: HashMap::new() };
+        let mut s = Self { tris: vec![], find: vec![] };
         for (t, f) in tris {
+            if t.iter().flatten().any(|x| !x.is_finite() || x.abs() > FAR) { continue; }
             let up = (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]) - (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]);
             let (ab, ac): (V, V) = (std::array::from_fn(|k| t[1][k] - t[0][k]), std::array::from_fn(|k| t[2][k] - t[0][k]));
             let n = [ab[1] * ac[2] - ab[2] * ac[1], up, ab[0] * ac[1] - ab[1] * ac[0]];
             let l = n.iter().map(|x| x * x).sum::<f32>().sqrt();
             if l < 1e-3 || up / l < 0.3 { continue; }
             let i = s.tris.len() as u32;
-            let r = |k: usize| { let (a, b) = (t[0][k].min(t[1][k]).min(t[2][k]), t[0][k].max(t[1][k]).max(t[2][k])); (a / SQUARE).floor() as i32..=(b / SQUARE).floor() as i32 };
-            for x in r(0) { for z in r(2) { s.find.entry((x, z)).or_default().push(i); } }
+            let r = |k: usize| (t[0][k].min(t[1][k]).min(t[2][k]), t[0][k].max(t[1][k]).max(t[2][k]));
+            let (x, z) = (r(0), r(2)); let long = (x.1 - x.0).max(z.1 - z.0);
+            let level = (0..).find(|l| long <= square(*l) * 12.).unwrap(); let q = square(level);
+            if s.find.len() <= level { s.find.resize_with(level + 1, HashMap::new); }
+            let cut = |r: (f32, f32)| (r.0 / q).floor() as i32..=(r.1 / q).floor() as i32;
+            for x in cut(x) { for z in cut(z) { s.find[level].entry((x, z)).or_default().push(i); } }
             s.tris.push((t, f));
         }
         s
     }
     /// Every height at this place, with the number of the triangle.
     pub fn heights(&self, x: f32, z: f32) -> Vec<(f32, u32)> {
-        let Some(l) = self.find.get(&((x / SQUARE).floor() as i32, (z / SQUARE).floor() as i32)) else { return vec![] };
-        l.iter().filter_map(|i| Some((height(&self.tris[*i as usize].0, x, z)?, *i))).collect()
+        let mut l: Vec<(f32, u32)> = self.find.iter().enumerate().filter_map(|(l, m)| m.get(&((x / square(l)).floor() as i32, (z / square(l)).floor() as i32))).flatten().filter_map(|i| Some((height(&self.tris[*i as usize].0, x, z)?, *i))).collect();
+        l.sort_unstable_by_key(|h| h.1); l
     }
     /// The ground closest to this height, no further than `reach` away.
     pub fn at(&self, p: V, reach: f32) -> Option<(f32, u32)> { self.heights(p[0], p[2]).into_iter().filter(|h| (h.0 - p[1]).abs() <= reach).min_by(|a, b| (a.0 - p[1]).abs().total_cmp(&(b.0 - p[1]).abs())) }
@@ -56,7 +64,7 @@ struct Net { p: Vec<V>, edge: Vec<f32>, link: Vec<Vec<(u32, f32)>> }
 fn net(g: &Ground, weight: &dyn Fn(u16) -> f32) -> Net {
     // even spots over the whole road
     let area: f32 = g.tris.iter().map(|(t, _)| ((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0])).abs() / 2.).sum();
-    let s = (area / 90_000.).sqrt().clamp(120., 260.);
+    let s = (area / 90_000.).sqrt().clamp(120., 260f32.max((area / 3e6).sqrt()));
     let mut find: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
     let (mut p, mut w): (Vec<V>, Vec<f32>) = (vec![], vec![]);
     for (t, f) in &g.tris {

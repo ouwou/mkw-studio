@@ -62,9 +62,11 @@ pub fn find_originals(folders: &[std::path::PathBuf]) -> Originals {
 /// Undoes any compression a track can come in: Yaz0, bzip2 (WBZ) or LZMA (WLZ).
 pub fn unpack(b: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
     use std::io::Read;
-    if b.starts_with(b"Yaz0") { return Ok(yaz0_unpack(b)?.into()); }
-    if !b.starts_with(b"WBZa") && !b.starts_with(b"WLZa") { return Ok(b.into()); }
-    let size = be32(b, 12)? as usize;
+    // some large mods put LZMA into a file that calls itself Yaz0, with the packed size behind the real one
+    let odd = b.starts_with(b"Yaz0") && b.len() > 32 && b[8..12] != [0; 4] && b[16] == 0x5D && be32(b, 8)? as usize <= b.len();
+    if b.starts_with(b"Yaz0") && !odd { return Ok(yaz0_unpack(b)?.into()); }
+    if !odd && !b.starts_with(b"WBZa") && !b.starts_with(b"WLZa") { return Ok(b.into()); }
+    let size = be32(b, if odd { 4 } else { 12 })? as usize;
     if size > MAX { return Err("This file claims to unpack to an unreasonable size.".into()); }
     let mut out = Vec::with_capacity(size);
     let bad = |e: std::io::Error| format!("The compressed file is damaged: {e}");

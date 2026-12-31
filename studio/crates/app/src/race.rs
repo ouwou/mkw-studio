@@ -121,7 +121,7 @@ impl App {
     pub fn race_entry(&mut self) -> Res<Entry> {
         let auto = if self.set.play.slot == 8 { dist::AUTO } else { self.set.play.slot as u8 }; let r = self.live.race.as_mut().ok_or("No race was asked for.")?;
         let (raw, mut e) = match &r.from { From::Open => { let c = self.course.as_ref().ok_or("The track isn't open any more.")?; (c.bytes(), Entry { name: r.name.clone(), slot: auto, ..Default::default() }) } From::Entry(e) => (std::fs::read(&e.file).map_err(|x| format!("Couldn't read the track: {x}"))?, e.clone()) };
-        let mut a = Archive::parse(&raw).map_err(|e| e.to_string())?; let mut k = Kmp::parse(a.get("course.kmp").ok_or("This isn't a track.")?).map_err(|e| e.to_string())?; let own = k.rows(b"STGI").first().map_or(3, |r| r[0]).clamp(1, 9); r.laps = if e.laps > 0 { e.laps } else { own };
+        let mut a = Archive::parse(&raw).map_err(|e| e.to_string())?; let mut k = Kmp::parse(a.get("course.kmp").ok_or("This isn't a track.")?).map_err(|e| e.to_string())?; let own = k.rows(b"STGI").first().map_or(3, |r| r[0]).clamp(1, 127); r.laps = if e.laps > 0 { e.laps } else { own };
         if r.from == From::Open || r.at.is_some() {
             if let Some((p, yaw)) = r.at && let Some(s) = k.rows_mut(b"KTPT").first_mut() { set_vec(s, 0, p.into()); set_vec(s, 12, [0.; 3]); set_f32(s, 16, yaw.to_degrees()); } a.set("course.kmp", k.write());
             e.file = std::path::absolute(crate::settings::crash_file().with_file_name("Live game")).unwrap_or_default().join(TESTED); std::fs::create_dir_all(e.file.parent().unwrap()).map_err(|e| e.to_string())?; crate::vfs::write_safely(&e.file, &a.write())?;
