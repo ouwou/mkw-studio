@@ -313,7 +313,7 @@ pub fn delete(c: &mut Course, m: Mesh, s: &Chosen, w: &With) -> Res<Mesh> {
 struct Along { row: Vec<u8>, way: Option<Vec<u8>>, when: Option<mkw_formats::cond::When> }
 /// A piece on its way from one track to another: shapes, materials and pictures as they are, and the ground karts drive on. It stands on the zero point.
 #[derive(Clone)]
-pub struct Held { shapes: Vec<(String, Geo, Draw)>, pub mats: Vec<mkw_models::mdl::MatBlock>, shaders: Vec<Vec<u8>>, from: Arc<Brres>, moves: Anims, pub ground: Vec<([[f32; 3]; 3], u16)>, things: Vec<Along>, files: BTreeMap<String, Vec<u8>> }
+pub struct Held { /** Kinds of objects made for the track it's from. */ kinds: Vec<crate::kinds::Packed>, shapes: Vec<(String, Geo, Draw)>, pub mats: Vec<mkw_models::mdl::MatBlock>, shaders: Vec<Vec<u8>>, from: Arc<Brres>, moves: Anims, pub ground: Vec<([[f32; 3]; 3], u16)>, things: Vec<Along>, files: BTreeMap<String, Vec<u8>> }
 impl Held { pub fn things(&self) -> usize { self.things.len() } pub fn faces(&self) -> usize { self.shapes.iter().map(|s| s.1.tris.len()).sum() } }
 pub const PICTURES: &str = "Textures(NW4R)";
 const PALETTES: &str = "Palettes(NW4R)";
@@ -332,7 +332,8 @@ pub fn lift(c: &Course, file: &str, s: &Chosen) -> Res<Held> {
         let way = c.doc.kmp.rows(b"POTI").get(get_u16(&row, 40) as usize).cloned().map(|mut w| { for k in 0..(w.len() - 4) / 16 { let p: Vec3 = get_vec(&w, 4 + k * 16).into(); set_vec(&mut w, 4 + k * 16, to.transform_point3(p).into()); } w });
         for f in mkw_formats::objects::get(get_u16(&row, 0) & 0x3FF).iter().flat_map(|o| &o.files) { if let Some(b) = c.doc.files.get(f) { files.insert(f.clone(), b.to_vec()); } } Some(Along { row, way, when: mkw_formats::cond::read(rows, p.0.row) })
     }).collect();
-    Ok(Held { shapes, mats, shaders, moves: Anims::load(&m.bres, &m.mdl.name), from: Arc::new(m.bres), ground, things, files })
+    let mut kinds: Vec<crate::kinds::Packed> = vec![]; let _: &Vec<Along> = &things; for t in &things { let id = get_u16(&t.row, 0) & 0x3FF; if !kinds.iter().any(|k| k.kind.id == id) { kinds.extend(crate::kinds::pack(&c.doc.files, id)); } }
+    Ok(Held { kinds, shapes, mats, shaders, moves: Anims::load(&m.bres, &m.mdl.name), from: Arc::new(m.bres), ground, things, files })
 }
 /// Puts a piece from another track in.
 pub fn put(c: &mut Course, m: Mesh, h: &Held, at: Mat4) -> Res<(Mesh, Chosen)> {
@@ -367,8 +368,9 @@ pub fn put(c: &mut Course, m: Mesh, h: &Held, at: Mat4) -> Res<(Mesh, Chosen)> {
         if !h.ground.is_empty() { let mut t = ground_of(c); let n = t.len(); t.extend(h.ground.iter().map(|(t, f)| { let mut t = t.map(|p| at.transform_point3(p.into()).to_array()); if flip { t.swap(1, 2); } (t, *f) })); ground = set_ground(c, &t)?[n..].iter().flatten().map(|i| *i as u32).collect(); }
         if !h.things.is_empty() {
             let mut new = false; for (n, b) in &h.files { if c.doc.files.get(n).is_none() { Arc::make_mut(&mut c.doc.files).set(n, b.clone()); new = true; } } let f = at.transform_vector3(Vec3::Z); let (yaw, size) = (f.x.atan2(f.z).to_degrees(), f.length());
+            let mut ids = BTreeMap::new(); for k in &h.kinds { ids.insert(k.kind.id, crate::kinds::give(Arc::make_mut(&mut c.doc.files), k)?); } crate::kinds::know(Some(&c.doc.files));
             for t in &h.things {
-                let mut r = t.row.clone(); let p = at.transform_point3(get_vec(&r, 4).into()); set_vec(&mut r, 4, p.into()); let y = get_f32(&r, 20); set_f32(&mut r, 20, y + yaw); let s: Vec3 = get_vec(&r, 28).into(); set_vec(&mut r, 28, (s * size).into()); if t.when.is_some() { let v = get_u16(&r, 58); set_u16(&mut r, 58, v & 0xFFF); set_u16(&mut r, 2, 0); }
+                let mut r = t.row.clone(); if let Some(id) = ids.get(&(get_u16(&r, 0) & 0x3FF)) { set_u16(&mut r, 0, *id); } let p = at.transform_point3(get_vec(&r, 4).into()); set_vec(&mut r, 4, p.into()); let y = get_f32(&r, 20); set_f32(&mut r, 20, y + yaw); let s: Vec3 = get_vec(&r, 28).into(); set_vec(&mut r, 28, (s * size).into()); if t.when.is_some() { let v = get_u16(&r, 58); set_u16(&mut r, 58, v & 0xFFF); set_u16(&mut r, 2, 0); }
                 if let Some(mut w) = t.way.clone() { for k in 0..(w.len() - 4) / 16 { let p: Vec3 = get_vec(&w, 4 + k * 16).into(); set_vec(&mut w, 4 + k * 16, at.transform_point3(p).into()); } let l = c.doc.kmp.rows_mut(b"POTI"); l.push(w); let n = l.len() - 1; set_u16(&mut r, 40, n as u16); } else { set_u16(&mut r, 40, 0xFFFF); }
                 let l = c.doc.kmp.rows_mut(b"GOBJ"); l.push(r); let i = l.len() - 1; if t.when.is_some() { mkw_formats::cond::write(l, i, t.when.as_ref())?; }
             }

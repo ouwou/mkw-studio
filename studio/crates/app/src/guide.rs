@@ -82,7 +82,7 @@ fn obj_title(id: u16) -> String {
 pub fn section(tag: &[u8; 4]) -> Option<&'static str> { TAGS.iter().position(|t| *t == tag).map(|i| SECTIONS[i]) }
 /// The rule for an object that only works on some courses, in words.
 pub fn bound(id: u16) -> Option<String> {
-    let b = BOUND.iter().find(|b| b.0 == id)?;
+    let b = BOUND.iter().find(|b| b.0 == objects::base(id))?;
     Some(format!("Works fully only when the track stands in for {}: {}.", b.1.iter().map(|s| format!("[[{}]]", SLOTS[*s as usize].0)).collect::<Vec<_>>().join(", "), b.2))
 }
 fn percent(n: u32) -> String { let p = n as f32 / STUDY.tracks as f32 * 100.; if p >= 1. { format!("{p:.0}%") } else if n > 0 { "less than 1%".into() } else { "none".into() } }

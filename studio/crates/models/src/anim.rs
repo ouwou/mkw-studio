@@ -562,7 +562,12 @@ impl Brres {
     /// Everything of a picture but its name.
     pub fn same_as(&self, folder: &str, name: &str, o: &Brres, other: &str) -> bool { let g = |b: &Brres, n: &str| Some(b.as_it_is(folder, n, "")?.data).map(|mut d| { d[0x14..0x18].fill(0); d }); let a = g(self, name); a.is_some() && a == g(o, other) }
     /// Adds a file or puts it in place of the one with this name. What's there already stays byte for byte.
-    pub fn put(&mut self, folder: &str, name: &str, made: Option<&Made>) -> Res<()> {
+    pub fn put(&mut self, folder: &str, name: &str, made: Option<&Made>) -> Res<()> { self.redo(folder, name, made, None) }
+    /// Gives a file inside another name. All else about it stays.
+    pub fn rename(&mut self, folder: &str, name: &str, new: &str) -> Res<()> {
+        if name == new { return Ok(()); } if !self.list(folder).any(|f| f.name == name) { return Err(format!("There's no \"{name}\" in this file.")); } if self.list(folder).any(|f| f.name == new) { return Err(format!("There's a \"{new}\" in this file already.")); } self.redo(folder, name, None, Some(new))
+    }
+    fn redo(&mut self, folder: &str, name: &str, made: Option<&Made>, called: Option<&str>) -> Res<()> {
         let b = B(&self.bytes);
         let root = b.u16(12)?;
         let mut list: Vec<(String, usize, Vec<(String, usize, usize)>)> = vec![];
@@ -574,7 +579,7 @@ impl Brres {
         let mut body = self.bytes[start..].to_vec();
         // files from an earlier change carry a mark and can go for good
         let (mut cut, mut spot) = (None, None);
-        if let Some(f) = list.iter_mut().find(|f| f.0 == folder) && let Some(i) = f.2.iter().position(|x| x.0 == name) {
+        if called.is_none() && let Some(f) = list.iter_mut().find(|f| f.0 == folder) && let Some(i) = f.2.iter().position(|x| x.0 == name) {
             spot = Some(i);
             let at = f.2.remove(i).2;
             let end = at + b.u32(at + 4)? as usize;
@@ -586,6 +591,11 @@ impl Brres {
             for f in &mut list { for x in &mut f.2 { back(&mut x.1); back(&mut x.2); } }
         }
         while !(start + body.len()).is_multiple_of(32) { body.push(0); }
+        if let Some(new) = called && let Some(x) = list.iter_mut().filter(|f| f.0 == folder).flat_map(|f| &mut f.2).find(|x| x.0 == name) {
+            body.extend((new.len() as u32).to_be_bytes()); let word = start + body.len(); body.extend(new.as_bytes()); body.push(0); while !(start + body.len()).is_multiple_of(32) { body.push(0); } (x.0, x.1) = (new.into(), word);
+            // a model tells its name itself too, behind the list of its parts
+            let p = x.2; if self.bytes.get(p..p + 4) == Some(b"MDL0") { let at = p + if b.u32(p + 8)? >= 10 { 0x48 } else { 0x3C }; body[at - start..at - start + 4].copy_from_slice(&((word - p) as u32).to_be_bytes()); }
+        }
         if let Some(made) = made {
             let at = start + body.len();
             let mut d = made.data.clone();

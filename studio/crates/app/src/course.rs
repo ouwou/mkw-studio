@@ -272,6 +272,7 @@ static COMMON: OnceLock<Archive> = OnceLock::new();
 pub fn set_common(game: &Path) {
     if let Some(a) = std::fs::read(game.join("Race/Common.szs")).ok().and_then(|b| Archive::parse(&b).ok()) { _ = COMMON.set(a); }
 }
+pub fn common() -> Option<&'static Archive> { COMMON.get() }
 pub fn in_common(n: &str) -> bool {
     COMMON.get().is_some_and(|c| c.get(n).is_some())
 }

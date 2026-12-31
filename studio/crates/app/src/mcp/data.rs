@@ -111,13 +111,13 @@ fn path_set(d: &mut Desk, a: A) -> Res<Out> {
 // ---- objects
 pub fn which(v: &Value) -> Res<u16> {
     if let Some(n) = v.as_u64() { return if objects::get(n as u16).is_some() { Ok(n as u16) } else { Err(format!("There's no object {n}.")) }; } let n = v.as_str().ok_or("\"object\" should be a number or a name.")?; if let Ok(n) = n.parse::<u64>() { return which(&json!(n)); }
-    let mut l: Vec<(&u16, &objects::Object)> = objects::ALL.iter().filter(|o| o.1.label.eq_ignore_ascii_case(n) || o.1.name.eq_ignore_ascii_case(n)).collect(); if l.is_empty() { l = objects::ALL.iter().filter(|o| fits(Some(n), &o.1.label)).collect(); }
-    match l[..] { [] => Err(format!("There's no object called \"{n}\". Search with object_find.")), [o] => Ok(*o.0), _ => Err(format!("\"{n}\" could be: {}. Give the number.", l.iter().take(12).map(|o| format!("{} ({})", o.1.label, o.0)).collect::<Vec<_>>().join(", "))) }
+    let all = objects::all(); let mut l: Vec<&(u16, &objects::Object)> = all.iter().filter(|o| o.1.label.eq_ignore_ascii_case(n) || o.1.name.eq_ignore_ascii_case(n)).collect(); if l.is_empty() { l = all.iter().filter(|o| fits(Some(n), &o.1.label)).collect(); }
+    match l[..] { [] => Err(format!("There's no object called \"{n}\". Search with object_find.")), [o] => Ok(o.0), _ => Err(format!("\"{n}\" could be: {}. Give the number.", l.iter().take(12).map(|o| format!("{} ({})", o.1.label, o.0)).collect::<Vec<_>>().join(", "))) }
 }
 fn object_find(d: &mut Desk, a: A) -> Res<Out> {
     let own = |id: u16| { let n = d.c.as_ref().map(|c| c.doc.kmp.rows(b"GOBJ").iter().filter(|r| get_u16(r, 0) & 0x3FF == id).count()); n.filter(|n| *n > 0) };
     if a.has("id") { let id = which(a.get("id").unwrap())?; let o = objects::get(id).unwrap(); return Ok(json!({"id": id, "name": o.label, "game_name": o.name, "group": objects::GROUPS[objects::group(id)], "help": o.help, "only_works_where": crate::guide::bound(id), "files": o.files, "settings": o.settings.iter().map(|(k, s)| json!({"number": k, "name": s.label, "help": s.help, "choices": s.choices})).collect::<Vec<_>>(), "on_this_track": own(id)}).into()); }
-    let l: Vec<Value> = objects::ALL.iter().filter(|(id, o)| fits(a.text("find"), &format!("{} {} {}", o.label, o.name, o.help)) && a.text("group").is_none_or(|g| objects::GROUPS[objects::group(**id)].to_lowercase().contains(&g.to_lowercase()))).map(|(id, o)| json!({"id": id, "name": o.label, "group": objects::GROUPS[objects::group(*id)], "help": o.help.chars().take(160).collect::<String>(), "only_works_where": crate::guide::bound(*id), "on_this_track": own(*id)})).collect();
+    let l: Vec<Value> = objects::all().iter().filter(|(id, o)| fits(a.text("find"), &format!("{} {} {}", o.label, o.name, o.help)) && a.text("group").is_none_or(|g| objects::GROUPS[objects::group(*id)].to_lowercase().contains(&g.to_lowercase()))).map(|(id, o)| json!({"id": id, "name": o.label, "group": objects::GROUPS[objects::group(*id)], "help": o.help.chars().take(160).collect::<String>(), "only_works_where": crate::guide::bound(*id), "on_this_track": own(*id)})).collect();
     let (l, more) = part(l, a, 30); Ok(json!({"objects": l, "list": more}).into())
 }
 /// Copies files an object needs out of the game's own tracks. Returns those that can't be found.
@@ -125,7 +125,7 @@ pub fn bring(d: &mut Desk, need: &[String]) -> Res<Vec<String>> {
     let miss: Vec<String> = { let c = d.course()?; need.iter().filter(|f| c.doc.files.get(f).is_none() && !in_common(f)).cloned().collect() }; let mut lost = vec![]; let mut any = false;
     for f in miss { let from = d.parts().get(&f).cloned(); match from.and_then(|p| std::fs::read(p).ok()).and_then(|b| Archive::parse(&b).ok()).and_then(|a| a.get(&f).map(<[u8]>::to_vec)) { Some(b) => { Arc::make_mut(&mut d.course()?.doc.files).set(&f, b); any = true; } None => lost.push(f) } } if any { d.course()?.reload_models(); } Ok(lost)
 }
-fn object_place(d: &mut Desk, a: A) -> Res<Out> {
+pub fn object_place(d: &mut Desk, a: A) -> Res<Out> {
     let id = which(a.get("object").unwrap())?; let at = a.list("at").iter().map(v3).collect::<Res<Vec<_>>>()?; if at.is_empty() { return Err("\"at\" is empty.".into()); } let o = objects::get(id).unwrap(); let turn = a.vec("turn")?.unwrap_or(Vec3::ZERO); let size = a.vec("size")?.unwrap_or(Vec3::ONE); let way = a.list("route").iter().map(v3).collect::<Res<Vec<_>>>()?;
     let up = a.num("up", if id == 101 { 180. } else { 0. }); let c = d.course()?; c.mark(format!("add {}", o.label.to_lowercase())); let first = c.doc.kmp.rows(b"GOBJ").len(); let mut lost_ground = 0; let mut out = vec![];
     let route = if way.len() > 1 { let n = c.doc.kmp.rows(b"POTI").len(); c.doc.kmp.rows_mut(b"POTI").push(maker::route(&way, a.count("speed", 30) as u16, false)); n as u16 } else { 0xFFFF };

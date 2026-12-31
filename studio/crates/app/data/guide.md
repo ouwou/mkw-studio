@@ -443,6 +443,17 @@ Click an object and look at **Appears when**. It can depend on the number of pla
 ## What an object does on one track | object behaviour hit spin explode squash collision box distance vanish objflow geohit
 On an object's page, **What it does on this track** changes how that kind of object behaves: what happens to a kart that touches it, how large its solid shape is, and from how far away it's seen. A tree can explode, a car can be harmless. It holds for every object of that kind on this track, and other tracks stay as they are.
 
+## New kinds of objects | new own custom object kind model number acts like goomba platform drive
+
+A track can have objects the game never had. Under **Objects > Add an object > New kind of object** you give yours a name and a 3D model. Then you place it like any other.
+
+- **Acts like nothing**: it stands there. Karts bump into it, or drive on it if you tick **Karts can drive on it**. Movements in the model that are named like the model play by themselves.
+- **Acts like** an object of the game, say a Goomba: it walks and squashes the same way, with your model and your own reactions, next to normal Goombas. **New kind from it** on an object's page starts from there. About a quarter of the game's objects find their model by a name in the game's code: a new kind of those keeps their looks.
+- What happens to karts and items that touch it is under **What it does on this track**.
+- A mod in Rust can move, turn and hide it by its number: `objects::of_kind(700)`.
+
+This works in the studio's test races and distributions, and with LE-CODE. The plain game and other mods don't read a track's own tables, so these objects aren't for them.
+
 ## Rules of one track | speed laps own items cpu difficulty camera le-code course.lex cannon
 A track can bring its own rules. They work in races and distributions of this studio.
 - **Track settings** have the speed of everyone and the number of laps, up to 127.

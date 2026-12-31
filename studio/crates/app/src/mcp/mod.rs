@@ -139,7 +139,7 @@ fn call(d: &mut Desk, p: &Value) -> Result<Value, (i32, String)> {
     let none = json!({}); let args = p.get("arguments").filter(|a| a.is_object()).unwrap_or(&none); d.token = p["_meta"].get("progressToken").cloned();
     let wrong = args.as_object().unwrap().keys().find(|k| !t.args.iter().any(|a| a.0 == *k)).map(|k| format!("{name} has no \"{k}\". It takes: {}.", t.args.iter().map(|a| a.0).collect::<Vec<_>>().join(", ")))
         .or_else(|| t.args.iter().find(|a| a.1.ends_with('!') && args.get(a.0).is_none_or(Value::is_null)).map(|a| format!("{name} needs \"{}\": {}", a.0, a.2)));
-    d.kept.clear(); let before = d.dist.as_ref().filter(|_| !t.reads && !["dist_undo", "dist_open", "mod_open", "modcups_dist"].contains(&name)).map(|x| (x.0.clone(), Dist::load(&x.0).unwrap_or_else(|_| x.1.clone())));
+    crate::kinds::know(d.c.as_ref().map(|c| &c.doc.files)); d.kept.clear(); let before = d.dist.as_ref().filter(|_| !t.reads && !["dist_undo", "dist_open", "mod_open", "modcups_dist"].contains(&name)).map(|x| (x.0.clone(), Dist::load(&x.0).unwrap_or_else(|_| x.1.clone())));
     let r = match wrong { Some(w) => Err(w), None => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (t.run)(d, A(args)))).unwrap_or_else(|e| { d.gpu = None; let e = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned())).unwrap_or_default(); Err(format!("That went wrong inside the studio, which is a fault of the studio and not yours: {e}")) }) };
     let files = std::mem::take(&mut d.kept);
     if let Some((at, dist)) = before && d.dist.as_ref().is_some_and(|x| x.0 == at && (x.1 != dist || !files.is_empty())) {

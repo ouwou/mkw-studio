@@ -175,13 +175,14 @@ impl App {
     fn catalogue(&mut self, ui: &mut Ui) {
         let q = p();
         ui.horizontal(|ui| { if tool(ui, ic::ARROW_LEFT, false, "Back to this track's objects").clicked() { self.adding = false; self.placing = None; } title(ui, "Add an object"); });
+        if self.draft.is_some() { self.draft_ui(ui); if self.draft.is_some() { return; } } else if ui.button(format!("{}  New kind of object", ic::PLUS)).on_hover_text("One of your own, with its own model and reactions, next to the game's").clicked() { self.draft = Some(Default::default()); }
         let f = self.search(ui, "Item box, tree, Goomba...");
         slide(ui, "Spacing in a line", &mut self.spacing, 100.0..=2000.0, "").on_hover_text("When you drag to place a row, how far apart they are. 400 suits item boxes");
         let c = self.course.as_ref().unwrap();
         let mut by = BTreeMap::<usize, Vec<(u16, &objects::Object)>>::new();
-        for (id, o) in objects::ALL.iter() { if o.label.to_lowercase().contains(&f) || o.name.to_lowercase().contains(&f) || objects::GROUPS[objects::group(*id)].to_lowercase().contains(&f) { by.entry(objects::group(*id)).or_default().push((*id, o)); } }
+        let own: Vec<(u16, &objects::Object)> = objects::all().into_iter().filter(|(id, o)| objects::is_own(*id) && o.label.to_lowercase().contains(&f)).collect(); for (id, o) in objects::ALL.iter() { if o.label.to_lowercase().contains(&f) || o.name.to_lowercase().contains(&f) || objects::GROUPS[objects::group(*id)].to_lowercase().contains(&f) { by.entry(objects::group(*id)).or_default().push((*id, o)); } }
         let mut pick = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| for (g, v) in by {
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| { if !own.is_empty() { head(ui, "Made for this track"); for (id, o) in own { if item(ui, ic::CUBE, q.accent, &o.label, "", self.placing == Some(id)).on_hover_text(format!("{}\n\n(number {id})", o.help)).clicked() { pick = Some(id); } } } for (g, v) in by {
             egui::CollapsingHeader::new(RichText::new(format!("{}  ({})", objects::GROUPS[g], v.len())).font(bold(14.))).default_open(!f.is_empty() || g == 0).show(ui, |ui| for (id, o) in v {
                 let here = o.files.iter().all(|x| c.doc.files.get(x).is_some() || in_common(x));
                 let can = here || o.files.iter().all(|x| c.doc.files.get(x).is_some() || in_common(x) || self.parts.contains_key(x));
@@ -189,7 +190,7 @@ impl App {
                 let tip = format!("{}\n\n{}  (number {id}){}", if o.help.is_empty() { &o.label } else { &o.help }, o.name, if here { "" } else if can { "\nIts files are copied from one of the game's own tracks when you place it." } else { "\nNone of the game's tracks has all of its files, so you'd need to add them under Files." });
                 if item(ui, i, col, &o.label, d, self.placing == Some(id)).on_hover_text(tip).clicked() { pick = Some(id); }
             });
-        });
+        } });
         if pick.is_some() { self.placing = pick; }
     }
     /// Places one object, or a line of them, bringing along the files they need.
@@ -392,7 +393,7 @@ impl App {
         if self.sel.iter().any(|p| p.tag != self.sel[0].tag) { note(ui, "Select things of one kind to change their settings together."); return; }
         if self.sel.len() > 1 { note(ui, "What you change here changes on all of them."); }
         self.rows_ui(ui, self.sel.clone());
-        if &self.sel[0].tag == b"GOBJ" { let l = self.sel.clone(); self.when_ui(ui, &l); let ctx = ui.ctx().clone(); self.repeat_objects(ui, &ctx); if let Some(id) = self.course.as_ref().and_then(|c| c.doc.kmp.rows(b"GOBJ").get(l[0].row)).filter(|r| !mkw_formats::cond::is_question(r)).map(|r| get_u16(r, 0) & 0x3FF) { self.nature_ui(ui, id); } }
+        if &self.sel[0].tag == b"GOBJ" { let l = self.sel.clone(); self.when_ui(ui, &l); let ctx = ui.ctx().clone(); self.repeat_objects(ui, &ctx); if let Some(id) = self.course.as_ref().and_then(|c| c.doc.kmp.rows(b"GOBJ").get(l[0].row)).filter(|r| !mkw_formats::cond::is_question(r)).map(|r| get_u16(r, 0) & 0x3FF) { self.nature_ui(ui, id); self.kind_ui(ui, id); } }
     }
     /// An object's looks: in with a model from Blender, or out to it.
     fn object_model_ui(&mut self, ui: &mut Ui, ctx: &egui::Context, id: u16) {

@@ -1,10 +1,10 @@
 //! Every object the game knows, in plain English.
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, RwLock};
 
 use serde::Deserialize;
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug, Clone, PartialEq)]
 pub struct Object {
     pub name: String,
     pub label: String,
@@ -14,7 +14,7 @@ pub struct Object {
     /// Keyed 1 to 8.
     pub settings: BTreeMap<u8, Setting>,
 }
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug, Clone, PartialEq)]
 pub struct Setting {
     pub label: String,
     #[serde(default)]
@@ -33,12 +33,25 @@ pub static ALL: LazyLock<BTreeMap<u16, Object>> = LazyLock::new(|| serde_json::f
 pub static SURFACES: LazyLock<BTreeMap<u16, Surface>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/surfaces.json")).expect("surface table"));
 pub fn get(id: u16) -> Option<&'static Object> {
     // rows that only hold a condition for others use the numbers from 0x2000
-    ALL.get(&(id & 0x3FF)).filter(|_| id < 0x2000)
+    if id >= 0x2000 { return None; } let id = id & 0x3FF; ALL.get(&id).or_else(|| OWN.read().unwrap_or_else(|e| e.into_inner()).get(&id).map(|o| o.0))
 }
+/// Kinds the open track brings along, and which of the game's objects they act like.
+static OWN: RwLock<BTreeMap<u16, (&'static Object, Option<u16>)>> = RwLock::new(BTreeMap::new());
+pub fn set_own(l: Vec<(u16, Object, Option<u16>)>) {
+    // what was made once stays, so that others may hold on to it
+    static MADE: Mutex<Vec<&'static Object>> = Mutex::new(vec![]); let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    let l = l.into_iter().map(|(id, o, like)| { let o = made.iter().find(|m| ***m == o).copied().unwrap_or_else(|| { let o: &'static Object = Box::leak(Box::new(o)); made.push(o); o }); (id, (o, like)) }).collect(); *OWN.write().unwrap_or_else(|e| e.into_inner()) = l;
+}
+/// Everything that can be placed: the track's own kinds first.
+pub fn all() -> Vec<(u16, &'static Object)> { let mut l: Vec<_> = OWN.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(i, o)| (*i, o.0)).collect(); l.extend(ALL.iter().map(|(i, o)| (*i, o))); l }
+/// Is it a kind of the track, not of the game?
+pub fn is_own(id: u16) -> bool { OWN.read().unwrap_or_else(|e| e.into_inner()).contains_key(&(id & 0x3FF)) }
+/// Whose code runs it: itself, or the object that a kind of the track acts like.
+pub fn base(id: u16) -> u16 { OWN.read().unwrap_or_else(|e| e.into_inner()).get(&(id & 0x3FF)).and_then(|o| o.1).unwrap_or(id) }
 /// Where an object sits in the catalogue, in the order people look for things.
 pub const GROUPS: [&str; 11] = ["Item boxes", "Enemies", "Traffic and hazards", "Ramps and moving ground", "Animals", "Trees and plants", "Crowds and Miis", "Flags and signs", "Scenery", "Sky, weather and effects", "Sounds and hidden helpers"];
 pub fn group(id: u16) -> usize {
-    match id {
+    match base(id) {
         101 | 115 | 117..=119 | 201 | 212 | 213 | 238 => 0,
         205 | 219 | 220 | 226 | 230 | 233 | 235 | 239..=242 | 354 | 396 | 401 | 402 | 404 | 406 | 407 | 409 | 410 | 412 | 416 | 418..=420 | 424 | 426..=428 => 1,
         112 | 116 | 204 | 206..=209 | 211 | 214 | 221..=225 | 231 | 232 | 234 | 243 | 324 | 331 | 348 | 349 | 385 | 405 | 408 | 411 | 413..=415 | 417 | 421 | 425 | 503..=505 | 507..=509 | 515 | 518 | 530 | 532..=534 => 2,

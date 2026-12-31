@@ -50,6 +50,7 @@ mod theme;
 mod tour;
 mod vfs;
 mod labour;
+mod kinds;
 mod nature;
 mod code;
 mod builder;
@@ -129,6 +130,7 @@ pub struct App {
     pub lap_at: usize,
     pub find: String,
     pub adding: bool,
+    pub draft: Option<kinds::Draft>,
     pub editing: Option<(String, f64)>,
     pub problems: Vec<doctor::Found>,
     /// Opens the health check with the next picture.
@@ -183,7 +185,7 @@ impl App {
         let mut s = Self {
             lib: library::Library::new(&cc.egui_ctx), course: None, modpage: Default::default(), page: Page::Track, lens: Lens::Objects, gpu: Renderer::new(&rs.device, &rs.queue), rs,
             ids: BTreeMap::new(), swatch: HashMap::new(), panes: [Proj::Persp, Proj::Top, Proj::Side, Proj::Front].map(Pane::new).to_vec(), count: 3, stacked: false, split: vec2(0.62, 0.55),
-            maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], seen: None, labour: None, watch: Default::default(), code: Default::default(), lot: 0, nature: None, drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
+            draft: None, maxed: None, shown: vec![], active: 0, hovered: None, mouse: None, fly: false, sel: vec![], seen: None, labour: None, watch: Default::default(), code: Default::default(), lot: 0, nature: None, drag: None, placing: None, spacing: 400., snap: false, grid: 2, hidden: BTreeSet::new(),
             brush: 0, brush_variant: 0, brush_trick: false, brush_size: 600., hide_surface: 0, mat: None, file: None, lap_at: 0, find: String::new(), adding: false, editing: None, problems: vec![], open_health: false, looked: None, checked: None,
             parts: HashMap::new(), parts_job: None, open_job: None, leave: None, outside: Default::default(), quit: false, toast: None, help: false, settings_open: false, time: 0., tour: tour::Tour::from_env(), garage: Default::default(), toast_later: None, game: Default::default(), first: Default::default(), ready: false, cups: Default::default(), sounds: Default::default(), files: Default::default(), rules: Default::default(), guide: Default::default(), effects: Default::default(), shared: Default::default(), stage: Default::default(), stage_open: false, air: None, moves: Default::default(), air_off: false, fog_row: 0, rules_dirty: false, texts: Default::default(), make: Default::default(), shape: Default::default(), actors: Default::default(), letters: Default::default(), films: Default::default(), menu: Default::default(), live: Default::default(), changes: Default::default(), past: Default::default(), flight: Default::default(), ghosts: Default::default(), sketch: Default::default(), road: Default::default(), matter: Default::default(), motions: Default::default(), craft: Default::default(), play_at: None, set,
         };
@@ -504,7 +506,7 @@ impl eframe::App for App {
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let q = p();
+        let q = p(); kinds::know(self.course.as_ref().map(|c| &c.doc.files));
         if let Some(mut t) = self.tour.take() { t.step(self, &ctx); self.tour = Some(t); }
         // changed particles wait a moment before they are packed; not when the page or the program closes
         if self.shared.unsaved.is_some() && (self.page != Page::Files || ctx.input(|i| i.viewport().close_requested())) { self.keep_shared(&ctx); }

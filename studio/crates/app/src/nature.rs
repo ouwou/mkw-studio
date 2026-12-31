@@ -11,9 +11,9 @@ use crate::course::{Course, obj_name};
 use crate::theme::{icon as ic, *};
 
 type Res<T> = Result<T, String>;
-const FLOW: &str = "ObjFlow.bin";
+pub const FLOW: &str = "ObjFlow.bin";
 /// The tables of touches: what an object does to karts and items, and what they do to it.
-const TOUCH: [&str; 4] = ["GeoHitTableKart.bin", "GeoHitTableKartObj.bin", "GeoHitTableItem.bin", "GeoHitTableItemObj.bin"];
+pub const TOUCH: [&str; 4] = ["GeoHitTableKart.bin", "GeoHitTableKartObj.bin", "GeoHitTableItem.bin", "GeoHitTableItemObj.bin"];
 pub const SHAPES: [(u16, &str, &str); 6] = [(0, "Nothing solid", "Karts and items pass through"), (1, "Ball", "One size: its radius"), (2, "Pillar", "Radius, then height"), (3, "Box", "Half its width, height and length"), (4, "Its own ground", "What karts touch is a ground file of the object"), (5, "Unseen wall", "As the invisible barrier has it")];
 pub const HITS: [(u16, &str); 25] = [(0, "Nothing"), (8, "Stop as at a wall"), (9, "Spin at full speed"), (10, "Spin and slow down"), (11, "Burn and spin"), (12, "Slow down, drive through"), (13, "Small throw into the air"), (14, "Knocked back, lose items"), (15, "Thrown up spinning, lose items"), (16, "Bumped back, lose items"), (17, "Squashed for long, lose items"), (18, "Small bump"), (19, "Big bump"), (20, "Spin and shrink"), (21, "Thrown high, lose items"), (22, "Spin, keep some speed"), (23, "Weak wall"), (24, "Wall"), (25, "Thrown and spin"), (26, "Wall with sparks"), (27, "Rubber wall"), (28, "Wall 2"), (30, "Squashed for a moment, lose items"), (31, "Squashed, back to a respawn"), (32, "Explosion, lose items")];
 pub const TO_IT: [(u16, &str); 4] = [(0, "Nothing"), (3, "Reacts to it"), (5, "Is knocked away"), (6, "Reacts in another way")];
@@ -25,10 +25,10 @@ pub const ITEMS: [&str; 15] = ["Green shell", "Red shell", "Banana", "Mushroom",
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Nature { pub shape: u16, pub size: [i16; 3], /** When it's left out: the game's own way of deciding, 0 is never. */ pub hide: u16, pub near: i16, pub far: i16, pub kart: [u16; 4], pub to_it: [u16; 4], pub item: [u16; 15], pub item_to_it: [u16; 15] }
 
-fn flow_row(b: &[u8], id: u16) -> Option<usize> { let n = get_u16(b, 0) as usize; (0..n).map(|i| 2 + i * 0x74).find(|at| b.len() >= at + 0x74 && get_u16(b, *at) == id) }
-fn touch_row(b: &[u8], id: u16) -> Option<(usize, usize)> { if b.len() < 4 { return None; } let (n, c) = (get_u16(b, 0) as usize, get_u16(b, 2) as usize); (0..n).map(|i| 4 + i * (2 + 2 * c)).find(|at| b.len() >= at + 2 + 2 * c && get_u16(b, *at) == id).map(|at| (at + 2, c)) }
+pub fn flow_row(b: &[u8], id: u16) -> Option<usize> { let n = get_u16(b, 0) as usize; (0..n).map(|i| 2 + i * 0x74).find(|at| b.len() >= at + 0x74 && get_u16(b, *at) == id) }
+pub fn touch_row(b: &[u8], id: u16) -> Option<(usize, usize)> { if b.len() < 4 { return None; } let (n, c) = (get_u16(b, 0) as usize, get_u16(b, 2) as usize); (0..n).map(|i| 4 + i * (2 + 2 * c)).find(|at| b.len() >= at + 2 + 2 * c && get_u16(b, *at) == id).map(|at| (at + 2, c)) }
 /// The track's own table, or else the game's.
-fn table<'a>(track: &'a Archive, game: &'a Archive, n: &str) -> Res<&'a [u8]> { track.get(n).or_else(|| game.get(n)).ok_or_else(|| format!("{n} is missing")) }
+pub fn table<'a>(track: &'a Archive, game: &'a Archive, n: &str) -> Res<&'a [u8]> { track.get(n).or_else(|| game.get(n)).ok_or_else(|| format!("{n} is missing")) }
 pub fn read(track: &Archive, game: &Archive, id: u16) -> Res<Nature> {
     let none = || format!("The game's tables don't know object {id}."); let f = table(track, game, FLOW)?; let at = flow_row(f, id).ok_or_else(none)?; let w = |o: usize| get_u16(f, at + o);
     fn row<const N: usize>(b: &[u8], id: u16) -> Option<[u16; N]> { let (at, c) = touch_row(b, id)?; (c >= N).then(|| std::array::from_fn(|k| get_u16(b, at + 2 * k))) }
@@ -61,7 +61,7 @@ impl App {
             head(ui, "Solid shape"); row(ui, "Shape", |ui| pick(ui, "shape", &mut x.shape, &SHAPES.map(|s| (s.0, s.1)))); if let Some(s) = SHAPES.iter().find(|s| s.0 == x.shape) { note(ui, s.2); }
             let names: &[&str] = match x.shape { 1 => &["Radius"], 2 => &["Radius", "Height"], 3 => &["Half width", "Half height", "Half length"], _ => &[] }; for (k, n) in names.iter().enumerate() { let mut v = x.size[k] as f32; if slide(ui, n, &mut v, 0.0..=2000., "").changed() { x.size[k] = v.clamp(0., 32767.) as i16; } }
             head(ui, "How far it's seen"); for (n, v) in [("Ahead", &mut x.far), ("Behind", &mut x.near)] { let mut f = *v as f32; if slide(ui, n, &mut f, 0.0..=30_000., "").changed() { *v = f.clamp(0., 32767.) as i16; } }
-            let back = game.get(FLOW).is_some() && { let own = read(&Archive::default(), &game, id).ok(); own.as_ref() != Some(&x) && ui.button("As the game has it").clicked() && { x = own.unwrap(); true } };
+            let back = game.get(FLOW).is_some() && { let own = read(&Archive::default(), &game, id).ok(); own.is_some() && own.as_ref() != Some(&x) && ui.button("As the game has it").clicked() && { x = own.unwrap(); true } };
             if x != was { if !back && ui.input(|i| i.pointer.any_down()) { self.nature = Some((id, x, c.undo.len())); } else { let r = put(self.course.as_mut().unwrap(), &game, id, &x); if let Err(e) = r { let ctx = ui.ctx().clone(); self.say(&ctx, e); } } }
         }); _ = open;
     }
